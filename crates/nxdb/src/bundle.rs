@@ -10,7 +10,7 @@
 //   - NIST SI-7: sweep receipts and lineage records verify partition Merkle roots.
 // =============================================================================
 
-use crate::partition::{hex, PartitionWriter, SegmentKind, MAX_MANIFEST_BYTES};
+use crate::partition::{hex, manifest_room, PartitionWriter, SegmentKind, DEFAULT_CHUNK};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -194,9 +194,11 @@ impl BundleStore {
         let mut output_root = "0".repeat(64);
         if !new_or_changed_tensors.is_empty() {
             let total_new: u64 = new_or_changed_tensors.iter().map(|(_, b)| b.len() as u64).sum();
-            let cb = (1u64 << 20).max(total_new);
-            let mut w = PartitionWriter::create_replacing(&p, cb, 65_536u64.min(MAX_MANIFEST_BYTES))
-                .map_err(|e| e.to_string())?;
+            // The usual chunks, and room for the hash of each: one chunk "as large as the data" is
+            // refused for most sizes. Every tensor starts a chunk of its own and has a name.
+            let n = new_or_changed_tensors.len() as u64;
+            let room = manifest_room(65_536 + n * 1024, total_new + n * DEFAULT_CHUNK, DEFAULT_CHUNK);
+            let mut w = PartitionWriter::create_replacing(&p, DEFAULT_CHUNK, room).map_err(|e| e.to_string())?;
             w.set_attr("lineage_method", method);
             for (name, data) in new_or_changed_tensors {
                 let len = data.len() as u64;

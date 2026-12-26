@@ -1122,6 +1122,64 @@ fn tagged_skill(app: &str, name: &str, intent: &str) -> String {
     .to_string()
 }
 
+/// Points 53 and 54: a refused replay report has the status of its reason, as the page promises, and never the 500 of a
+/// broken server; and the answer to a report counts with the server's own `--warn-k`, like the board.
+#[test]
+fn a_replay_report_is_answered_with_the_rules_of_the_board() {
+    let d = tmp("enw29-answers");
+    let srv = Srv::start(ServeConfig {
+        root: d.0.clone(),
+        packs: true,
+        embodied: true,
+        warn_k: 5,
+        ..Default::default()
+    });
+    let c = srv.client("admin");
+    let bytes = pack(9, T, "ed", "skills", &tagged_skill("ed", "print-file", "print"));
+    let id = c.publish_pack(&bytes).unwrap()["pack"]["sha256"].as_str().unwrap().to_string();
+    let post = |pack: &str, body: &str| -> (u16, String) {
+        use std::io::{Read, Write};
+        let mut s = std::net::TcpStream::connect(srv.addr).unwrap();
+        let head = format!(
+            "POST /v1/packs/{pack}/replays HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer reader\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        s.write_all(head.as_bytes()).unwrap();
+        s.write_all(body.as_bytes()).unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        let (head, body) = out.split_once("\r\n\r\n").unwrap();
+        let v: Value = serde_json::from_str(body).unwrap();
+        let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+        (status, v["error"].as_str().unwrap_or("").to_string())
+    };
+    let report = |seed: u8, pack: &str, intent: &str, at: i64| {
+        let r = nxdb::serve_intents::sign(&key(seed), pack, "ed", "1", intent, 3, 0, at);
+        serde_json::to_string(&r).unwrap()
+    };
+    let (good, at) = ("print", now());
+    let refused = |status: u16, code: &str| (status, code.to_string());
+    assert_eq!(post(&id, "{}"), refused(400, "bad_report"));
+    assert_eq!(post(&id, "not json"), refused(400, "bad_report"));
+    let forged = report(11, &id, good, at).replace(&public(&key(11)), &public(&key(12)));
+    assert_eq!(post(&id, &forged), refused(400, "bad_report"));
+    assert_eq!(post(&id, &report(11, &id, "scroll", at)), refused(409, "no_such_pair"));
+    assert_eq!(post(&id, &report(9, &id, good, at)), refused(403, "own_pack"));
+    let other = "0".repeat(64);
+    assert_eq!(post(&other, &report(11, &other, good, at)), refused(404, "not_found"));
+    assert_eq!(post(&id, &report(11, &id, good, at)).0, 200);
+    assert_eq!(post(&id, &report(11, &id, good, at)), refused(409, "stale_report"));
+
+    // Five machines close a gap here. Whoever reports third is not told that three were enough.
+    for seed in 12..16u8 {
+        let a = c.replay_intent(&key(seed), &id, "ed", "1", good, 2, 0).unwrap();
+        let closed = seed == 15;
+        assert_eq!(a["ok_reporters"], json!(seed - 10), "{a}");
+        assert_eq!(a["closed_since"].is_i64(), closed, "{a}");
+    }
+}
+
 /// NXDB-104: the gap board says which asked skill a published pack has answered, and only k agreeing machines can
 /// say so. The rules are the gateway's (embodied_gap_board.go), with reports signed by the node's own key.
 #[test]

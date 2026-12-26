@@ -14,7 +14,7 @@
 //     and re-hashed on read.
 // =============================================================================
 
-use crate::partition::{hex, PartitionReader, PartitionWriter, SegmentKind, MAX_MANIFEST_BYTES};
+use crate::partition::{hex, manifest_room, PartitionReader, PartitionWriter, SegmentKind, DEFAULT_CHUNK};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -124,9 +124,9 @@ impl SharedStore {
             if bp.is_file() {
                 deduplicated_bytes = deduplicated_bytes.checked_add(len).ok_or("size overflow")?;
             } else {
-                let cb = (1u64 << 20).max(len.min(64 << 20));
-                let reserve = 65_536u64.min(MAX_MANIFEST_BYTES);
-                let mut w = PartitionWriter::create(&bp, cb, reserve).map_err(|e| e.to_string())?;
+                // The usual chunks, and room for the hash of each: one chunk "as large as the data" is refused for most sizes.
+                let room = manifest_room(65_536, len, DEFAULT_CHUNK);
+                let mut w = PartitionWriter::create(&bp, DEFAULT_CHUNK, room).map_err(|e| e.to_string())?;
                 w.set_attr("blob_sha256", &sha);
                 let mut cur = Cursor::new(data);
                 w.add_segment("blob/data", SegmentKind::Extent, BTreeMap::new(), &mut cur, len)

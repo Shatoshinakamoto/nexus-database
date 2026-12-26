@@ -368,7 +368,13 @@ struct CatalogLock {
 }
 
 /// Takes the database's commit lock, waiting up to 5 s for another committer.
+///
+/// # Errors
+/// Also when the database folder is missing: said in words, before a file is made (CWE-209: without its path).
 fn lock(db: &Path) -> Result<CatalogLock, String> {
+    if !db.is_dir() {
+        return Err("no nxdb database there: the folder is missing or is no folder".into());
+    }
     let f = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -643,7 +649,7 @@ pub fn init(db: &Path, database: &str) -> Result<CommitReport, String> {
 pub fn commit(db: &Path, add: &[(String, String)], remove: &[String]) -> Result<CommitReport, String> {
     let t0 = Instant::now();
     let _l = lock(db)?;
-    let (cur, cur_root) = read_catalog(&db.join(CATALOG_FILE))?;
+    let (cur, cur_root) = read_current(db)?;
     let next_gen = cur
         .generation
         .checked_add(1)
@@ -749,12 +755,35 @@ pub fn open_verified_store(db: &Path, member: &str, sketch_ram_mb: u64) -> Resul
     crate::store::Store::open(&dir, sketch_ram_mb)
 }
 
+/// Reads the current catalog of the database in `db`.
+///
+/// # Errors
+/// As `read_catalog`; a folder that is missing or holds no catalog is said in words, without its path (CWE-209).
+fn read_current(db: &Path) -> Result<(Catalog, String), String> {
+    let file = db.join(CATALOG_FILE);
+    match std::fs::symlink_metadata(&file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!(
+            "no nxdb database there: the folder is missing or holds no {CATALOG_FILE}"
+        )),
+        _ => read_catalog(&file),
+    }
+}
+
 /// Reads generation `g` (None: the current catalog).
+///
+/// # Errors
+/// As [`read_current`]; a generation that this database does not have is said in words.
 pub fn load(db: &Path, g: Option<u64>) -> Result<(Catalog, String), String> {
     match g {
-        None => read_catalog(&db.join(CATALOG_FILE)),
+        None => read_current(db),
         Some(g) => {
-            let (c, r) = read_catalog(&generation_path(db, g))?;
+            let file = generation_path(db, g);
+            if matches!(std::fs::symlink_metadata(&file), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+                // Correctness: a wrong folder is named as such, not as a missing generation.
+                let now = read_current(db)?.0.generation;
+                return Err(format!("this database has no generation {g} (the current one is {now}; `nxdb db log` lists them)"));
+            }
+            let (c, r) = read_catalog(&file)?;
             if c.generation != g {
                 return Err(format!("generation file {g} holds generation {}", c.generation));
             }
@@ -882,7 +911,7 @@ pub fn verify(db: &Path, g: Option<u64>, full: bool) -> Result<VerifyReport, Str
 /// # Security
 /// Read-only; fail closed: nothing after a break is counted as part of the chain (NIST AU-10, CWE-345).
 pub fn log(db: &Path, last: usize) -> Result<CatalogLog, String> {
-    let (cur, cur_root) = read_catalog(&db.join(CATALOG_FILE))?;
+    let (cur, cur_root) = read_current(db)?;
     let mut entries: Vec<LogEntry> = Vec::new();
     let mut chain_ok = true;
     let mut first_bad = None;

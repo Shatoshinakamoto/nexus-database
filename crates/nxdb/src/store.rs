@@ -185,11 +185,26 @@ pub(crate) fn list_parts(dir: &Path) -> Result<Vec<String>, String> {
 
 /// Checks that `dir` holds an nxdb store (router file with the store format attribute).
 pub(crate) fn check_store(dir: &Path) -> Result<(), String> {
-    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    let rr = open_router(dir)?;
     if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
         return Err("not an nxdb store".into());
     }
     Ok(())
+}
+
+/// What every command says about a folder that is missing or holds no store: the most frequent mistake is a mistyped path,
+/// so it is said in words and not as the bare error of the system. The text names no path, because it can reach a client
+/// of a server (CWE-209); a command that takes several folders adds which one it was.
+pub const NO_STORE: &str = "no nxdb store there: the folder is missing or holds no router.nxdbp";
+
+/// Opens the router file of the store `dir`; [`NO_STORE`] when there is none.
+pub(crate) fn open_router(dir: &Path) -> Result<PartitionReader, String> {
+    PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| match e {
+        crate::partition::PartitionError::Io(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            NO_STORE.into()
+        }
+        e => e.to_string(),
+    })
 }
 
 /// Loads every partition's sketch into `index` (a second pass, used when a preferred sliced sketch cannot be used).
@@ -1181,7 +1196,7 @@ impl Store {
     /// One try of [`Store::open_inner`].
     fn open_once(dir: &Path, sketch_ram_mb: u64, sliced_use: SlicedUse, models: bool) -> Result<Store, String> {
         let t0 = Instant::now();
-        let mut rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+        let mut rr = open_router(dir)?;
         if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
             return Err("not an nxdb store".into());
         }
@@ -1592,6 +1607,15 @@ impl Store {
         }
     }
 
+    /// Writes the counts of [`Store::count_uses`] when the last write is a minute ago. A program that waits for questions
+    /// calls it from time to time; by itself the handle only looks at the clock when a question comes. Never waits: not for
+    /// another editor of the store, and not for a question that is being noted.
+    pub fn write_uses_when_due(&self) {
+        if let Some(Ok(mut log)) = self.uses.as_ref().map(|l| l.try_lock()) {
+            log.write_when_due();
+        }
+    }
+
     /// Writes the counts of [`Store::count_uses`] now. Nothing to do without them.
     ///
     /// # Errors
@@ -1929,6 +1953,19 @@ impl Store {
             .map(|d| (d.id, d.text, d.source))
             .collect();
         Some((docs, data.len() as u64, root))
+    }
+
+    /// Why partition `p` could not be read, for a command that needs every partition: its tier with the next step (it is
+    /// in an archive, or on a warm drive that is not connected), else that it failed its check.
+    pub(crate) fn unread(&self, p: usize) -> String {
+        let name = &self.index.partitions[p].name;
+        self.tier_hint(p)
+            .unwrap_or_else(|| format!("partition {name} failed its check"))
+    }
+
+    /// The next step when the file of partition `p` is in an archive or on a warm drive that is not connected.
+    pub(crate) fn tier_hint(&self, p: usize) -> Option<String> {
+        tiers::unreadable_hint(&self.dir, self.files.get(p)?.file_name()?.to_str()?)
     }
 
     /// NXDB-57: sets the fetcher used for partition files that are not on disk (a remote snapshot mirror).

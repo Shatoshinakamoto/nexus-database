@@ -23,7 +23,7 @@ impl Default for SteeringPolicy {
         Self { child_safety: true, mass_casualty_weapons: true }
     }
 }
-use crate::partition::{PartitionWriter, SegmentKind, MAX_MANIFEST_BYTES};
+use crate::partition::{manifest_room, PartitionWriter, SegmentKind, DEFAULT_CHUNK};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
@@ -135,9 +135,9 @@ impl SelfTrainStore {
         }
 
         let part_path = self.root.join("adapters").join(format!("{id}.nxdbp"));
-        let cb = (1u64 << 20).max(new_bytes);
-        let mut w = PartitionWriter::create_replacing(&part_path, cb, 65_536u64.min(MAX_MANIFEST_BYTES))
-            .map_err(|e| e.to_string())?;
+        // The usual chunks, and room for the hash of each: one chunk "as large as the data" is refused for most sizes.
+        let room = manifest_room(65_536, new_bytes, DEFAULT_CHUNK);
+        let mut w = PartitionWriter::create_replacing(&part_path, DEFAULT_CHUNK, room).map_err(|e| e.to_string())?;
         w.set_attr("category", category);
         let mut cur = Cursor::new(adapter_bytes);
         w.add_segment("adapter/nxu", SegmentKind::Extent, BTreeMap::new(), &mut cur, new_bytes)

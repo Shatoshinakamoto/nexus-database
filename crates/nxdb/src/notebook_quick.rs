@@ -11,12 +11,12 @@
 //     (`notebook.nxdbp`) and citations are verified verbatim against source text.
 // =============================================================================
 
-use crate::partition::{hex, PartitionReader, PartitionWriter, SegmentKind, MAX_MANIFEST_BYTES};
+use crate::families::write_single_seg;
+use crate::partition::{hex, PartitionReader, SegmentKind};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 const NOTEBOOK_PART: &str = "notebook.nxdbp";
@@ -103,15 +103,7 @@ impl NotebookStore {
         if len > MAX_NOTEBOOK_JSON {
             return Err("notebook partition exceeds size cap".into());
         }
-        let cb = (1u64 << 20).max(len);
-        let mut w = PartitionWriter::create_replacing(&self.part_path(), cb, 65_536u64.min(MAX_MANIFEST_BYTES))
-            .map_err(|e| e.to_string())?;
-        w.set_attr("nxdb_kind", "notebook");
-        let mut cur = Cursor::new(bytes);
-        w.add_segment("notebook/json", SegmentKind::Meta, BTreeMap::new(), &mut cur, len)
-            .map_err(|e| e.to_string())?;
-        w.finish().map_err(|e| e.to_string())?;
-        Ok(())
+        write_single_seg(&self.part_path(), "notebook/json", SegmentKind::Meta, "nxdb_kind", "notebook", &bytes)
     }
 
     pub fn add_source(&self, id: &str, title: &str, origin: &str, text: &str) -> Result<NotebookSource, String> {

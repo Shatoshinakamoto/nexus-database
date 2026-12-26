@@ -89,7 +89,8 @@ first passage holds the run exactly. The topic model leans to its first topic mo
 6. The store itself knows how many edits it has had (`store_generation`), which root the last one gave its partition, and
    which root the last compaction gave the router. Edits and compactions that no entry names are counted in
    `missing_edits`: lines were cut off the end, the log was deleted, or the edits are older than the log. Then the counts
-   above are too low, and the exit code is 1. When the state of the store cannot be read, nothing can be compared:
+   above are wrong: too low when a teach has no entry, and `learned_live` too high when a forget has none. The exit code
+   is 1. When the state of the store cannot be read, nothing can be compared:
    `missing_edits` is null, and the exit code is 1 as well.
 7. `edits_before_log` counts the edits before the first entry. A store that was pulled from a snapshot starts without a log.
    The snapshot says how many edits the store had had when it was made (attribute `edits_generation` of `snapshot.nxdbp`),
@@ -114,7 +115,7 @@ milliseconds since 1970 (at most 16 digits). Without `--at` the moment is now.
 | Explaining changes the store | Both commands only open files for reading; explain calls the composer, which never writes | NIST AC-6 (least privilege) |
 | Passage text leaks into logs next to a chat | Explain prints sources, citations and numbers, never passage text; history prints counts, topics and times, never document text (the log itself only holds text hashes) | CWE-532, CWE-200 |
 | Oversized question or output | The composer's question checks (64 KiB, no NUL; `-` reads stdin with the same cap); every list is capped (words 32, runs 16, topics 5, gap words 8, passages as composed) | CWE-20, CWE-400 |
-| A changed or truncated audit log is believed | History verifies the hash chain line by line and stops at the first bad line (`chain_ok` false, exit 1); a cut end or a deleted log shows against the store's own count of edits (`missing_edits`, exit 1) | NIST AU-9, AU-10, CWE-345, CWE-778 |
+| A damaged or cut audit log is believed | History verifies the hash chain line by line and stops at the first bad line (`chain_ok` false, exit 1); a cut end or a deleted log shows against the store's own count of edits (`missing_edits`, exit 1). Not covered: a log that someone wrote anew as a whole ([limits](#6-limitations-and-known-risks)) | NIST AU-9, CWE-354, CWE-778 |
 | A huge log exhausts memory or time | 4 KiB per line, 1 GiB per file, 4,000,000 entries folded at most | CWE-400 |
 | A crafted moment string | `parse_moment` accepts only the two documented forms and digit counts; anything else is a usage error (exit 2) | CWE-20 |
 | A half-done edit counts as learned | Entries whose edit did not commit are skipped and counted separately | NIST SI-7 |
@@ -149,8 +150,10 @@ No new dependency. `serde` / `serde_json` and `sha2` as already pinned in `crate
   `knowledge_at` has the same limit.
 * Edits made before the log existed (stores edited before NXDB-35b) and documents from `store build` are not in the
   log: `learned_live` counts only documents taught through it.
-* `missing_edits` compares the log with the store in the same folder. Someone who can replace both can hide an edit: keep
-  copies of the log elsewhere when that matters (NIST AU-9 (2)). Of the compactions only the last one is compared.
+* **The log is no proof against a person who can write to the store folder.** The chain has no key, so such a person can write
+  `edits-log.jsonl` anew with other topics and times and with correct hashes. When the number of edits and the last roots
+  stay the same, `store log` and `store history` report no fault. Copy the log regularly to a place that the editing
+  account cannot change, and compare (NIST AU-9 (2), CWE-345). Of the compactions only the last one is compared.
 * A snapshot from before 2026-12-26 does not say how many edits the store had had. In a store pulled from one, edits made
   before the first entry are not reported as missing.
 * The log's times are the editing machine's clock (`unix_ms`); a clock set wrong puts entries on the wrong side of
@@ -167,7 +170,7 @@ No new dependency. `serde` / `serde_json` and `sha2` as already pinned in `crate
 | Message / exit | Cause | Fix |
 |---|---|---|
 | `explain prints its own JSON; it takes no --render or --chat` (exit 2) | Those flags shape compose output | Drop them; use `nxdb compose` for the context text |
-| `topic_gap` is null | The store has fewer than two topics | Expected. With no known word the gap is all `prior_gap` and `top_words` is empty; see `unknown_words` |
+| `topic_gap.top_words` is empty | The store knows no word of the question (see `unknown_words`) | Expected: the gap is all `prior_gap` then. Ask with words that the documents use |
 | `runs` is empty | The sketch path was taken, a document held the whole question, or `--span-reads 0` | Expected |
 | `--at must be YYYY-MM-DDTHH:MM:SSZ (UTC) or milliseconds since 1970` (exit 2) | The moment is not one of the two forms | Use `2026-12-12T12:00:00Z` or milliseconds |
 | `chain_ok: false` (exit 1) | A log line was changed, removed or cut | Run `nxdb store log` for the bad line; restore the log from a backup. Counts after the bad line are not shown |

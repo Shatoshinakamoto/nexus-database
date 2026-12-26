@@ -764,13 +764,13 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
     use crate::serve_votes as sv;
     let (cfg, role) = (&sh.cfg, policy.role);
     let status = |code: &str| match code {
-        "bad_pack" | "irreversible_step" | "pq_required" | "bad_id" | "bad_vote" | "bad_app" => 400,
+        "bad_pack" | "irreversible_step" | "pq_required" | "bad_id" | "bad_vote" | "bad_app" | "bad_report" => 400,
         // Content rules of a v2 pack at upload (serve_packs::publish): the caller's pack is at fault.
         "recipe_has_values_or_bad_step" | "needs_consent" | "consent_not_share" => 400,
         "consent_expired" | "bad_consent" => 400,
         "own_pack" => 403,
         "not_found" => 404,
-        "stale_vote" | "limit_reached" => 409,
+        "stale_vote" | "stale_report" | "no_such_pair" | "limit_reached" => 409,
         "too_large" => 413,
         "commons_full" | "index_full" => 503,
         _ => 500,
@@ -859,7 +859,7 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
                     if !hourly_budget(sh, "vote", policy, now) {
                         return Resp::err(429, "vote budget exceeded");
                     }
-                    crate::serve_intents::record(&cfg.root, id, &req.body, now as i64)
+                    crate::serve_intents::record(&cfg.root, id, &req.body, min_publishers(cfg), now as i64)
                         .map(|a| serde_json::to_value(a).unwrap_or_default())
                 }
                 _ => return Resp::err(404, "not found"),
@@ -921,7 +921,7 @@ fn hourly_budget(sh: &Shared, what: &str, policy: &TokenPolicy, now: u64) -> boo
     true
 }
 
-/// How many distinct voters / publishers a warning or consensus needs.
+/// How many distinct voters, publishers or reporters a warning, consensus or gap row needs (`--warn-k`).
 fn min_publishers(cfg: &ServeConfig) -> usize {
     use crate::serve_votes as sv;
     match cfg.warn_k {
@@ -1376,6 +1376,14 @@ pub fn check_token(addr: &SocketAddr, name: &str, token: &str) -> Result<Option<
 /// Security: a wrong or damaged folder is noticed by the person who starts the server, not by its clients (CWE-636,
 /// NIST SI-7). The text names no file contents.
 pub fn check_root(root: &Path, other: bool) -> Result<Option<String>, String> {
+    // SECURITY: a mistyped path, or a drive that is not connected, must not become a new and empty pack commons or
+    // reputation book, because `--packs` and `--embodied` make the folders they need (CWE-636).
+    if !root.is_dir() {
+        return Err(format!(
+            "there is no folder {}: check the path, or make the folder first",
+            root.display()
+        ));
+    }
     if crate::store::state_stamp(root).is_some() {
         // The open does not read the word table of the router file, and without it every question gets 503: check the
         // whole file. Partition files are not read here: the answers name one that cannot be read.
@@ -1448,6 +1456,21 @@ fn handle_tcp(stream: TcpStream, sh: &Shared) {
     }
 }
 
+/// Writes the use counts of the open stores that have waited for a minute ([`Store::write_uses_when_due`]), so that a
+/// server which is stopped or killed loses the uses of at most the last minute, also when no more questions come.
+fn write_uses(sh: &Shared) {
+    if !sh.cfg.count_uses {
+        return;
+    }
+    for slot in &sh.stores {
+        // A store that is being opened is left for the next turn. The slot is free again before anything is written.
+        let st = slot.try_lock().ok().and_then(|c| c.store.clone());
+        if let Some(st) = st {
+            st.write_uses_when_due();
+        }
+    }
+}
+
 /// Runs the blocking `nxdb serve` loop on `listener` until `stop` is set.
 ///
 /// Errors: plain HTTP on a non-loopback listener (see `check_listener`), or a listener that cannot be polled.
@@ -1497,6 +1520,7 @@ pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>
             while !ended.load(Ordering::Acquire) {
                 std::thread::park_timeout(Duration::from_secs(1));
                 log_busy(&sh, false);
+                write_uses(&sh);
             }
         })
     };
@@ -2420,7 +2444,8 @@ mod tests {
         let d = tmp("root");
         let no = |r: Result<Option<String>, String>| r.unwrap_err();
         assert!(no(check_root(&d, false)).contains("is not a store"));
-        assert!(no(check_root(&d.join("missing"), false)).contains("is not a store"));
+        assert!(no(check_root(&d.join("missing"), false)).contains("there is no folder"));
+        assert!(no(check_root(&d.join("missing"), true)).contains("there is no folder"));
         // Other uses without a store: a warning.
         assert!(check_root(&d, true).unwrap().unwrap().contains("503"));
         sample_partition(&d);

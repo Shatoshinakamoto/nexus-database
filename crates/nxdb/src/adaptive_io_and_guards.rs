@@ -271,7 +271,8 @@ impl TopicSafetyGuardRegistry {
     /// Returns how many earlier words were kept although they were not given again (always 0 for other topics).
     ///
     /// Errors: invalid id; a disabled definition of the locked topic, or one that would leave it without any word
-    /// (`guard_locked`).
+    /// (`guard_locked`); a definition of another topic that is on and has no word (`guard_needs_words`): it would be
+    /// listed as on and block nothing (CWE-693). Without words a topic can only be defined switched off.
     pub fn define_guard(&mut self, topic_id: &str, enabled: bool, keywords: Vec<String>) -> Result<usize, String> {
         validate_topic_id(topic_id)?;
         let locked = is_locked_topic(topic_id);
@@ -310,6 +311,11 @@ impl TopicSafetyGuardRegistry {
                 return Err("guard_locked: the child-safety word list cannot be empty; name at least one word".into());
             }
         }
+        if enabled && !words.iter().any(|k| usable_word(k)) {
+            return Err("guard_needs_words: a topic that is on needs at least one word with a letter or a digit; to \
+                        switch it off use `nxdb topic-guard toggle <guards.json> <topic-id> --disable`"
+                .into());
+        }
         self.guards.insert(
             topic_id.to_string(),
             TopicSafetyGuard {
@@ -327,15 +333,19 @@ impl TopicSafetyGuardRegistry {
         self.guards.get(topic_id)
     }
 
-    /// Plain-words warnings about the locked topic in a loaded file: an entry with no usable word (written by hand or
-    /// by a version before 2026-12-22) blocks nothing although it is listed as on. The file is not changed.
+    /// Plain-words warnings about topics in a loaded file that are on (the locked one always is) and have no usable word:
+    /// written by hand or by an older version, they block nothing although they are listed as on. The file is not changed.
     pub fn warnings(&self) -> Vec<String> {
         self.guards
             .values()
-            .filter(|g| is_locked_topic(&g.topic_id) && !g.keywords.iter().any(|k| usable_word(k)))
+            .filter(|g| (g.enabled || is_locked_topic(&g.topic_id)) && !g.keywords.iter().any(|k| usable_word(k)))
             .map(|g| {
+                let (kind, again) = match is_locked_topic(&g.topic_id) {
+                    true => ("locked topic", "add its words again"),
+                    false => ("topic", "switch it off, or add words"),
+                };
                 format!(
-                    "the locked topic '{}' has no words, so it blocks nothing: add its words again with \
+                    "the {kind} '{}' has no words, so it blocks nothing: {again} with \
                      `nxdb topic-guard define <guards.json> {} <kw1,kw2,...>`",
                     g.topic_id, g.topic_id
                 )
@@ -658,8 +668,16 @@ mod tests {
         reg.define_guard("medical_rx", true, vec!["prescribe".into()]).unwrap();
         reg.define_guard("medical_rx", true, vec!["dosage".into()]).unwrap();
         assert_eq!(reg.guard("medical_rx").unwrap().keywords, ["dosage"]);
-        reg.define_guard("medical_rx", true, vec![]).unwrap();
+        // Findings of 2026-12-26, 45: a topic that is on without a word blocks nothing, so it is refused and the earlier
+        // definition stays. Switched off, it may be empty.
+        for empty in [vec![], vec![" , ".to_string(), "!!".into()]] {
+            assert!(reg.define_guard("medical_rx", true, empty).unwrap_err().starts_with("guard_needs_words"));
+        }
+        assert_eq!(reg.guard("medical_rx").unwrap().keywords, ["dosage"]);
+        reg.define_guard("medical_rx", false, vec![]).unwrap();
         assert!(reg.guard("medical_rx").unwrap().keywords.is_empty() && reg.warnings().is_empty());
+        reg.set_topic_enabled("medical_rx", true).unwrap();
+        assert!(reg.warnings()[0].contains("the topic 'medical_rx' has no words"));
     }
 
     /// A list that could not be read back is refused before anything is written, and long lists stay quick.

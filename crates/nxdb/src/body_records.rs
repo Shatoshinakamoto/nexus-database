@@ -133,6 +133,29 @@ pub fn value_text(v: &serde_json::Value) -> Result<String, String> {
     Ok(t)
 }
 
+/// Whether two values are the same except for the last bits of fractional numbers.
+///
+/// SECURITY: whole numbers, texts, names and the shape must be equal; two fractions may be at most two steps of the
+/// 64-bit format apart, so no changed value passes as a rounding (NIST SI-7).
+fn equal_but_rounding(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) if x.is_f64() && y.is_f64() => match (x.as_f64(), y.as_f64()) {
+            (Some(x), Some(y)) => {
+                x.is_sign_negative() == y.is_sign_negative() && x.to_bits().abs_diff(y.to_bits()) <= 2
+            }
+            _ => false,
+        },
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| equal_but_rounding(x, y))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| equal_but_rounding(v, w)))
+        }
+        _ => a == b,
+    }
+}
+
 fn map_key(kind: &str, key: &str) -> String {
     format!("{kind}\n{key}")
 }
@@ -220,6 +243,32 @@ impl Records {
     /// The canonical JSON text of one entry, borrowed (a hot reader decodes it straight into its own type).
     pub fn get_text(&self, kind: &str, key: &str) -> Option<&str> {
         self.map.get(&map_key(kind, key)).map(String::as_str)
+    }
+
+    /// How many values of `self` and `other` differ only in the last bits of a fractional number; `None` when they
+    /// differ in anything else.
+    ///
+    /// Until 2026-12-26 the JSON reader could be off by the last bit of a long fraction. A body that such a program opened
+    /// and folded holds the number as it was read then, and the journal holds it as it was written. Both are the same
+    /// value for every use, so `verify` counts them instead of calling the body damaged.
+    pub(crate) fn differ_by_rounding(&self, other: &Records) -> Option<u64> {
+        if self.map.len() != other.map.len() {
+            return None;
+        }
+        let mut n = 0;
+        for ((ka, a), (kb, b)) in self.map.iter().zip(&other.map) {
+            if ka != kb {
+                return None;
+            }
+            if a != b {
+                let (a, b) = (serde_json::from_str(a).ok()?, serde_json::from_str(b).ok()?);
+                if !equal_but_rounding(&a, &b) {
+                    return None;
+                }
+                n += 1;
+            }
+        }
+        Some(n)
     }
 
     /// Entries of every kind.
@@ -383,6 +432,38 @@ mod tests {
             o.scan("pref", "", 10).into_iter().map(|x| x.0).collect::<Vec<_>>(),
             ["mail/c"]
         );
+    }
+
+    /// Fractions are read back exactly, and only a difference in their last bits counts as a rounding.
+    #[test]
+    fn fractions_are_read_back_exactly() {
+        let mut x = 0.123_456_789_f64;
+        for i in 0..20_000 {
+            x = 3.7 * x * (1.0 - x);
+            let y = if i % 2 == 0 { x } else { x * 1e-9 };
+            let t = serde_json::to_string(&y).unwrap();
+            assert_eq!(serde_json::from_str::<f64>(&t).unwrap().to_bits(), y.to_bits(), "{t}");
+        }
+        let with = |v: serde_json::Value| {
+            let mut r = Records::default();
+            r.apply(&[RecSet::put("aff", "k", v)]).unwrap();
+            r
+        };
+        let next = |v: f64, n: u64| f64::from_bits(v.to_bits() + n);
+        let a = with(serde_json::json!({"n": 3, "s": [0.7, "t"]}));
+        let near = with(serde_json::json!({"n": 3, "s": [next(0.7, 1), "t"]}));
+        assert_eq!(a.differ_by_rounding(&a), Some(0));
+        assert_eq!(a.differ_by_rounding(&near), Some(1));
+        for other in [
+            serde_json::json!({"n": 3, "s": [next(0.7, 9), "t"]}),
+            serde_json::json!({"n": 4, "s": [0.7, "t"]}),
+            serde_json::json!({"n": 3, "s": [0.7, "u"]}),
+            serde_json::json!({"n": 3, "s": [0.7]}),
+            serde_json::json!({"n": 3, "s": [-0.7, "t"]}),
+        ] {
+            assert_eq!(a.differ_by_rounding(&with(other)), None);
+        }
+        assert_eq!(a.differ_by_rounding(&Records::default()), None);
     }
 
     #[test]

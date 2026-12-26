@@ -32,7 +32,8 @@ ring =0.17.14, sha2 =0.10.9 (both already pinned; no new crate).
 
 ## 6. Limitations
 Incremental trusts an unchanged manifest root: bit rot inside a chunk shows only in a deep audit, so run a full deep
-audit now and then. A receipt proves roots read, not who the reader was beyond the signature. No CLI wiring yet; the
+audit now and then. A receipt proves roots read, not who the reader was beyond the signature. `nxdb sweep-slices` prints the
+slices (below); the receipts are library functions, and no command writes or checks one yet. The
 runtime side (`sweep_exec`) calling this and real answers are PC check PC-NXDB-46-1. Measured on a synthetic store.
 
 ## 7. Troubleshooting

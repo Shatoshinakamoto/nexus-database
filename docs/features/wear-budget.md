@@ -43,21 +43,30 @@ workload ratings count reads too; NXDB only counts its own writes, so the HDD bu
 **Charging.** With `--wear-ledger FILE`, a writer that makes something new first checks that its output does not exist
 yet, so a job that cannot start is never charged. It then charges its planned bytes to the drive that will hold the
 output. The commands that change a store in place (`store teach`, `forget`, `import`, `research-remember` and `compact`)
-charge the drive that holds the store:
+charge the drive that holds the store. The moves of `store tiers` are background writes: they need `--wear-ledger`, charge the
+drive they go to, and are always refused over the budget:
 
 | Writer | Planned bytes | Settled to |
 |---|---|---|
 | `pack` | input files + manifest reserve | output file size |
-| `gguf import` | GGUF size + 1 % + 16 MiB | output file size |
-| `gguf export` | partition size | output file size |
+| `gguf import`, `convert import` | size of the model file + 1 % + 16 MiB | output file size |
+| `gguf export`, `convert export` | partition size | output file size |
+| `model import` | size of the GGUF + 1 % + 16 MiB | sum of the model's files |
+| `model export` | size of the original model file | output file size |
 | `store build` | 1.6 x corpus file + 16 MiB (measured 1.24 x on DBpedia) | sum of the store's files |
 | `store teach`, `store forget` | 2 MiB + twice the store's edits files | all bytes written: the partition file as a whole, journal, checkpoint and edit log; a text that is there already writes no partition |
 | `store research-remember`, `store import` | the same for every part of the text (research-remember: also for every old part, and the research file) | all bytes written: every partition file as a whole, the research cache or the import list, journal, checkpoint and edit log. A partition file also holds its sketch and hashes, so this is more than the `bytes_written` of the report |
-| `store compact` | 1.5 times the router, the id index and the sliced sketch | the new files and the new line of the edit log |
+| `store compact` | 1.5 times the router, the id index and the sliced sketch, + 16 MiB | the new files and the new line of the edit log |
+| `store slice` | a quarter of the store's folder + 16 MiB | size of the new sketch file |
+| `store tiers apply`, `move`, `attach` | the size of each partition or archive that is copied | the bytes copied |
 | `probe-write` | sequential bytes + appends x 4 KiB | bytes written |
 
-After the job, the charge is replaced by the bytes really written. A job that fails keeps its planned bytes charged:
-a half-written temp file wore the drive too. That errs towards counting more wear, never less.
+After the job, the charge is replaced by the bytes really written, also when the job ended with an error. A request that was
+refused before it wrote anything (an unknown document number, a text that is not UTF-8) costs nothing. A job that failed
+half-way is charged what it had written by then as partitions, archives or exported files, because a half-written temporary
+file wore the drive too. Small records (a few KiB of journal) of a failed job are not counted. Two cases keep the planned
+bytes, which errs towards more wear: a program that was killed, and a `probe-write` that failed. (Until 2026-12-26 every
+failed job kept its planned bytes, so a few typing mistakes could use up the budget of a day.)
 
 **Drive keys.** The kernel device name (`nvme0n1`, `sda`, `vda`). Otherwise `fs-<type>` for RAM and network
 filesystems. On Windows the physical disk number (`pd1`; `pd0_1` for a volume that spans two disks), so every volume
@@ -92,7 +101,8 @@ never overwrite or follow into another file.
 
 | Control | How | Standard |
 |---|---|---|
-| Fail safe on wear | Background writes over budget are refused; failed jobs stay charged; RAM is the only class without a limit | NIST SC-5 |
+| Fail safe on wear | Background writes over budget are refused; a failed job is charged what it had written, a killed one what it had planned; RAM is the only class without a limit | NIST SC-5 |
+| Refused requests cannot use up the day | A command that ends with an error gives back what it did not write | CWE-400 |
 | Bounded probe | At most 64 MiB sequential, 256 appends of 4 KiB, and 60 s; defaults 16 MiB, 32 appends, 10 s; never automatic | CWE-400, NIST SC-5 |
 | No overwrite, no symlink follow | The scratch file is created with O_CREAT\|O_EXCL: an existing file, folder or symlink (even a dangling one) is refused and left untouched | CWE-59, CWE-367 |
 | Cleanup | The scratch file is removed on every path, including errors (a guard's Drop) | CWE-459 |
@@ -142,7 +152,7 @@ No new dependency: std, serde and serde_json (already pinned, OSV-clean 2026-12-
 
 | Symptom | Cause and fix |
 |---|---|
-| `wear budget: drive ... has X of Y GB used today` | `--enforce-wear` and the job does not fit; wait for the next UTC day, raise `--share-pct`, set the real rating, or drop `--enforce-wear` |
+| `wear budget: drive ... has used X of Y today and this job plans Z` (in tier moves `and this move writes Z`) | `--enforce-wear`, or a tier move, and the job does not fit; wait for the next UTC day, raise `--share-pct`, set the real rating, or drop `--enforce-wear` |
 | `wear ledger: ledger_locked` | Another nxdb process is updating the ledger; retry. A lock left by a crash clears itself after 10 minutes |
 | `wear ledger: bad_ledger_entry` / `bad_ledger_json` | The ledger was edited or damaged; fix it by hand or move it aside (a missing ledger starts empty) |
 | `write probe failed: File exists` | The scratch path exists (or is a symlink); pick a new name |
@@ -162,7 +172,10 @@ No new dependency: std, serde and serde_json (already pinned, OSV-clean 2026-12-
   ledger byte-identical; flags over the caps exit 2; with a tiny rating, `pack --enforce-wear` is refused with no
   output file and no charge, and without it the job is written, warned and settled to the file size; an existing
   output is refused before charging. `store_edits_are_charged_to_the_ledger`: the five store commands that write in place
-  are charged, a repeated text is not, and an edit over the budget is refused with nothing written.
+  are charged, a repeated text is not, and an edit over the budget is refused with nothing written. An edit that is refused
+  for another reason costs nothing, and the sizes in the messages have a unit that shows them.
+- `store::tiers::tests::moves_refused_over_wear_budget_and_nothing_lost`: a move over the budget is refused, a finished one is
+  charged its bytes, and a copy that failed its check is charged, too.
 - Cloud measurements 2026-12-12 (ext4 on a virtio disk `vda`, classed network; tmpfs), raw JSON in
   [data/nxdb25-26](../research/data/nxdb25-26/):
 

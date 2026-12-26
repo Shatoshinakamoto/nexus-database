@@ -27,9 +27,10 @@ flowchart LR
 * `nxdb escalate fit` fits one temperature per (model, kind) by negative log-likelihood on answered decisions
   (at least 20) and stores it in an `nxdb-temperatures-v1` file ([format](../files/nxdb-temperatures.md)).
   A file is refused, with the lines named and nothing written, when a record already carries an `escalation` field:
-  that record is this policy's own output, where the second model has already answered, so fitting on it would
-  measure the policy against itself and store a temperature that looks better than it is (asked for by the
-  benchmark thread for NXDB-74, 2026-12-26).
+  `nexus-runtime decide --escalate-below T` writes that field, and there the second model may have answered already.
+  Fitting on such a record would measure the policy against itself and store a temperature that looks better than it is
+  (asked for by the benchmark thread for NXDB-74, 2026-12-26). The answers of `nxdb escalate decide` have another form
+  (`chosen`, `confidence`, `temperature`, `step`) and are no input for `fit` at all.
 * `nxdb escalate decide` applies the policy to decision records: per record `chosen`, `confidence`, `temperature`
   and `step` (`accept`, `escalate`, `uncertain`). A record whose numbers cannot be true gets `{id, kind, error}` and no
   step, so a caller sees that this question was not decided. `--attempt 1` marks answers that already came from the escalated
@@ -90,7 +91,7 @@ None added (serde, serde_json; decision.rs for the fit).
 |---|---|
 | `no stored temperature for this model and kind; run escalate fit or pass --raw` | fit that kind first, or pass `--raw` knowingly |
 | `need at least 20 answered <kind> decisions, found N` | run more labelled items through `nexus-runtime decide` |
-| `<file>: line(s) N already carry an \`escalation\` field ...` | fit on the decisions of one model: take the plain `decide` output, not the output of `escalate decide` |
+| `<file>: line(s) N already carry an \`escalation\` field ...` | fit on the decisions of one model: run `nexus-runtime decide` without `--escalate-below` and take that output |
 | `give exactly one of --temps FILE or --raw` | pass one of them |
 | `--attempt must be 0 or 1` | the policy escalates once; attempt 1 is the escalated answer |
 | `rates and thresholds: at most 32 values each, strictly between 0 and 1` | fix `--rates` / `--thresholds` |

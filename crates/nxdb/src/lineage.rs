@@ -176,7 +176,15 @@ pub struct KinshipFolderReport {
     pub cosine: f64,
     pub tensors: usize,
     pub min_cosine: f64,
+    /// A linear merge takes the two models: related weights, the same shapes, and no metadata difference that a merge
+    /// refuses.
     pub compatible: bool,
+    /// Metadata keys in which the models differ and which a merge takes only with `--soft-metadata` (then from the first
+    /// source). Empty when the option is not needed.
+    pub soft_metadata_keys: Vec<String>,
+    /// Why a merge would refuse the pair (its own message); absent when `compatible`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused_because: Option<String>,
 }
 
 /// The lineage record of a composed model (`lineage.nxdbp`, segment `lineage/json`).
@@ -510,10 +518,16 @@ fn open_sources(paths: &[&Path]) -> Result<Vec<Model>, String> {
     paths.iter().map(|p| Model::open(p)).collect()
 }
 
-/// Metadata equality for "same shape": every key except `general.*` (names, urls) must match; the architecture too.
+/// Metadata equality for "same shape": every key except `general.*` (names, urls) must match; the architecture too. The
+/// order of the keys in a file means nothing; a key that a file names twice counts twice.
 fn same_metadata(a: &[Kv], b: &[Kv]) -> bool {
-    let keep = |k: &&Kv| !k.key.starts_with("general.") || k.key == "general.architecture";
-    a.iter().filter(keep).eq(b.iter().filter(keep))
+    let kept = |all: &[Kv]| {
+        let named = |k: &&Kv| !k.key.starts_with("general.") || k.key == "general.architecture";
+        let mut v: Vec<Kv> = all.iter().filter(named).cloned().collect();
+        v.sort_by(|x, y| x.key.cmp(&y.key));
+        v
+    };
+    kept(a) == kept(b)
 }
 
 /// Keys a soft-metadata merge lets differ (besides `general.*`): the chat template and the context length.
@@ -615,18 +629,33 @@ pub fn kinship(base: &Model, other: &Model) -> (f64, usize) {
     }
 }
 
-/// Measures weight kinship between two NXDB model folders before a merge (NXDB-84).
+/// Measures weight kinship between two NXDB model folders before a merge (NXDB-84), and asks the checks of a merge with
+/// `--soft-metadata`, so that `compatible` never promises a merge that is then refused.
+///
+/// # Errors
+/// A folder that does not open.
 pub fn kinship_folders(a: &Path, b: &Path) -> Result<KinshipFolderReport, String> {
-    let ma = Model::open(a)?;
-    let mb = Model::open(b)?;
-    let (cosine, tensors) = kinship(&ma, &mb);
+    let ms = [Model::open(a)?, Model::open(b)?];
+    let (cosine, tensors) = kinship(&ms[0], &ms[1]);
+    let checked = check_shapes(&ms, true).and_then(|soft| {
+        kinship_all(&ms)?;
+        check_quantised(&ms, &differing_parts(&ms)?.iter().map(String::as_str).collect::<Vec<_>>())?;
+        Ok(soft)
+    });
+    let (soft, refused) = match checked {
+        Ok(soft) => (soft, None),
+        Err(e) => (BTreeSet::new(), Some(e)),
+    };
+    let [ma, mb] = ms;
     Ok(KinshipFolderReport {
         model_a_root: ma.root,
         model_b_root: mb.root,
         cosine,
         tensors,
         min_cosine: KINSHIP_MIN,
-        compatible: tensors > 0 && cosine >= KINSHIP_MIN,
+        compatible: refused.is_none(),
+        soft_metadata_keys: soft.into_iter().collect(),
+        refused_because: refused,
     })
 }
 
@@ -1127,28 +1156,9 @@ pub fn merge_linear_with(
     merge_exact(sources, &normal, dest, lim, opts, None)
 }
 
-/// The merge itself. `w` sums to 1 and is used as it is: dividing by the sum a second time can change a weight's last
-/// digit, and with it the merged model. `recipe`: the record this merge must reproduce, whose evidence it takes over.
-fn merge_exact(
-    sources: &[&Path],
-    w: &[f64],
-    dest: &Path,
-    lim: &Limits,
-    opts: &MergeOptions,
-    recipe: Option<&Lineage>,
-) -> Result<BuildReport, String> {
-    let ms = open_sources(sources)?;
-    if let Some(r) = recipe {
-        // SECURITY: the wrong model is refused before anything is computed or written (CWE-345).
-        same_sources(r, &ms)?;
-    }
-    if ms.len() < 2 || w.len() != ms.len() {
-        return Err("a merge needs 2 to 8 sources and one weight each".into());
-    }
-    // SECURITY: a recipe's weights come from a file (CWE-20).
-    if w.iter().any(|x| !x.is_finite() || *x <= 0.0) || (w.iter().sum::<f64>() - 1.0).abs() > 1e-9 {
-        return Err("a recipe's weights must be positive and finite, with a sum of 1".into());
-    }
+/// Refuses sources whose shapes or metadata a merge cannot take. With `soft`, returns the metadata keys that differ and
+/// that the merge takes from source 0.
+fn check_shapes(ms: &[Model], soft: bool) -> Result<BTreeSet<String>, String> {
     let base = &ms[0];
     for m in &ms[1..] {
         let same = m.schema.family == base.schema.family
@@ -1177,19 +1187,89 @@ fn merge_exact(
                     &b.part,
                 )
             })
-            && (opts.soft_metadata || same_metadata(&m.metadata, &base.metadata));
+            && (soft || same_metadata(&m.metadata, &base.metadata));
         if !same {
             return Err("sources differ in shape or metadata: a linear merge needs the same architecture".into());
         }
     }
     // SECURITY: with soft metadata, only the allow-listed keys may differ; they are recorded (CWE-20, NIST AU-3).
-    let mut soft: BTreeSet<String> = BTreeSet::new();
-    if opts.soft_metadata {
+    let mut keys: BTreeSet<String> = BTreeSet::new();
+    if soft {
         let arch = base.schema.family.clone().unwrap_or_default();
         for m in &ms[1..] {
-            soft.extend(soft_metadata_diff(&base.metadata, &m.metadata, &arch)?);
+            keys.extend(soft_metadata_diff(&base.metadata, &m.metadata, &arch)?);
         }
     }
+    Ok(keys)
+}
+
+/// The partitions of source 0 that are not the same in every source (their roots are compared, no data is read).
+fn differing_parts(ms: &[Model]) -> Result<Vec<String>, String> {
+    let parts: BTreeSet<&str> = ms[0].schema.tensors.iter().map(|t| t.part.as_str()).collect();
+    let mut out = Vec::new();
+    for p in parts {
+        let roots: Vec<String> = ms
+            .iter()
+            .map(|m| part_root(&m.dir().join(p)))
+            .collect::<Result<_, _>>()?;
+        if roots.iter().any(|r| *r != roots[0]) {
+            out.push(p.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// A tensor of the partitions `to_write` that differs between the sources must be blendable (F32, F16 or BF16).
+fn check_quantised(ms: &[Model], to_write: &[&str]) -> Result<(), String> {
+    for t in ms[0].schema.tensors.iter().filter(|t| to_write.contains(&t.part.as_str())) {
+        if elem_size(t.ggml_type).is_some() {
+            continue;
+        }
+        for name in segment_names(t) {
+            let roots: Vec<String> = ms
+                .iter()
+                .map(|m| {
+                    let r = m.part(&t.part)?;
+                    r.segment(&name)
+                        .map(|s| s.root.clone())
+                        .ok_or_else(|| "segment missing".to_string())
+                })
+                .collect::<Result<_, _>>()?;
+            if roots.iter().any(|r| *r != roots[0]) {
+                return Err(format!(
+                    "tensor {} is quantised and differs between sources: refused",
+                    t.name
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The merge itself. `w` sums to 1 and is used as it is: dividing by the sum a second time can change a weight's last
+/// digit, and with it the merged model. `recipe`: the record this merge must reproduce, whose evidence it takes over.
+fn merge_exact(
+    sources: &[&Path],
+    w: &[f64],
+    dest: &Path,
+    lim: &Limits,
+    opts: &MergeOptions,
+    recipe: Option<&Lineage>,
+) -> Result<BuildReport, String> {
+    let ms = open_sources(sources)?;
+    if let Some(r) = recipe {
+        // SECURITY: the wrong model is refused before anything is computed or written (CWE-345).
+        same_sources(r, &ms)?;
+    }
+    if ms.len() < 2 || w.len() != ms.len() {
+        return Err("a merge needs 2 to 8 sources and one weight each".into());
+    }
+    // SECURITY: a recipe's weights come from a file (CWE-20).
+    if w.iter().any(|x| !x.is_finite() || *x <= 0.0) || (w.iter().sum::<f64>() - 1.0).abs() > 1e-9 {
+        return Err("a recipe's weights must be positive and finite, with a sum of 1".into());
+    }
+    let base = &ms[0];
+    let soft = check_shapes(&ms, opts.soft_metadata)?;
     let kin = kinship_all(&ms)?;
     // Which partitions are identical in every source (roots only), and which tensors need blending.
     let parts: BTreeSet<&str> = base.schema.tensors.iter().map(|t| t.part.as_str()).collect();
@@ -1217,32 +1297,7 @@ fn merge_exact(
         }
     }
     // A tensor that differs between sources must be blendable.
-    for t in base
-        .schema
-        .tensors
-        .iter()
-        .filter(|t| to_write.contains(&t.part.as_str()))
-    {
-        if elem_size(t.ggml_type).is_none() {
-            for name in segment_names(t) {
-                let roots: Vec<String> = ms
-                    .iter()
-                    .map(|m| {
-                        let r = m.part(&t.part)?;
-                        r.segment(&name)
-                            .map(|s| s.root.clone())
-                            .ok_or_else(|| "segment missing".to_string())
-                    })
-                    .collect::<Result<_, _>>()?;
-                if roots.iter().any(|r| *r != roots[0]) {
-                    return Err(format!(
-                        "tensor {} is quantised and differs between sources: refused",
-                        t.name
-                    ));
-                }
-            }
-        }
-    }
+    check_quantised(&ms, &to_write)?;
     // Caps before the first byte. A recipe also writes the schema and metadata once (its root is read from them).
     let records = serde_json::to_vec(&base.metadata).map_or(0, |v| v.len() as u64)
         + 4096 * (base.schema.tensors.len() as u64 + 16)
@@ -2339,4 +2394,28 @@ mod tests {
             "453ea6b9395792327a5bd58bc84f2b9c092501d393e596758af77607e54ca73a",
         ),
     ];
+
+    /// `kinship` promises a merge only when the merge takes the pair.
+    #[test]
+    fn kinship_says_compatible_only_for_a_pair_that_can_be_merged() {
+        let d = tmp("kinship-merge");
+        let la: Vec<Layer> = (0..2).map(|l| layer_vals(0, 0.0, l)).collect();
+        let lb: Vec<Layer> = (0..2).map(|l| layer_vals(3, 0.05, l)).collect();
+        let g = globals(1);
+        let a = model(&d, "a", &la, &g, T_F32, None);
+        let b = model(&d, "b", &lb, &g, T_F32, None);
+        let deeper: Vec<Layer> = (0..3).map(|l| layer_vals(0, 0.0, l)).collect();
+        let c = model(&d, "c", &deeper, &g, T_F32, None);
+        let r = kinship_folders(&a, &b).unwrap();
+        assert!(r.compatible && r.refused_because.is_none() && r.soft_metadata_keys.is_empty(), "{r:?}");
+        let r = kinship_folders(&a, &c).unwrap();
+        assert!(!r.compatible && r.cosine > 0.9 && r.refused_because.is_some(), "{r:?}");
+        // The order of the metadata in a file means nothing: such a pair merges without an option, as `kinship` says.
+        let swapped = |m: &[Kv]| -> Vec<Kv> { m.iter().rev().cloned().collect() };
+        let meta = Model::open(&a).unwrap().metadata;
+        assert!(meta.len() > 2 && same_metadata(&meta, &swapped(&meta)));
+        let twice: Vec<Kv> = meta.iter().chain(&meta[..]).cloned().collect();
+        assert!(!same_metadata(&meta, &twice) && !same_metadata(&meta, &meta[1..]));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
