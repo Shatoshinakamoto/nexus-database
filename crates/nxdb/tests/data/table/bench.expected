@@ -1,0 +1,20 @@
+sheet Runs
+
+| Machine | Run | Tokens  | Seconds | Rate            | Beats | Total  |
+| ------- | --- | ------- | ------- | --------------- | ----- | ------ |
+| laptop  | 1   | 256 tok | 13.9 s  | 18.417266 tok/s | false | 13.9 s |
+| laptop  | 2   | 256 tok | 14.2 s  | 18.028169 tok/s | false | 28.1 s |
+| laptop  | 3   | 256 tok | 13.7 s  | 18.686131 tok/s | false | 41.8 s |
+| desktop | 1   | 256 tok | 9.8 s   | 26.122449 tok/s | true  | 51.6 s |
+| desktop | 2   | 256 tok | 10.1 s  | 25.346535 tok/s | true  | 61.7 s |
+
+sheet Summary
+
+| Label            | Value            |
+| ---------------- | ---------------- |
+| Mean rate        | 21.3 ± 1.8 tok/s |
+| Fastest          | 26.122449 tok/s  |
+| Wall time        | 1.028333 min     |
+| Bandwidth needed | 82 GB/s          |
+| Runs over target | 2                |
+

@@ -1,5 +1,15 @@
 # Security log
 
+## 2026-12-26 — Sheets, CSV and Parquet files are read as untrusted input (OMS-D1 to D6)
+- **Type:** hardening (controls of a new feature)
+- **CVE / CWE / advisory:** none. CWE-20, CWE-22, CWE-59 (row file of a view), CWE-94 (formulas), CWE-190 (arithmetic), CWE-400, CWE-409 and CWE-674 (size, unpacking, depth), CWE-117 and CWE-150 (messages), CWE-354 (table files)
+- **Severity:** not scored; not listed in KEV (own code, no CVE)
+- **Affected:** `crates/nxdb/src/table/` (new), `crates/nxdb/src/bin/nxdb.rs`, `crates/nxdb/src/cli_options.rs`
+- **What changed:** nxdb reads three new kinds of files from other people: `.nxs` sheets, CSV files and Parquet files.
+- **Why it is secure now:** a formula is a closed expression language with its own parser; it can't call a program, open a file or use the network. Every size, depth and number of digits has a limit before work starts, and arithmetic that would overflow becomes a rounded number or an error. A view names its row file with a relative path inside its own folder. The Parquet reader is safe Rust, checks every length against the file and stops unpacking at a limit; what it does not know (nested columns, other codecs) is refused by name. Table files are nxdb partitions, so their checksums are checked before use. Details: [features/tables.md](features/tables.md), section 3 (NIST SI-10, SC-5, SSDF PW.5).
+- **Dependencies:** none added or changed.
+- **Verification:** on 2026-12-26 with Rust 1.97.0, the commands of the repository's CI run locally: `cargo test --locked -p nxdb --tests --examples` 833 passed, 0 failed, 3 ignored; `cargo clippy --locked -p nxdb --all-targets -- -D warnings` clean; `cargo audit --deny warnings` (0.23.0) and `gitleaks` 8.30.1 (history and files) without a finding.
+
 ## 2026-12-26 — Checks that see a cut log, exit codes that fail closed, and approvals beside a running agent
 - **Type:** patch and hardening
 - **CVE / CWE / advisory:** no CVE requested. CWE-778 and CWE-345 (a cut or deleted log passed its check), CWE-754 (a failed check or job ended with exit 0, impossible decision records were decided), CWE-354 (a damaged copy counted as good), CWE-362 and CWE-667 (the lock of a body), CWE-248 and CWE-191 (crashes), CWE-459 (half files), CWE-200 and CWE-178 (a store's own files on the partition routes)
