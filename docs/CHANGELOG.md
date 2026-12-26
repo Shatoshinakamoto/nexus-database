@@ -2,6 +2,16 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — NXDB-88 design: body read replicas by journal shipping
+
+### Added
+- `docs/research/nxdb88-body-read-replicas.md`: the design for read replicas of a body inside one owner's fleet.
+  One writer, several readers; a replica bootstraps from a signed checkpoint, catches up by journal records since
+  its own head, refuses a batch whole if it does not chain onto that head, carries how far behind it is in every
+  answer, and refuses every write with the writer's address. It names the four things that must land first,
+  starting with SHP-N1 (a signed fleet list, which does not exist), and the three things the design refuses: no
+  multi-writer, no automatic failover, no partial batches. Nothing is built; the row stays open.
+
 ## 2026-12-26 — NXDB-81 measured: an int8 latent prefix file costs 4x fewer bytes, and today such models get none
 
 ### Added
