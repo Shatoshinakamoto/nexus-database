@@ -15,6 +15,187 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   also has.
 - Plan row NXDB-20 said that nexus-engine has a module `nxdb_bridge.rs`. It does not, so the row is "partial" again.
 
+## 2026-12-26 — Commands that work as their help says, exit codes that tell the truth, and a body that two programs can write
+
+### Fixed
+- **`nxdb mcp --allow-write`** holds the lock of a body only while a tool runs. Before, it kept the lock until it ended, so
+  `nxdb body journal approve`, the only way to approve an irreversible step, could not run while the agent that asked for
+  it was running. Two servers can now write one body in turn. A call that waits more than 5 seconds for another writer
+  answers `body_busy`.
+- **`nxdb store build`** and **`nxdb roles import`** refuse a corpus or roster with fewer than two topics before they write
+  anything. Before, they built a store that no command could open. `nxdb lessons` says what to do about such a store.
+- **`--wear-ledger`** works for `store teach`, `forget`, `import`, `research-remember` and `compact`. Before, each of them
+  failed, because the flag asked for a new output while they change a store that is there.
+- **`nxdb replica catalog | sync`** refuse a store folder. A copy of a store held no texts, was still reported as good, and
+  a sync into a store could delete its router. The messages name `nxdb snapshot` instead. A sync also finds and repairs a
+  file of the copy whose bytes changed while its size stayed the same, and so does **`nxdb replica pull-packs`**.
+- **`nxdb body history --at`** with a moment before the last checkpoint no longer ends in a crash.
+- **`nxdb store log` and `store history`** report edits and compactions that have no entry (`missing_edits`, exit 1), so a cut
+  or deleted log no longer passes as whole, also in a store that was pulled from a snapshot. They end with exit 1 when the
+  state of the store cannot be read, count every entry whose edit did not take effect, and refuse a folder without a
+  store. An entry after a line that lost its line end keeps the chain, also in the logs of `nxdb serve`.
+- **`nxdb escalate fit | eval | decide`** no longer use a record with impossible numbers (a probability of 5, an option that
+  does not exist). `decide` answers with an error that names the wrong field, and all three count it in `invalid_records`.
+- **Commands that could do only a part of their work end with exit 1**, after they printed their report: `store import` of a
+  document with more than 1,024 parts, `roles import` with refused, unusable or cut roles, `escalate decide` with records that
+  were not decided, `compose-batch` with questions that got an error, and `store tiers apply` with a refused move. Before, a
+  script that reads only the exit code took them as done.
+- **`nxdb store import`** says `truncated` only when text was left out. Before, a document of exactly
+  1,024 parts was called truncated. **`nxdb roles import`** names the roles whose text was cut (`cut`).
+- **`nxdb ... | head`** no longer ends in a crash, and neither does a full disk. `nxdb cat --out` writes the new file only when every
+  byte passed its check, so a damaged segment leaves no half file.
+- **`nxdb branch merge`** reports two new documents with the same number, and the same text under two numbers of a topic, as
+  conflicts. Before, it said `merged`, and only `branch apply` refused the result. With `--strategy ours | theirs` a
+  document that one side only moved to another topic keeps its old place when its new one loses. Before, it was in neither.
+- **Tiers:** the questions of `compose`, `compose-batch`, `explain`, `sweep-slices`, `serve` and `mcp` can count for the
+  planner (`--count-uses`, below). Before, only `store query` counted, so partitions that a server read every day were planned
+  for the archive. `status`, `plan` and `apply` say in `uses_counted` which programs count. `store query --variants N` counts as one question,
+  and a partition whose move was refused keeps its count, so the next `apply` tries again.
+- **The wear budget** is charged with every byte that `store teach`, `forget`, `import`, `research-remember` and `compact` really
+  write: whole partition files, journal, checkpoint and edit log. Before, it counted a part of them.
+- **`nxdb store tiers`** without tiers names the `init` command. `verify` ends with exit 1 when it found an error.
+- **`nxdb body task start`** has the same default lease as the MCP tool: 1,800 seconds instead of 600.
+- **`nxdb code outline | find | refs | callers | read | replace | bench`** without `--index` read the folder instead of
+  answering with nothing. A file given with `--index` that is missing, damaged or of another folder ends with exit 1, also for
+  `code undo`, which no longer writes into such a file. A warning counts the files that were not read.
+- **`nxdb convert export | tensor`** also read the partitions that the image and adapter stores make, and find a tensor whose
+  name holds a space or another unusual character.
+- **`nxdb mcp`** writes one audit line instead of two for a refused store write, and no longer ends when nobody reads its
+  error output. After a failed write it gives the lock of the body back and reads the body again.
+- **`nxdb lessons record-fix`** and the MCP tool refuse a fix that is too long (`text_too_long`) instead of keeping its beginning.
+- **`nxdb replica sync`** with a damaged `catalog.json` in the replica checks and copies everything again. Before, it could
+  not go on. It names partitions of the replica that the primary does not list. **`replica pull-packs`** and publishing a
+  pack again repair a pack whose summary cannot be read; such a pack was in no list.
+- **`nxdb lessons`** with a missing argument ends with exit 2 and the help, like every other command.
+- **`GET /v1/partitions/<name>/range`** answers 404 for a partition that is not there. Both partition routes no longer hand
+  out the files that a store keeps for its owner: lesson memory, research cache, import list, edits and id index.
+
+### Added
+- `--count-uses` for `compose`, `compose-batch`, `explain`, `sweep-slices`, `serve` and `mcp`: off by default, because these
+  commands promise to write nothing.
+- `--head HEX` for `nxdb serve-audit verify` and `nxdb body verify`: checks that a log or journal still holds the line whose
+  hash was noted earlier. This shows lines that were cut off the end, which the chain alone cannot.
+
+### Upgrade notes
+- Scripts can meet exit code 1 in new places: `store log` and `store history` with edits that have no entry (also of a store
+  that was edited before the log existed), `store tiers apply | verify`, `code ... --index FILE` with an unusable file,
+  `branch merge` with the conflicts above, `replica` on a store folder, and the commands above that did only a part.
+- A client that fetched `lessons.nxdbp` or another of a store's own files through the partition routes gets 404 now.
+- `escalate decide` can return entries with `error` instead of `step`. `store log`, `store history`, `body verify` and `serve-audit
+  verify` have new fields.
+- An agent's server from before this version still keeps the lock of its body until it ends.
+
+## 2026-12-26 — Answers name only what the sources say, and running servers follow a changed store
+
+### Fixed
+- **`nxdb notebook check`** gives a sentence a source only when every value in it equals a value of the passage: numbers
+  with sign, unit and currency, dates and clock times, names with digits, `code` and quotations. Before, "8 bar" and
+  "1 bar" got the source of a passage that says "1.8 bar", "2 inch" that of "1/2 inch", "5 minutes" that of "5 seconds" and
+  "SHA-256" that of "AES-256". What an amount is counted by belongs to it ("5 mg per day" is not "5 mg per hour", "every 4 hours" not
+  "every hour"). The same value in another common spelling is found: "10ms", "10 ms" and "10 milliseconds", "1,200" and "1200", "$5 million" and "5,000,000
+  dollars", "2026-12-22", "22 December 2026", "Dec. 22, 2026" and "22.12.2026", also with months and units of time in German,
+  French and Spanish. On a hard set that we made ourselves, 122 of 130 wrong values now get no source (29 before), and 103 of
+  121 true sentences get theirs (85 before). [What it still does not see](features/notebook-and-roles.md#limitations-and-known-risks).
+- **`nxdb notebook check`** reads each item of a list, each row of a table, each heading and each paragraph of an answer as
+  a sentence of its own, so one unproven item no longer takes the source from the others. The number of a list item is not
+  compared.
+- **`nxdb notebook check`** no longer drops a sentence that claims something and also says "not in the sources". The part it
+  shows of a long passage never ends inside a word or value.
+- **`nxdb notebook` with `--doc`:** one unreadable file in a topic where no part of the documents was found no longer refuses
+  every answer. It is counted in `partitions_unreadable`, and the text of the answer says that parts may be missing.
+- **`nxdb serve` and `nxdb mcp`** see a teach, forget or compact by another program from the next request on. Before, the
+  texts of the changed file were missing until a restart, `nxdb mcp` could still answer with a forgotten text from its
+  cache, and its own writes were refused as `store_busy`. The lesson tools of `nxdb mcp` follow the same rule.
+- **Search in a store:** a plain question finds its text also when partitions were already read for the whole question
+  (`read_topics`, `GET /v1/snapshot/query`, `POST /v1/chat/completions`). A hit shows up to 200 characters around the match
+  when that lies behind the first 200, with `... ` in front.
+- **`nxdb serve`** no longer answers "no hits" when it could not search: 503 when the store does not open, and the names
+  (topic and shard) of the partitions that could not be read. It refuses to start on a folder without a usable store. `POST /v1/chat/completions` answers
+  400 when the last message has no text.
+- **`nxdb compose`** marks with ` ... ` exactly the places where text was left out, also at the start and the end. Before,
+  neighbouring sentences looked as if something was missing between them, and a cut end was not marked.
+- **Lessons:** when a verified fix fails again, the taught summary says so at once, also after a new fix was recorded.
+  Before, composed context went on naming the old confidence. A fix shown next that nobody tried yet is called that.
+- **Lessons:** a lesson never forgets a document that is not its own summary. Before, it went by the document number alone,
+  and that number could belong to another document after the summary was forgotten by hand and the store compacted.
+- **Lessons:** a full memory records new failures also when a taught summary cannot be removed at that moment.
+- **Pack warnings** compare the numbers in an app version as numbers, so 10.0 is newer than 9.0; the versions of a tally are
+  sorted that way.
+- **`nxdb mcp`** counts characters for `maxLength`, as its schema says, so text in other scripts is no longer refused by that
+  check. The byte limits of single tools still apply (`nxdb_import` 1 MiB, `lesson_record_fix` 4,096 bytes, `nxdb_teach`
+  64 KiB).
+- **`nxdb bound`** refuses `--bpp` together with a model file, checks `--hit` for every model, and says when it is not used.
+  **`nxdb bandwidth-plan`** names the listed devices and the missing room instead of one fixed three-way split.
+- **`nxdb lineage`** says that compressed files cannot be compared instead of calling them unrelated. They stay refused.
+- **`nxdb tools route`** no longer says `all_kept` after a cut, and **`nxdb branch merge`** lists nothing under `taken` when
+  the merge was refused.
+- Opening a store while another program edits it reads a whole state, instead of now and then an error or a store without
+  its latest edits.
+
+### Added
+- `Store::refresh` and `Store::is_current` for programs that keep a store open.
+
+### Upgrade notes
+- `nxdb serve` on a folder without a store ends with exit code 1. It still starts, with a warning, with `--packs`,
+  `--embodied`, `--tenants`, `--receipt-log-key` or `--revocations-key`, or when loose partition files are in the folder. A
+  store in the server's own folder that does not open, or whose router file fails its check, always stops the start.
+  Partition files are not read at that time: one that cannot be read is named in the answers. A client has to allow for
+  status 503 on the two search routes.
+- `GET /v1/snapshot/query` has the new field `partitions_unreadable`. `nxdb_store_list` shows `error` for a store that does
+  not open.
+
+## 2026-12-26 — Public site: search engines find the site map
+
+### Added
+- `site/robots.txt` names the site map. Two tests check that every address in the site map is a page, and that the title and
+  the description of every page are filled in (`site/tools/browse.test.mjs`).
+
+### Changed
+- `site/tools/browse.mjs --live` opens one page at a time with a pause of two seconds, and stops after the host of the site
+  refused three pages in a row. A refused page is reported as `refused` instead of as three faults of the page.
+
+## 2026-12-26 — The next Linux release starts on systems from 2024 on
+
+### Fixed
+- `release.yml` builds the Linux binary on Ubuntu 24.04 and stops when it needs a glibc newer than 2.39. It used
+  `ubuntu-latest`, which GitHub moved to Ubuntu 26.04, so the next release could have asked for glibc 2.43 and refused to
+  start on most installed systems. Published releases are unchanged ([commands/ci.md](commands/ci.md)).
+
+## 2026-12-26 — Public site: every Visual Lab follows the code
+
+### Changed
+- The last 25 labs that were drawn by the two old engines are written new: each has a small model that follows named
+  functions and constants of this repository, worked examples that the site check runs, links to the files, and a mark that
+  says whether the part is on, off until it is switched on, or an experiment. All 54 labs have this form now. A second
+  reader compared every lab with the source. List: [files/site-lab-specs.md](files/site-lab-specs.md).
+- The lab list is in seven groups named in plain words, and says what a lab shows and what it does not.
+- The site check fails for a lab that has no spec (`LAB_STRICT` in `site/tools/check.mjs`), and the build stops when the
+  lab list and the specs do not name the same labs.
+
+### Removed
+- The two old lab engines, whose numbers were made up (`_claude_studio.js`, `_gemini_studio.js`).
+- The lab about a disk cache for prompt starts: that part belongs to the NEXUS engine, not to this repository. Its old
+  address leads to the lab list ([configuration/site-vercel.md](configuration/site-vercel.md)).
+
+## 2026-12-26 — Public site: the pages follow the changes of 22 to 25 December, and old addresses work again
+
+### Added
+- Guides: merge recipes, closeness of two models and test results on the record (lineage); a copy of a body from an earlier
+  moment; the list of skills that agents lack; notes for an interrupted skill run; word forms in the notebook; what
+  rows with few bits cost to read; and what a study says about answers to reworded questions.
+- Command line page: what `nxdb` answers to a mistyped option, and `nxdb body fork`, which the help text does not list.
+- HTTP page: `GET` and `POST /v1/embodied/gaps`, and the shortest token for an address that other computers can reach.
+
+### Changed
+- All 52 guides, tutorials, examples and API pages were compared with the program of 25 December. Commands whose answer
+  had changed were run again, and a second reader checked every page against the code.
+- `site/tools/serve.mjs` does the slash step before the redirects, as the public host does
+  ([configuration/site-vercel.md](configuration/site-vercel.md)).
+
+### Fixed
+- Old addresses without `.html`, such as `/architecture` or `/wiki`, and folders under `/site/` ended at "not found".
+  They lead to the new pages again. A test follows every old address in `site/vercel.json` to a page.
+
 ## 2026-12-22 — NXDB-49 is measured on the PC in full
 
 ### Added

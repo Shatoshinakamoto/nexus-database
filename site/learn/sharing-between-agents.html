@@ -81,7 +81,8 @@ nxdb body pack verify other-agent --file notes.pack.json</code></pre></div>
     <span class="hljs-attr">&quot;states_added&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span>
     <span class="hljs-attr">&quot;edges_added&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
     <span class="hljs-attr">&quot;edges_kept_local&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span>
-    <span class="hljs-attr">&quot;labels_added&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span>
+    <span class="hljs-attr">&quot;labels_added&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;edges_refused&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span>
   <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;skills_added&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
     <span class="hljs-string">&quot;open-menu&quot;</span>
@@ -120,7 +121,7 @@ nxdb body pack verify other-agent --file notes.pack.json</code></pre></div>
 </tr>
 <tr>
 <td>Your public key and the time the pack was made</td>
-<td></td>
+<td>Steps in the map on buttons such as Send, Pay or Delete</td>
 </tr>
 </tbody>
 </table></div>
@@ -131,11 +132,15 @@ A pack is a readable text file, so look through it before you give it away.</p>
 <li>The program checks the signatures, whether you trust the key, and the hash of every part. A single changed letter
 gives <code>bad_pack</code>.</li>
 <li>For a step from outside, at most three successes and three failures are counted. So a plan may use it, but it does
-not look like long experience.</li>
+not look like long experience. It is no proof either: <code>nxdb body skill compile</code> answers <code>not_proven</code> until your own
+agent has walked the route often enough.</li>
 <li>The first time your own agent takes that step, its own result replaces the numbers from outside.</li>
 <li>An imported skill starts at zero runs, and each step is compared with the real screen when it runs.</li>
 <li>A skill with a step on a button called Send, Pay, Delete or the like is left out, with the note
-<code>irreversible_step</code>. A server refuses the whole pack that holds such a skill.</li>
+<code>irreversible_step</code>. Such a step in the map of screens is left out too, and <code>edges_refused</code> in the answer counts
+them. A server refuses the whole pack that holds such a skill.</li>
+<li>A name for a screen that came with a pack is marked as borrowed. <code>--labels</code> does not pass it on until you name the
+screen yourself with <code>nxdb body label</code>.</li>
 </ol>
 <h2 id="a-server-that-collects-packs">A server that collects packs</h2>
 <p><code>nxdb serve</code> can hold packs for a group. This is off until you add <code>--packs</code>:</p>
@@ -158,8 +163,10 @@ curl -s -H <span class="hljs-string">&quot;Authorization: Bearer <span class="hl
   <span class="hljs-punctuation">]</span>
 <span class="hljs-punctuation">}</span></code></pre></div>
 <p><code>GET /v1/packs/</code> followed by the full <code>sha256</code> gives the file back. Set <code>NXDB_SERVE_READER_TOKEN</code> to a second token
-for people who may read and vote, but not publish. The server checks that a pack is whole and signed. Whether to trust
-its maker is up to each reader.</p>
+for people who may read and vote, but not publish. The server checks that a pack is whole and signed. It
+refuses a pack with a skill that sends or pays, and a pack from another program that holds a voice sample without the
+speaker's signed consent. The answer names the reason in one word. The map of screens is checked by the program of each
+reader, which leaves out steps on buttons such as Send. Whether to trust the maker is also up to each reader.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -192,6 +199,28 @@ five; three is the smallest. The same number holds for the consensus.</p>
 <p>With <code>--embodied</code>, the server also keeps a list of computers that offer to do work, and a <strong>reputation</strong> for each. It
 rises with each finished task that has a receipt in a public log and no complaint. A new computer starts at 0. Only the
 administrator can add results.</p>
+<p>If a computer is stolen, its key has to go. Start the server with <code>--revocations-key</code> and the public key of the person
+who runs the group. It then takes lists of withdrawn keys that this person signed, and hides these computers from the
+next request on. A list that is not newer than the one it holds is refused, and so is a list dated more than two minutes
+ahead of the server's clock. No <code>nxdb</code> command writes such a list.</p>
+<h3 id="what-nobody-can-do-yet">What nobody can do yet</h3>
+<p>An agent also learns what it could not do. <code>nxdb body gap list my-agent</code> shows such <em>gaps</em>. With <code>--embodied</code>, the
+server collects them, so that a group sees which skill is missing most. Start it with <code>nxdb serve notes --embodied</code> and
+report one:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">KEY=$(openssl rand -hex 32)
+curl -s -H <span class="hljs-string">&quot;Authorization: Bearer <span class="hljs-variable">$NXDB_SERVE_TOKEN</span>&quot;</span> http://127.0.0.1:8787/v1/embodied/gaps \
+  --data <span class="hljs-string">&#x27;{&quot;kind&quot;:&quot;cannot_do&quot;,&quot;app&quot;:&quot;notes&quot;,&quot;intent&quot;:&quot;print&quot;,&quot;reporter_key&quot;:&quot;&#x27;</span><span class="hljs-variable">$KEY</span><span class="hljs-string">&#x27;&quot;,&quot;count&quot;:2}&#x27;</span>
+curl -s -H <span class="hljs-string">&quot;Authorization: Bearer <span class="hljs-variable">$NXDB_SERVE_TOKEN</span>&quot;</span> http://127.0.0.1:8787/v1/embodied/gaps</code></pre></div>
+<div class="code" data-lang="json" data-title="both answers"><div class="code-title">both answers</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;accepted&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;gaps&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>The second answer is empty on purpose. A gap is listed only when at least three different reporters sent it, so one
+person's work does not show. After two more reports, with other keys and the counts 4 and 6, the list is:</p>
+<div class="code" data-lang="json" data-title="answer after three reporters"><div class="code-title">answer after three reporters</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;gaps&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;app&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;notes&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;intent&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;print&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;cannot_do&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;median_count&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">4</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">3</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>median_count</code> is the middle one of the counts, so one huge number does not move it much. A newer report from the same
+key replaces the older one, and a key can send 50 reports a day. <code>intent</code> is a word from a fixed list, such as <code>print</code>,
+<code>read</code> or <code>create_file</code>; a text of your own is refused.</p>
+<p>No <code>nxdb</code> command sends these reports. <code>nxdb body gap reports</code> prints some, but in the form of another server; this one
+answers <code>bad_gap</code> to them.</p>
 <div class="table-wrap"><table><thead><tr><th>Test on a Linux server</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Sign and write a pack with 3,000 screens and 50 skills</td><td>22.4 to 25.1 thousandths of a second</td><td><a href="../reference/research/nxdb58-packs.html">research/nxdb58-packs</a></td></tr><tr><td>Read such a pack in</td><td>125 to 153 thousandths of a second</td><td><a href="../reference/research/nxdb58-packs.html">research/nxdb58-packs</a></td></tr><tr><td>Consensus over 2,000 packs, all skills, first question after a start</td><td>272 to 281 thousandths of a second</td><td><a href="../reference/research/nxdb58-network-records.html">research/nxdb58-network-records</a></td></tr><tr><td>The same question after that</td><td>13.8 to 16.3 thousandths of a second</td><td><a href="../reference/research/nxdb58-network-records.html">research/nxdb58-network-records</a></td></tr></tbody></table></div>
 <p>The time a network needs is not included, and more packs make the consensus slower. These packs came from simulated
 agents. A collection from many real people does not exist yet.</p>
@@ -200,8 +229,8 @@ agents. A collection from many real people does not exist yet.</p>
 <li><code>nxdb body pack export</code> puts two signatures on each pack, unless you add <code>--no-pq</code>: Ed25519, and ML-DSA-65, which is
 made to hold against quantum computers (CWE-347).</li>
 <li>No publisher is trusted until you list the key (NIST AC-3).</li>
-<li>The key folder may not be inside the body, and new key files are made readable for their owner
-alone (CWE-732).</li>
+<li>The key folder may not be inside the body, also not through a link. New key files are made readable for their owner
+alone. On Linux and macOS, a key that others on the computer can read is refused with <code>key_not_private</code> (CWE-732).</li>
 <li>No MCP tool exports or reads in a pack, so a model cannot do it with its tools. Only if you start the
 <a href="../api/mcp.html">MCP server</a> with <code>--pack-inbox</code> can the program that runs the model hand in packs. It takes them from
 that one folder, and names the trusted keys itself.</li>
@@ -211,7 +240,7 @@ that one folder, and names the trusted keys itself.</li>
 <aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
 <ul>
 <li>A signature shows who made a pack and that it is unchanged. It does not show that the routes are good.</li>
-<li>One person can make many keys. Votes, consensus and reputation are hints, not proof.</li>
+<li>One person can make many keys. Votes, consensus, reputation and the list of gaps are hints, not proof.</li>
 <li>The check for buttons such as Send knows English words only and looks at names, so an icon without a name passes.</li>
 <li>An app update can make a pack useless, because its screens no longer match.</li>
 </ul>
@@ -223,6 +252,7 @@ that one folder, and names the trusted keys itself.</li>
 <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_votes.rs" rel="noopener noreferrer" class="src-link">serve_votes.rs</a></li>
 <li>Consensus and reputation: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_consensus.rs" rel="noopener noreferrer" class="src-link">serve_consensus.rs</a>,
 <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_reputation.rs" rel="noopener noreferrer" class="src-link">body_reputation.rs</a></li>
+<li>Gaps and the list of computers: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_embodied.rs" rel="noopener noreferrer" class="src-link">serve_embodied.rs</a></li>
 <li>The study: <a href="../reference/research/nxdb58-network-records.html">network records, measured</a></li>
 </ul>
 </div></aside>
@@ -234,15 +264,15 @@ that one folder, and names the trusted keys itself.</li>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/sharing-between-agents.page"><code>site/content/learn/sharing-between-agents.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/experience-memory.html"><span>Previous</span>Learning from failures</a><a class="pager-next" href="../learn/credits.html"><span>Next</span>Credits and licences</a></nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#make-a-pack-and-read-it-in">Make a pack and read it in</a></li><li class="toc-l2"><a href="#what-goes-into-a-pack-and-what-stays">What goes into a pack, and what stays</a></li><li class="toc-l2"><a href="#how-others-experience-is-treated">How others' experience is treated</a></li><li class="toc-l2"><a href="#a-server-that-collects-packs">A server that collects packs</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#make-a-pack-and-read-it-in">Make a pack and read it in</a></li><li class="toc-l2"><a href="#what-goes-into-a-pack-and-what-stays">What goes into a pack, and what stays</a></li><li class="toc-l2"><a href="#how-others-experience-is-treated">How others' experience is treated</a></li><li class="toc-l2"><a href="#a-server-that-collects-packs">A server that collects packs</a></li><li class="toc-l3"><a href="#what-nobody-can-do-yet">What nobody can do yet</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
     <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
-    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

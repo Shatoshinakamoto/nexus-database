@@ -32,6 +32,8 @@
  *   - CWE-200: `hidePrivate` replaces the name of a private NEXUS repository, and
  *     the paths written after it, in every page the builders write; the check
  *     reports a page where one is left.
+ *   - CWE-200: `unlinkUnlisted` takes the link off the name of any other repository
+ *     of this account in a repository document that becomes a reference page.
  *   - CWE-200: only public repositories may be listed. The manifest has no
  *     field for a private repository, and the check refuses any link to a repository that is not on the public allow-list.
  *
@@ -338,6 +340,25 @@ const PRIVATE_NAME = /(https:\/\/github\.com\/[^"'\s<>)]+)|\b(?:p2p-ai|nexus-p2p
  */
 export function hidePrivate(html) {
   return String(html).replace(PRIVATE_NAME, (hit, link) => link ?? 'master-service');
+}
+
+/**
+ * One link to a repository of this account: its attributes, the repository name and the link text.
+ * SECURITY: every repeat has an upper limit, so the time stays linear in the length of the page (CWE-1333).
+ */
+const ACCOUNT_LINK = new RegExp(`<a\\b[^<>]{0,300}?\\shref="https://github\\.com/${REPO_OWNER}/([\\w.-]{1,100})[^"<>]{0,600}"[^<>]{0,300}>((?:[^<]|<(?!/?a\\b)){0,2000})</a>`, 'gi');
+
+/**
+ * Take the link off the name of a repository that is not on the public list; the text stays.
+ * Documents of a repository may mention any repository of the account. On the site such a link would be dead for a
+ * visitor, or name internal work, and `checkEcosystem` refuses it. Use it for reference pages made from repository
+ * documents only: in a page written by hand such a link is a mistake, and there the check must say so.
+ * @param {string} html finished page
+ * @returns {string} the page without those links
+ * Security: information exposure (CWE-200), deny by default: a repository is linked only if it is on `PUBLIC_REPOS`.
+ */
+export function unlinkUnlisted(html) {
+  return String(html).replace(ACCOUNT_LINK, (hit, repo, text) => (PUBLIC_REPOS.has(repo.toLowerCase().replace(/\.git$/, '')) ? hit : text));
 }
 
 /**

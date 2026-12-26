@@ -47,6 +47,8 @@ const ALPHA: f64 = 0.5;
 /// pairs). Measured on 1,313 DBpedia partitions (docs/research/nxdb5-router-bench.md): same recall as 10 bits,
 /// 1.8 instead of 1.78 partitions read per known-item query, 2.5x less RAM.
 pub const DEFAULT_SKETCH_BITS: u32 = 4;
+/// Fewest topics a store can have: routing compares topics, so one alone cannot be routed.
+pub const MIN_TOPICS: usize = 2;
 /// Words kept for the short known-item query set (three word pairs).
 const SHORT_QUERY_WORDS: usize = 4;
 /// NXDB-38c: question tokens scanned for runs (`Index::spans`); a longer input is a passage, not a lookup.
@@ -756,6 +758,15 @@ impl TopicCounts {
     }
 }
 
+/// What to do about a corpus or a store with `n` topics when that is too few: one text, so that build and open agree.
+/// (`lessons.rs` knows this refusal by the words "at least two topics".)
+pub(crate) fn too_few_topics(n: usize) -> String {
+    format!(
+        "an nxdb store needs at least two topics and this one has {n}: build a new store from a corpus with documents \
+         of two or more topics"
+    )
+}
+
 /// NXDB-36: the word-major table of v1 (leaf-major) topic counts. Words without any count are left out; a word
 /// listed twice, or a word id out of range, refuses the counts (CWE-20).
 pub(crate) fn table_of(counts: &TopicCounts) -> Result<WordTable, String> {
@@ -831,8 +842,8 @@ impl Index {
         mut words: WordTable,
         parts: Vec<PartitionInfo>,
     ) -> Result<Index, String> {
-        if leaves.len() < 2 {
-            return Err("corpus needs at least two topics".into());
+        if leaves.len() < MIN_TOPICS {
+            return Err(too_few_topics(leaves.len()));
         }
         if leaf_docs.len() != leaves.len() || words.leaf_total.len() != leaves.len() {
             return Err("topic counts are inconsistent".into());

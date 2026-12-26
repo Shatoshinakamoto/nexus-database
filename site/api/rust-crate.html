@@ -148,7 +148,52 @@ the edit must be opened again. Until then the texts of the changed file are miss
 PartitionReader::<span class="hljs-title function_ invoke__">verify_all</span>(&amp;<span class="hljs-keyword">mut</span> <span class="hljs-keyword">self</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;(<span class="hljs-type">usize</span>, <span class="hljs-type">u64</span>), PartitionError&gt;</code></pre></div>
 <h3 id="ask-a-server">Ask a server</h3>
 <p><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs" rel="noopener noreferrer" class="src-link"><code>NxdbClient</code></a> in <code>nxdb::serve</code> talks to <a href="http.html">nxdb serve</a>. Use
-<code>NxdbClient::with_tls</code> for every address except <code>127.0.0.1</code>, so that the token is encrypted on its way.</p>
+<code>NxdbClient::with_tls</code> for every address except <code>127.0.0.1</code>, so that the token is encrypted on its way. A client made
+with <code>NxdbClient::new</code> refuses other addresses before it connects.</p>
+<h3 id="recipes-forks-and-interrupted-runs">Recipes, forks and interrupted runs</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Command</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>lineage::merge_linear_with</code></td>
+<td>Merges models; with <code>recipe_only</code> it keeps only the recipe, but needs room for the whole mix while it works</td>
+<td><code>nxdb lineage merge --recipe-only</code></td>
+</tr>
+<tr>
+<td><code>lineage::materialize_recipe</code></td>
+<td>Works such a recipe out from the same sources and refuses another result</td>
+<td><code>nxdb lineage materialize</code></td>
+</tr>
+<tr>
+<td><code>lineage::kinship_folders</code></td>
+<td>Measures how close two models are</td>
+<td><code>nxdb lineage kinship</code></td>
+</tr>
+<tr>
+<td><code>lineage::attach_evidence</code></td>
+<td>Adds test scores to the record of a merged or grown model. It checks no signature</td>
+<td>none; <code>nxdb lineage show</code> prints them and marks an output with fewer points than its best source</td>
+</tr>
+<tr>
+<td><code>Body::fork_at</code></td>
+<td>Makes a new body as it was at a moment</td>
+<td><code>nxdb body fork</code></td>
+</tr>
+<tr>
+<td><code>body_saga::save_run_checkpoint</code>, <code>resume_run_checkpoint</code></td>
+<td>The first notes where a skill run stopped. The second says if the screen is still the same, so that the run may go on</td>
+<td>none</td>
+</tr>
+</tbody>
+</table></div>
+<p>The guides on <a href="../learn/lineage.html">lineage</a> and <a href="../learn/agent-tasks-and-skills.html">skills</a> say what each does not
+do.</p>
 <h2 id="every-public-module">Every public module</h2>
 <p>A <em>module</em> is one drawer of the library, and each has a file of the same name. <strong>A star means that no command, no agent
 tool and no web address uses the module.</strong> Only a Rust program can reach it.</p>
@@ -192,6 +237,10 @@ tool and no web address uses the module.</strong> Only a Rust program can reach 
 <tr>
 <td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/op.rs" rel="noopener noreferrer" class="src-link">op</a></td>
 <td>One store operation, asked and answered as JSON</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/cli_options.rs" rel="noopener noreferrer" class="src-link">cli_options</a></td>
+<td>Which options each command takes; checked before it starts</td>
 </tr>
 <tr>
 <td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/knowledge_branch.rs" rel="noopener noreferrer" class="src-link">knowledge_branch</a></td>
@@ -347,7 +396,7 @@ blocks.</p>
 </tr>
 <tr>
 <td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_embodied.rs" rel="noopener noreferrer" class="src-link">serve_embodied</a></td>
-<td>A directory of machines and their record</td>
+<td>A directory of machines and their record; a list of what agents could not do</td>
 </tr>
 <tr>
 <td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_witness.rs" rel="noopener noreferrer" class="src-link">serve_witness</a></td>
@@ -676,7 +725,7 @@ library has such blocks in seven files:</p>
 <td>Ask the system for free space</td>
 </tr>
 <tr>
-<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_pack.rs" rel="noopener noreferrer" class="src-link">body_pack.rs</a></td>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/sign.rs" rel="noopener noreferrer" class="src-link">sign.rs</a></td>
 <td>Ask the system which user runs the program</td>
 </tr>
 <tr>
@@ -708,15 +757,15 @@ them. One part of <code>store</code>, the document converter, starts another pro
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/api/rust-crate.page"><code>site/content/api/rust-crate.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../api/http.html"><span>Previous</span>HTTP routes</a><span></span></nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#at-a-glance">At a glance</a></li><li class="toc-l2"><a href="#add-it-to-your-program">Add it to your program</a></li><li class="toc-l2"><a href="#the-functions-most-programs-need">The functions most programs need</a></li><li class="toc-l3"><a href="#open-a-store-and-ask">Open a store and ask</a></li><li class="toc-l3"><a href="#find-exact-words">Find exact words</a></li><li class="toc-l3"><a href="#build-a-store">Build a store</a></li><li class="toc-l3"><a href="#teach-and-forget">Teach and forget</a></li><li class="toc-l3"><a href="#check-one-file">Check one file</a></li><li class="toc-l3"><a href="#ask-a-server">Ask a server</a></li><li class="toc-l2"><a href="#every-public-module">Every public module</a></li><li class="toc-l3"><a href="#stores-and-answers">Stores and answers</a></li><li class="toc-l3"><a href="#files-proofs-and-copies">Files, proofs and copies</a></li><li class="toc-l3"><a href="#servers">Servers</a></li><li class="toc-l3"><a href="#models">Models</a></li><li class="toc-l3"><a href="#drives">Drives</a></li><li class="toc-l3"><a href="#safety">Safety</a></li><li class="toc-l3"><a href="#memory-of-an-agent">Memory of an agent</a></li><li class="toc-l3"><a href="#lists-and-trials">Lists and trials</a></li><li class="toc-l2"><a href="#read-all-the-details">Read all the details</a></li><li class="toc-l2"><a href="#what-is-stable">What is stable</a></li><li class="toc-l2"><a href="#code-without-memory-checks">Code without memory checks</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#at-a-glance">At a glance</a></li><li class="toc-l2"><a href="#add-it-to-your-program">Add it to your program</a></li><li class="toc-l2"><a href="#the-functions-most-programs-need">The functions most programs need</a></li><li class="toc-l3"><a href="#open-a-store-and-ask">Open a store and ask</a></li><li class="toc-l3"><a href="#find-exact-words">Find exact words</a></li><li class="toc-l3"><a href="#build-a-store">Build a store</a></li><li class="toc-l3"><a href="#teach-and-forget">Teach and forget</a></li><li class="toc-l3"><a href="#check-one-file">Check one file</a></li><li class="toc-l3"><a href="#ask-a-server">Ask a server</a></li><li class="toc-l3"><a href="#recipes-forks-and-interrupted-runs">Recipes, forks and interrupted runs</a></li><li class="toc-l2"><a href="#every-public-module">Every public module</a></li><li class="toc-l3"><a href="#stores-and-answers">Stores and answers</a></li><li class="toc-l3"><a href="#files-proofs-and-copies">Files, proofs and copies</a></li><li class="toc-l3"><a href="#servers">Servers</a></li><li class="toc-l3"><a href="#models">Models</a></li><li class="toc-l3"><a href="#drives">Drives</a></li><li class="toc-l3"><a href="#safety">Safety</a></li><li class="toc-l3"><a href="#memory-of-an-agent">Memory of an agent</a></li><li class="toc-l3"><a href="#lists-and-trials">Lists and trials</a></li><li class="toc-l2"><a href="#read-all-the-details">Read all the details</a></li><li class="toc-l2"><a href="#what-is-stable">What is stable</a></li><li class="toc-l2"><a href="#code-without-memory-checks">Code without memory checks</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
     <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
-    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

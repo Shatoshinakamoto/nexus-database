@@ -91,8 +91,9 @@ pub use research::{
 pub const MAX_TEACH_BYTES: usize = edit::MAX_TEXT_BYTES;
 pub use edit::MAX_SOURCE_BYTES;
 pub use edit::{
-    compact, edit_bench, history_at, index_ids, parse_moment, read_log, CompactReport, EditBench, EditReport,
-    EditStore, HistoryAt, IdsReport, LogEntry, LogReport, EDITS_FILE,
+    compact, edit_bench, history_at, index_ids, log_fault, parse_moment, read_log, CompactReport, EditBench,
+    EditReport, EditStore, HistoryAt, IdsReport, LogEntry, LogReport, EDITS_FILE, IDS_FILE,
+    LOG_FILE,
 };
 
 use crate::cache::{self, CacheStats, Lookup, ParsedPart, PartCache};
@@ -325,8 +326,12 @@ pub fn build_with_codec(
     if let Some((id, why)) = secret {
         return refuse(format!("document {id} of the corpus: {why}"));
     }
+    // A store with fewer topics is refused by every later command, teach included, so it is refused before it exists.
+    if counts.leaves.len() < router::MIN_TOPICS {
+        return refuse(router::too_few_topics(counts.leaves.len()));
+    }
     if shards.len() > MAX_PARTITIONS {
-        return Err("too many partitions".into());
+        return refuse("too many partitions".into());
     }
     let mut written = 0u64;
     let n = shards.len();
@@ -970,12 +975,52 @@ pub struct Store {
     /// NXDB-38e: bytes this handle wrote to edits.journal and edits.nxdbp (commits and folds), for the CLI's wear
     /// accounting (`--wear-ledger`).
     edits_written: u64,
+    /// Bytes of the other files this handle wrote in the store: rewritten partition files, the research cache and the
+    /// import record, whole files as they lie on the disk. With `edits_written` this is what a wear ledger charges
+    /// ([`Store::disk_bytes_written`]). Atomic because a partition is written through `&self`.
+    files_written: std::sync::atomic::AtomicU64,
     /// NXDB-38g: edit-only handle whose edited partitions have no sketch in RAM: `find_duplicate` adds the edited
     /// partitions holding a taught document with the text's key (the edits' `text_keys`) to the sliced candidates.
     dup_keys: bool,
     /// NXDB-57: fetcher for partition files missing on disk (a lazy remote snapshot mirror); None = local only.
     fetcher: Option<std::sync::Arc<dyn PartFetch>>,
+    /// State of the store's files just before this handle read them, or just after its own last edit (still under the
+    /// edit lock). [`Store::refresh`] compares it with the files as they are now.
+    stamp: Option<StateStamp>,
+    /// The caller's `sketch_ram_mb` and sliced-sketch choice, for [`Store::refresh`].
+    opened_with: (u64, SlicedUse),
+    /// Size of the partition cache in MiB (0 = none), for [`Store::refresh`].
+    cache_mb: u64,
+    /// Which partitions the questions of this handle used, for the tier planner; None = not counted, the handle then
+    /// writes nothing ([`Store::count_uses`]).
+    uses: Option<std::sync::Mutex<tiers::UseLog>>,
 }
+
+/// (length, modified time in ns) of the three files that say which state a store is in: the router, the edits
+/// checkpoint and the edits journal. Every teach, forget, fold and compaction changes at least one of them: a teach
+/// or forget appends to the journal, which most often is the only one of the three it touches.
+pub(crate) type StateStamp = [(u64, u128); 3];
+
+/// The state of store folder `dir` now; None when it has no router (no store). Costs three file look-ups and reads
+/// no content.
+///
+/// Limit: a program that replaces a file by one of the same length and puts the old time back is not noticed. The
+/// stamp only decides when to open again; what is read is still checked against its hashes (NIST SI-7).
+pub(crate) fn state_stamp(dir: &Path) -> Option<StateStamp> {
+    let st = |name: &str| -> (u64, u128) {
+        std::fs::metadata(dir.join(name))
+            .map(|m| {
+                let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+                (m.len(), t.map_or(0, |d| d.as_nanos()))
+            })
+            .unwrap_or((0, 0))
+    };
+    let router = st("router.nxdbp");
+    (router.0 > 0).then(|| [router, st(EDITS_FILE), st(JOURNAL_FILE)])
+}
+
+/// Times a store is read when another program edits it meanwhile; the last time under the edit lock (CWE-400: bounded).
+const OPEN_TRIES: usize = 3;
 
 /// Documents for a runtime sweep (`Store::sweep_export`): `(partition#id, text)` in sweep order.
 #[derive(Debug, Default, Clone, Serialize)]
@@ -991,7 +1036,8 @@ pub struct SweepExport {
 pub struct Match {
     pub id: u64,
     pub shard: String,
-    /// First 200 characters of the document.
+    /// Up to 200 characters of the document: its beginning when the matching words stand there, else the text around them
+    /// with `... ` in front.
     pub snippet: String,
 }
 
@@ -1007,11 +1053,13 @@ pub struct QueryReport {
     /// Partitions in read order (shard names), at most 64 listed.
     pub order: Vec<String>,
     pub partitions_selected: usize,
-    /// Partitions scanned for matches (from disk or from the cache).
+    /// Partitions scanned for matches (from disk or from the cache), each counted once.
     pub partitions_read: usize,
-    /// Of those, served by the shared cache without touching the file (NXDB-18).
+    /// Of those, searched in the shared cache (NXDB-18). The file is opened then only to show a match that stands
+    /// behind the first 200 characters of its document.
     pub partitions_from_cache: usize,
-    /// Bytes of the scanned partitions' document segments.
+    /// Bytes of the scanned partitions' document segments; a partition searched a second time for a run of words
+    /// (`span`) counts again.
     pub bytes_read: u64,
     /// Measured wall time of routing and of reading + matching.
     pub route_ms: f64,
@@ -1029,6 +1077,13 @@ pub struct QueryReport {
     /// this query: the routing is not trustworthy, so `matches` is empty. Callers must treat it as an error.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub router_error: Option<String>,
+}
+
+impl QueryReport {
+    /// True when every selected partition could be read and the routing can be trusted, so no hit really means none.
+    pub fn complete(&self) -> bool {
+        self.router_error.is_none() && self.partitions_unreadable.is_empty()
+    }
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1050,12 +1105,81 @@ impl Store {
     }
 
     /// `open_with`; `models` false = NXDB-38b edit-only open (no word table; only `EditStore` asks for it).
+    ///
+    /// Several files make up one state, and a reader takes no lock. So the state is noted before and after reading: when
+    /// another program changed it in between, what was read may be half old and half new, and the store is read again.
+    /// Without this, a store that was only being edited could be reported as damaged, or answer without its latest
+    /// edits for a moment. An error is returned at once when nothing changed meanwhile.
+    ///
+    /// The last try holds the edit lock, so that a program that edits without a pause cannot keep readers out. Where the
+    /// lock cannot be had (a read-only folder, a long compaction) that try reads without it.
+    ///
+    /// Security: bounded tries (CWE-400); the state seen before reading is kept in the handle, so a change that no try
+    /// could escape is still noticed by [`Store::refresh`] (CWE-362, CWE-367).
     pub(crate) fn open_inner(
         dir: &Path,
         sketch_ram_mb: u64,
         sliced_use: SlicedUse,
         models: bool,
     ) -> Result<Store, String> {
+        let mut tries = 1;
+        loop {
+            let _lock = (tries == OPEN_TRIES).then(|| edit::lock_once(dir).ok());
+            let before = state_stamp(dir);
+            let r = Self::open_once(dir, sketch_ram_mb, sliced_use, models);
+            if tries == OPEN_TRIES || state_stamp(dir) == before {
+                return r.map(|mut st| {
+                    st.stamp = before;
+                    st
+                });
+            }
+            tries += 1;
+        }
+    }
+
+    /// True while the store's files are in the state this handle has in memory (its own edits included).
+    pub fn is_current(&self) -> bool {
+        self.stamp.is_some() && state_stamp(&self.dir) == self.stamp
+    }
+
+    /// Opens the store again if another program taught, forgot or compacted since this handle read it; true when it
+    /// did. A program that keeps a store open (a server) calls this before it answers. Without a change it costs three
+    /// file look-ups.
+    ///
+    /// The options of the first open, the cache size and the fetcher stay. The cache starts empty: it may hold a
+    /// partition with a text that was forgotten since (CWE-212, CWE-524).
+    ///
+    /// # Errors
+    /// As for [`Store::open`]. The handle then keeps its old state, so the caller must not answer from it (fail
+    /// closed): the next call tries again.
+    pub fn refresh(&mut self) -> Result<bool, String> {
+        if self.is_current() {
+            return Ok(false);
+        }
+        self.reopen()?;
+        Ok(true)
+    }
+
+    /// [`Store::refresh`] without looking whether anything changed.
+    pub(crate) fn reopen(&mut self) -> Result<(), String> {
+        let mut st = Store::open_inner(&self.dir, self.opened_with.0, self.opened_with.1, self.models)?;
+        st.set_cache_mb(self.cache_mb);
+        st.fetcher = self.fetcher.clone();
+        st.edits_written = self.edits_written;
+        st.files_written = std::mem::take(&mut self.files_written);
+        st.uses = self.uses.take();
+        *self = st;
+        Ok(())
+    }
+
+    /// Notes the state this handle's own edit left behind, so that [`Store::refresh`] does not read it again.
+    /// Precondition: the caller holds the edit lock since `begin_edit`, so no other program's edit is in between.
+    fn restamp(&mut self) {
+        self.stamp = state_stamp(&self.dir);
+    }
+
+    /// One try of [`Store::open_inner`].
+    fn open_once(dir: &Path, sketch_ram_mb: u64, sliced_use: SlicedUse, models: bool) -> Result<Store, String> {
         let t0 = Instant::now();
         let mut rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
         if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
@@ -1437,9 +1561,46 @@ impl Store {
             models,
             ids_max: None,
             edits_written: 0,
+            files_written: Default::default(),
             dup_keys: dup_keys && index_uses_sliced,
             fetcher: None,
+            stamp: None, // set by `open_inner`
+            opened_with: (sketch_ram_mb, sliced_use),
+            cache_mb: 0,
+            uses: None,
         })
+    }
+
+    /// Counts from now on which partitions the questions of this handle use, for a store with tiers (NXDB-56): without
+    /// it, a partition that only this program reads looks unused and is planned for the archive. The counts go to
+    /// `tiers-uses.json` in the store folder after every 64 questions or once a minute, and when the handle is
+    /// dropped. They stay across [`Store::refresh`]. A store without tiers gets no file.
+    ///
+    /// Security: this makes a handle that only reads write one small file, so it is off unless the operator asks for it
+    /// (`--count-uses`; least privilege, NIST AC-6).
+    pub fn count_uses(&mut self) {
+        if self.uses.is_none() {
+            self.uses = Some(std::sync::Mutex::new(tiers::UseLog::new(&self.dir)));
+        }
+    }
+
+    /// Notes one question that used the partitions `parts` (index positions; each counts once).
+    pub(crate) fn note_use(&self, parts: impl IntoIterator<Item = usize>) {
+        if let Some(log) = &self.uses {
+            let files = parts.into_iter().filter_map(|p| self.files.get(p)?.file_name()?.to_str());
+            log.lock().unwrap_or_else(|e| e.into_inner()).note(files);
+        }
+    }
+
+    /// Writes the counts of [`Store::count_uses`] now. Nothing to do without them.
+    ///
+    /// # Errors
+    /// The folder cannot be written, or another program holds the edit lock. The counts are kept for the next try.
+    pub fn flush_uses(&self) -> Result<(), String> {
+        match &self.uses {
+            Some(log) => log.lock().unwrap_or_else(|e| e.into_inner()).flush(tiers::USES_WAIT),
+            None => Ok(()),
+        }
     }
 
     /// Store folder.
@@ -1462,7 +1623,9 @@ impl Store {
         let ord = order(&self.index, &slices, question, OrderMode::Sketch);
         let mut out = SweepExport::default();
         let mut bytes = 0u64;
+        let mut used = Vec::new();
         'parts: for &i in &ord {
+            used.push(i);
             // SECURITY: slices are in index order, so `i` is also the partition's file index.
             let Some(mut r) = self.open_part(i) else {
                 out.unreadable.push(self.index.partitions[i].name.clone());
@@ -1483,6 +1646,7 @@ impl Store {
                 out.docs.push((format!("{}#{}", self.index.partitions[i].name, d.id), d.text));
             }
         }
+        self.note_use(used);
         Ok(out)
     }
 
@@ -1492,6 +1656,21 @@ impl Store {
     /// query falls back to the topic router (`path` = `sketch+topics`). Topic-path partitions are listed but only
     /// read when `read_topics` is set (the composer, NXDB-6, decides what to read there). At most `limit` matches.
     pub fn query(&self, q: &str, max_sketch: usize, k: usize, limit: usize, read_topics: bool) -> QueryReport {
+        let (rep, used) = self.query_uncounted(q, max_sketch, k, limit, read_topics);
+        self.note_use(used);
+        rep
+    }
+
+    /// [`Store::query`] without noting a use ([`Store::count_uses`]); also gives the index positions of the partitions
+    /// it selected, for a caller that asks several times for one question and notes one use.
+    pub(crate) fn query_uncounted(
+        &self,
+        q: &str,
+        max_sketch: usize,
+        k: usize,
+        limit: usize,
+        read_topics: bool,
+    ) -> (QueryReport, Vec<usize>) {
         let t0 = Instant::now();
         // One sketch pass decides both the selection and the path (NXDB-5c: a pass may read sliced rows).
         let (mut sel, sketch_path) = router::select_hybrid(&self.index, q, max_sketch, k);
@@ -1538,7 +1717,11 @@ impl Store {
                 self.index.leaf_posterior(q)
             };
             route_ms += t2.elapsed().as_secs_f64() * 1e3;
+            // Two budgets: partitions that are read for the first time, and partitions that were searched for other
+            // words already (the whole question, or a rarer run). The second kind has to be searched again, because
+            // nothing says that it does not hold THIS run; each may be used about once more (CWE-400: bounded).
             let mut left = crate::compose::DEFAULT_SPAN_READS;
+            let mut again = done.len().max(crate::compose::DEFAULT_SPAN_READS);
             for sp in &spans {
                 let Some(run) = want.get(sp.start..sp.end) else {
                     continue;
@@ -1546,25 +1729,31 @@ impl Store {
                 let mut ssel: Vec<(usize, f64)> = sp
                     .parts
                     .iter()
-                    .filter(|p| !done.contains(*p))
                     .map(|&p| (p, post[self.index.partitions[p].leaf]))
                     .collect();
                 self.order_by_p_per_cost(&mut ssel);
-                ssel.truncate(left);
-                left -= ssel.len();
+                ssel.retain(|x| {
+                    let budget = if done.contains(&x.0) { &mut again } else { &mut left };
+                    let ok = *budget > 0;
+                    *budget = budget.saturating_sub(1);
+                    ok
+                });
                 self.read_and_match(&ssel, run, limit, &mut acc);
+                // Listed once each, also a partition that the topic router named and nobody read.
                 done.extend(ssel.iter().map(|x| x.0));
-                sel.extend(ssel);
+                let listed: std::collections::HashSet<usize> = sel.iter().map(|x| x.0).collect();
+                sel.extend(ssel.into_iter().filter(|x| !listed.contains(&x.0)));
                 if !acc.matches.is_empty() {
                     span_words = run.len();
                     path = "span";
                     break;
                 }
-                if left == 0 {
+                if left == 0 && again == 0 {
                     break;
                 }
             }
         }
+        let used: Vec<usize> = sel.iter().map(|x| x.0).collect();
         let cost = |p: usize| read_cost(self.class, self.index.partitions[p].bytes);
         // SECURITY: a word table block that failed its read or check made some lookups read as "absent"; the result
         // is withheld and the failure reported (fail closed, NIST SI-7).
@@ -1572,7 +1761,7 @@ impl Store {
         if router_error.is_some() {
             acc.matches.clear();
         }
-        QueryReport {
+        let rep = QueryReport {
             router_error,
             path: path.to_string(),
             span_words,
@@ -1597,7 +1786,8 @@ impl Store {
                 .take(64)
                 .map(|p| self.index.partitions[*p].name.clone())
                 .collect(),
-        }
+        };
+        (rep, used)
     }
 
     /// Sorts by probability / read cost, highest first (all partitions share one drive class here, so this is
@@ -1625,11 +1815,10 @@ impl Store {
             // more when nothing is reused).
             let stream = |acc: &mut ReadAcc| {
                 let Some(data) = raw() else {
-                    acc.unreadable.push(p);
+                    acc.failed(p);
                     return;
                 };
-                acc.read += 1;
-                acc.bytes += data.len() as u64;
+                acc.scanned(p, data.len() as u64);
                 for line in data.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
                     let Ok(d) = serde_json::from_slice::<DocLine>(line) else {
                         continue;
@@ -1638,7 +1827,7 @@ impl Store {
                         acc.matches.push(Match {
                             id: d.id,
                             shard: self.index.partitions[p].name.clone(),
-                            snippet: d.text.chars().take(cache::SNIPPET_CHARS).collect(),
+                            snippet: cache::snippet_for(&d.text, want),
                         });
                         if acc.matches.len() >= limit {
                             break;
@@ -1652,7 +1841,7 @@ impl Store {
             };
             let part = match c.get_or_load(p, || raw().map(|d| ParsedPart::parse(&d))) {
                 Lookup::Hit(part) => {
-                    acc.from_cache += 1;
+                    acc.from_cache += usize::from(!acc.seen.contains(&p));
                     part
                 }
                 Lookup::Loaded(part) => part,
@@ -1661,20 +1850,34 @@ impl Store {
                     continue;
                 }
                 Lookup::Unreadable => {
-                    acc.unreadable.push(p);
+                    acc.failed(p);
                     continue;
                 }
             };
-            acc.read += 1;
-            acc.bytes += part.raw_bytes;
+            acc.scanned(p, part.raw_bytes);
             if let Some(n) = &needle {
                 let mut found = Vec::new();
                 part.find(n, limit - acc.matches.len(), &mut found);
+                // The cache keeps the beginning of each text only. A match behind it is shown from the document's own
+                // line, read from the file: one open for all such matches of this partition.
+                let mut file: Option<Option<PartitionReader>> = None;
                 for d in found {
+                    let snippet = match d.snippet_of(want) {
+                        Some(s) => s.to_string(),
+                        None => file
+                            .get_or_insert_with(|| self.open_part(p))
+                            .as_mut()
+                            .and_then(|r| r.read_range("docs/jsonl", d.line.0, d.line.1, MAX_DOCS_BYTES).ok())
+                            .and_then(|l| serde_json::from_slice::<DocLine>(&l).ok())
+                            // SECURITY: the reader checked root and chunk hashes; the id must be the one that
+                            // matched. Else the beginning is shown, which came from verified data too (NIST SI-7).
+                            .filter(|l| l.id == d.id)
+                            .map_or_else(|| d.snippet.clone(), |l| cache::snippet_for(&l.text, want)),
+                    };
                     acc.matches.push(Match {
                         id: d.id,
                         shard: self.index.partitions[p].name.clone(),
-                        snippet: d.snippet.clone(),
+                        snippet,
                     });
                 }
             }
@@ -1735,6 +1938,7 @@ impl Store {
 
     /// Turns the shared partition cache on with `mb` MiB (0 turns it off and drops it).
     pub fn set_cache_mb(&mut self, mb: u64) {
+        self.cache_mb = mb;
         self.cache = (mb > 0).then(|| PartCache::new((mb.min(1 << 20) as usize) << 20, self.files.len()));
     }
 
@@ -1767,8 +1971,25 @@ struct ReadAcc {
     from_cache: usize,
     bytes: u64,
     matches: Vec<Match>,
-    /// Partitions that failed to read or verify.
+    /// Partitions that failed to read or verify, each named once.
     unreadable: Vec<usize>,
+    /// Partitions in `read`.
+    seen: std::collections::HashSet<usize>,
+}
+
+impl ReadAcc {
+    /// Notes that partition `p` was searched (`bytes` of documents).
+    fn scanned(&mut self, p: usize, bytes: u64) {
+        self.read += usize::from(self.seen.insert(p));
+        self.bytes += bytes;
+    }
+
+    /// Notes that partition `p` could not be read.
+    fn failed(&mut self, p: usize) {
+        if !self.unreadable.contains(&p) {
+            self.unreadable.push(p);
+        }
+    }
 }
 
 /// Matches collected per batch query: enough to include the target when a phrase repeats in a few documents.
@@ -2272,6 +2493,27 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// C1 of the findings of 2026-12-22: such a corpus built, and then no command could open the store.
+    #[test]
+    fn a_corpus_with_fewer_than_two_topics_is_refused_and_leaves_no_folder() {
+        let d = tmp("one-topic");
+        let line = |i: u32, l3: &str| {
+            let shard = format!("A/X/{l3}/s000");
+            serde_json::json!({"id": i, "l1": "A", "l2": "X", "l3": l3, "shard": shard, "text": "red apple"}).to_string()
+        };
+        let (c, out) = (d.join("c.jsonl"), d.join("store"));
+        for bad in [String::new(), line(0, "x1"), format!("{}\n{}", line(0, "x1"), line(1, "x1"))] {
+            std::fs::write(&c, bad).unwrap();
+            let e = build(&c, &out, 4).unwrap_err();
+            assert!(e.contains("at least two topics"), "{e}");
+            assert!(!out.exists(), "the corrected corpus must be able to go to the same place");
+        }
+        std::fs::write(&c, format!("{}\n{}", line(0, "x1"), line(1, "x2"))).unwrap();
+        build(&c, &out, 4).unwrap();
+        Store::open(&out, 64).unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     #[test]
     fn v1_router_opens_the_same_and_compact_upgrades_it() {
         // NXDB-36: a store whose router is v1 (leaf-major topic counts, no partition list: stores built before
@@ -2450,6 +2692,48 @@ mod tests {
         // Turning it off drops it.
         cached.set_cache_mb(0);
         assert!(cached.cache_stats().is_none());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A plain question finds the text also when partitions were read for the whole question before (B10), with and
+    /// without the cache, and a match behind the first 200 characters is shown.
+    #[test]
+    fn a_plain_question_finds_its_run_in_partitions_read_before() {
+        let d = tmp("runs");
+        let filler = "The harbour master keeps a daily log of tides and ships. ".repeat(6);
+        let mut s = String::new();
+        for (i, (l3, t)) in [
+            ("x1", format!("{filler}Captain Edwin Towler repaired the northern lighthouse.")),
+            ("x1", "green apple fruit sour orchard".to_string()),
+            ("z1", "mountain river valley stream water".to_string()),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let shard = format!("A/B/{l3}/s000");
+            s.push_str(&serde_json::json!({"id": i, "l1": "A", "l2": "B", "l3": l3, "shard": shard, "text": t}).to_string());
+            s.push('\n');
+        }
+        std::fs::write(d.join("corpus.jsonl"), s).unwrap();
+        build(&d.join("corpus.jsonl"), &d.join("store"), 4).unwrap();
+        let mut st = Store::open(&d.join("store"), 64).unwrap();
+        let q = "Who is Edwin Towler, please?";
+        for cache in [0, 8, 8] {
+            if cache > 0 && st.cache_stats().is_none() {
+                st.set_cache_mb(cache);
+            }
+            for read_topics in [false, true] {
+                let r = st.query(q, 64, 20, 10, read_topics);
+                assert_eq!((r.path.as_str(), r.matches.len()), ("span", 1), "{r:?}");
+                assert_eq!(r.matches[0].id, 0);
+                let m = &r.matches[0].snippet;
+                assert!(m.starts_with("... ") && m.ends_with("Edwin Towler repaired the northern lighthouse."), "{m}");
+                // Each partition is counted and listed once, however often it was searched.
+                assert!(r.partitions_read <= r.partitions_selected && r.partitions_from_cache <= r.partitions_read);
+                let distinct: std::collections::BTreeSet<&String> = r.order.iter().collect();
+                assert_eq!(distinct.len(), r.order.len(), "{:?}", r.order);
+            }
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 

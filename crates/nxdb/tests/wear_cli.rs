@@ -3,7 +3,8 @@
 // Purpose: End-to-end check of the write-wear budget (NXDB-25) and the write probe (NXDB-26) through the real
 //          `nxdb` binary: probe-write charges the ledger with the bytes it really wrote and leaves no scratch file;
 //          `wear set` lowers the budget; a job over budget is refused with --enforce-wear (no output, nothing
-//          charged) and allowed with a warning without it; `wear status` never writes the ledger.
+//          charged) and allowed with a warning without it; `wear status` never writes the ledger; the store
+//          commands that change a store in place are charged and can be refused in the same way.
 // Security: covers the fail-safe refusal path (NIST SC-5) and that refused jobs leave no files (CWE-459).
 // =============================================================================
 
@@ -26,6 +27,19 @@ fn today_operator(ledger: &Path) -> u64 {
     drive["days"].as_object().unwrap().values().next().unwrap()["operator"]
         .as_u64()
         .unwrap()
+}
+
+/// Every file below `dir` with its bytes.
+fn files_under(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        if e.path().is_dir() {
+            out.extend(files_under(&e.path()));
+        } else {
+            out.insert(e.path(), std::fs::read(e.path()).unwrap());
+        }
+    }
+    out
 }
 
 #[test]
@@ -141,5 +155,108 @@ fn wear_budget_and_write_probe_cli() {
     // An existing output is refused before anything is charged.
     assert_eq!(pack(&s("a.nxdbp"), false).status.code(), Some(1));
     assert_eq!(today_operator(Path::new(&ledger)), total + size);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// C2 of the findings of 2026-12-22: the five commands that change a store in place refused every call with a ledger,
+/// because the store folder "already exists".
+#[test]
+fn store_edits_are_charged_to_the_ledger() {
+    let d = std::env::temp_dir().join(format!("nxdb-wear-edits-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let s = |p: &str| d.join(p).to_string_lossy().into_owned();
+    let (ledger, store) = (s("wear.json"), s("store"));
+    let line = |id: u32, l3: &str, text: &str| {
+        let shard = format!("Base/Things/{l3}/s000");
+        serde_json::json!({"id": id, "l1": "Base", "l2": "Things", "l3": l3, "shard": shard, "text": text}).to_string()
+    };
+    let corpus = format!(
+        "{}\n{}\n",
+        line(0, "fruit", "red apple fruit sweet orchard"),
+        line(1, "sky", "blue cloud wind rain storm")
+    );
+    std::fs::write(d.join("c.jsonl"), corpus).unwrap();
+    std::fs::write(d.join("t.txt"), "pears grow in the old garden").unwrap();
+    std::fs::write(d.join("p.txt"), "a page about plums and cherries").unwrap();
+    std::fs::write(d.join("m.md"), "# Notes\n\nQuinces are hard and yellow.\n").unwrap();
+    let run = |args: &[&str]| {
+        let mut a = vec!["store"];
+        a.extend_from_slice(args);
+        a.extend_from_slice(&["--wear-ledger", &ledger]);
+        nxdb(&a)
+    };
+    json(&run(&["build", &s("c.jsonl"), &store]));
+    // A command that makes a new store still refuses a folder that is there, and charges nothing for it.
+    let built = today_operator(Path::new(&ledger));
+    let again = run(&["build", &s("c.jsonl"), &store]);
+    assert_eq!(again.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&again.stderr).contains("already exists"));
+    assert_eq!(today_operator(Path::new(&ledger)), built);
+
+    let (text, page, doc) = (s("t.txt"), s("p.txt"), s("m.md"));
+    let teach = ["teach", &store, "--leaf", "Base/Things/fruit", "--file", &text];
+    let link = "https://example.com/plums";
+    let mut last = built;
+    let edits: [&[&str]; 5] = [
+        &teach,
+        &[
+            "research-remember",
+            &store,
+            link,
+            "--leaf",
+            "Base/Things/fruit",
+            "--file",
+            &page,
+        ],
+        &["import", &store, &doc, "--leaf", "Base/Things/fruit"],
+        &["forget", &store, "0"],
+        &["compact", &store],
+    ];
+    for e in edits {
+        let before = files_under(Path::new(&store));
+        json(&run(e));
+        let now = today_operator(Path::new(&ledger));
+        // What is new on the disk: a file that grew at its end counts with what was added, any other with its size.
+        let new: u64 = files_under(Path::new(&store))
+            .iter()
+            .map(|(path, bytes)| match before.get(path) {
+                Some(old) if bytes.starts_with(old) => (bytes.len() - old.len()) as u64,
+                _ => bytes.len() as u64,
+            })
+            .sum();
+        // Files that were written and replaced again in the same command make the charge larger, never smaller.
+        assert!(now - last >= new, "{} wrote {new} bytes, charged {}", e[0], now - last);
+        assert!(now - last <= 4 * new + 4096, "{} wrote {new} bytes, charged {}", e[0], now - last);
+        last = now;
+    }
+    // A text that is there already writes no partition, so its planned bytes are given back.
+    let same = json(&run(&teach));
+    assert!(same["duplicate_of"].is_u64(), "{same}");
+    assert_eq!(today_operator(Path::new(&ledger)), last);
+
+    // SECURITY: over the budget and enforced, an edit is refused before it writes (NIST SC-5).
+    let set = [
+        "wear",
+        "set",
+        &ledger,
+        &store,
+        "--endurance-tb",
+        "0.001",
+        "--over-years",
+        "50",
+        "--share-pct",
+        "1",
+    ];
+    json(&nxdb(&set));
+    let documents = || json(&nxdb(&["store", "stats", &store]))["documents"].as_u64().unwrap();
+    let before = documents();
+    std::fs::write(d.join("t.txt"), "one more text that must not arrive").unwrap();
+    let mut enforced = teach.to_vec();
+    enforced.push("--enforce-wear");
+    let refused = run(&enforced);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("wear budget"));
+    assert_eq!((documents(), today_operator(Path::new(&ledger))), (before, last));
     std::fs::remove_dir_all(&d).unwrap();
 }

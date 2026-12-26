@@ -40,7 +40,7 @@ byte-identical in every source. Generation log: `selftrain/log.jsonl`, each entr
 
 Caps and wear are checked before writes (NIST SC-5, CWE-400); sources are opened with strict schema checks and verified
 chunk reads (SI-7, CWE-345); shared partitions are named by Merkle root and re-checked on open; kinship check (cosine
-at least 0.8, the engine's measured threshold) refuses unrelated parents; no paths in records (CWE-22, CWE-200); child
+at least 0.8, the engine's measured threshold) refuses unrelated parents, and parents that cannot be compared; no paths in records (CWE-22, CWE-200); child
 safety guard must be on and fails closed on missing scores (owner D10); teach examples must match the edit log by text
 hash; adapters are Ed25519-signed (IA-9) and the log is append-only (AU-10). No formal compliance is claimed.
 
@@ -96,6 +96,8 @@ scan not run in this container; run `cargo audit` / `osv-scanner` on Cargo.lock.
 
 * A merge of two separate GGUF imports shares no partitions (the source SHA-256 is a partition attribute, so it is in
   every root): merge writes the full tensor bytes. Fix would be a format change (not done).
+* The kinship check compares `attn_output.weight` and `ffn_down.weight` stored as F32, F16 or BF16. Compressed
+  (quantised) files cannot be compared, so they are refused: combine the F16 or BF16 files and compress the result.
 * Source models that are themselves composed cannot be sources yet (they need their own sources to open).
 * TIES, widen, moe, Bundle, Bake, Carve not built (studied: `docs/research/nxdb49-build-from-existing.md`).
 * Per-layer metadata arrays refuse a depth grow. A grown model is untrained at its seams: Heal before trusting it.
@@ -108,7 +110,8 @@ scan not run in this container; run `cargo audit` / `osv-scanner` on Cargo.lock.
 
 ## 7. Troubleshooting
 
-"unrelated to source 0": sources are not fine-tunes of one parent. "storage cap" / "parameter cap" / "kept free":
+"unrelated to source 0": sources are not fine-tunes of one parent. "cannot tell whether source N is related": no tensor
+could be compared, most often because the files are compressed; use the F16 or BF16 files. "storage cap" / "parameter cap" / "kept free":
 raise the cap or free disk. "wear budget": wait for the next UTC day or raise the rating. "child-safety guard is not
 on" or everything dropped by the guard: the scorer returned no scores (fail closed). "chain is broken": the log was
 edited; restore it, nothing is appended meanwhile.

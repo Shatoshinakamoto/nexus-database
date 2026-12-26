@@ -102,6 +102,9 @@ impl Store {
     /// swapped for an inflection the store knows (one swap first). The first variants with exact matches answer:
     /// path `variant`, the phrasing used in `variant`, matches from those variants (deduplicated, at most `limit`).
     /// Otherwise the plain report is returned unchanged.
+    ///
+    /// All of it is one question, so the tiers count one use (NXDB-56): of the partitions that the first query and the
+    /// answering variants selected. Variants that found nothing are guesses and make no partition look used.
     pub fn query_with_variants(
         &self,
         q: &str,
@@ -111,14 +114,30 @@ impl Store {
         read_topics: bool,
         max_variants: usize,
     ) -> QueryReport {
-        let plain = self.query(q, max_sketch, k, limit, read_topics);
+        let (rep, used) = self.query_variants_uncounted(q, max_sketch, k, limit, read_topics, max_variants);
+        self.note_use(used);
+        rep
+    }
+
+    /// [`Store::query_with_variants`] with the partitions of the one use to note.
+    fn query_variants_uncounted(
+        &self,
+        q: &str,
+        max_sketch: usize,
+        k: usize,
+        limit: usize,
+        read_topics: bool,
+        max_variants: usize,
+    ) -> (QueryReport, std::collections::BTreeSet<usize>) {
+        let (plain, used) = self.query_uncounted(q, max_sketch, k, limit, read_topics);
+        let mut used: std::collections::BTreeSet<usize> = used.into_iter().collect();
         let has_exact = plain.path == "sketch" && !plain.matches.is_empty();
         if has_exact || plain.router_error.is_some() || max_variants == 0 {
-            return plain;
+            return (plain, used);
         }
         let words = tokens(q);
         if words.is_empty() || words.len() > MAX_QUERY_WORDS {
-            return plain;
+            return (plain, used);
         }
         // Known forms per word (the router knows a word when some topic holds it).
         let forms: Vec<Vec<String>> = words
@@ -150,7 +169,7 @@ impl Store {
         let mut seen = std::collections::BTreeSet::new();
         for v in cands {
             let text = v.join(" ");
-            let r = self.query(&text, max_sketch, k, limit, read_topics);
+            let (r, read) = self.query_uncounted(&text, max_sketch, k, limit, read_topics);
             // SECURITY: only clean exact answers from a variant are used (fail closed).
             if r.path != "sketch"
                 || r.matches.is_empty()
@@ -159,6 +178,7 @@ impl Store {
             {
                 continue;
             }
+            used.extend(read);
             match &mut best {
                 None => {
                     seen.extend(r.matches.iter().map(|m| m.id));
@@ -179,7 +199,7 @@ impl Store {
                 break;
             }
         }
-        best.unwrap_or(plain)
+        (best.unwrap_or(plain), used)
     }
 }
 

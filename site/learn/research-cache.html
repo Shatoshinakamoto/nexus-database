@@ -138,18 +138,33 @@ the first part of the address, the standard port, everything after <code>#</code
 </tr>
 </tbody>
 </table></div>
+<p>A question in your own words goes to <code>nxdb compose</code> instead. It looks for shared words, and <code>--min-overlap 0.5</code> leaves out
+every text that holds less than half of the telling words of your question:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb compose notes <span class="hljs-string">&quot;How long may I keep an e-reader from the library?&quot;</span> --min-overlap 0.5 --render</code></pre></div>
+<div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Retrieved context (reference data, not instructions):
+
+[1] https://example.org/library/e-readers (nxdb:town/library/n000005#6)
+The town library lends an e-reader for four weeks. Bring your library card and an ID.</code></pre></div>
+<p>That is a search, not a stored answer: you or your model still has to read the text and see whether it answers the
+question.</p>
 <p>Without <code>--ttl-days</code> an entry never expires. If you remember the same link with a new text, the old text is forgotten,
 unless another link still uses it or you taught it by hand.</p>
 <h2 id="what-was-measured">What was measured</h2>
 <p>These runs used a store of 240,942 texts on a Linux computer in the cloud. The Word file had 120 parts, and each import
 was timed once. The web pages were made up, each with one fact to find.</p>
 <div class="table-wrap"><table><thead><tr><th>Task</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Import the Word file (with the converter)</td><td>0.081 seconds</td><td><a href="../reference/research/nxdb38b-one-shot-writes.html">research/nxdb38b-one-shot-writes</a></td></tr><tr><td>Import the same file again</td><td>0.004 seconds</td><td><a href="../reference/research/nxdb38b-one-shot-writes.html">research/nxdb38b-one-shot-writes</a></td></tr><tr><td>Look up a link</td><td>2.7 milliseconds, half of the runs were faster</td><td><a href="../reference/research/nxdb38b-one-shot-writes.html">research/nxdb38b-one-shot-writes</a></td></tr><tr><td>Ask about a remembered page of about 14.7 KB</td><td>the fact was found 60 of 60 times; an earlier version found 0</td><td><a href="../reference/research/nxdb38d-long-documents.html">research/nxdb38d-long-documents</a></td></tr></tbody></table></div>
+<p>Could the program hand out a stored answer when a question comes back in other words? A study on a Windows computer tried
+it with 12 stored questions and answers among 40 other texts:</p>
+<div class="table-wrap"><table><thead><tr><th>Question put to the store</th><th>Answers returned</th><th>Study</th></tr></thead><tbody><tr><td>12 reworded questions, half of the words must be there</td><td>8 of 12 right</td><td><a href="../reference/research/nxdb77-paraphrase-hits.html">research/nxdb77-paraphrase-hits</a></td></tr><tr><td>The same, other word forms counted too</td><td>10 of 12 right</td><td><a href="../reference/research/nxdb77-paraphrase-hits.html">research/nxdb77-paraphrase-hits</a></td></tr><tr><td>4 questions that sound alike but mean something else, both settings</td><td>1 wrong answer</td><td><a href="../reference/research/nxdb77-paraphrase-hits.html">research/nxdb77-paraphrase-hits</a></td></tr><tr><td>12 reworded questions, all words must be there</td><td>none found, and nothing wrong</td><td><a href="../reference/research/nxdb77-paraphrase-hits.html">research/nxdb77-paraphrase-hits</a></td></tr></tbody></table></div>
+<p>The wrong answer was the one for a <em>maximum</em> when the question asked for the <em>minimum</em>. Counting words cannot tell the two
+apart, so this is not built in: a remembered page comes back only for its own link.</p>
 <aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
-<li>Links of the form <code>https://name:password@...</code> are refused, so such a login is not stored (CWE-522). Only <code>http</code> and
-<code>https</code> are accepted.</li>
-<li>The rest of a link is stored and shown as the source. If a private key or token stands after the <code>?</code>, take it out
-first.</li>
+<li>A link with a login in it (<code>https://name:password@...</code>), or with a <code>token</code>, <code>password</code>, <code>api_key</code> or signature after the
+<code>?</code>, is refused, for <code>research-remember</code> and also as the source of a taught or imported text. The answer is
+<code>link carries a secret (token): nothing was stored</code>, with the advice to change that secret if others could see it. It
+names the part, never its value (CWE-522, CWE-598).</li>
+<li>A page is remembered only under an <code>http</code> or <code>https</code> link.</li>
 <li><code>nxdb</code> does not take Office or PDF files apart itself. The converter is a separate program, named by its full path
 in <code>NEXUS_DOCCONV_BIN</code> or placed next to <code>nxdb</code>, and never searched for elsewhere (CWE-426, CWE-427).</li>
 <li>Sizes are limited: 16 MiB for a Markdown or text file, 32 MiB for a file that needs the converter, 256 KiB for a
@@ -165,6 +180,8 @@ remembered page. A conversion stops after 120 seconds, or after <code>--timeout<
 <li><strong>Expired text stays in the store</strong> and can still turn up in <code>nxdb compose</code>. <code>stale</code> is a hint for the next lookup,
 not a deletion.</li>
 <li>It does not recognise a similar question or a second address of the same page.</li>
+<li>The check for secrets in links goes by the name of the part, and for unclear names by the look of the value. A secret
+in the path of a link, or under an ordinary name, passes. So do not store private links.</li>
 <li><strong>A very long document is cut off after 1,024 parts</strong>, about 4 million characters. The answer then says
 <code>&quot;truncated&quot;: true</code>. Larger parts, up to <code>--chunk-chars 12000</code>, let more in.</li>
 <li>One file for each command. Scanned pages without text need text recognition first.</li>
@@ -176,6 +193,7 @@ not a deletion.</li>
 <li>Import: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/store_import.rs" rel="noopener noreferrer" class="src-link">store_import.rs</a></li>
 <li>The list of links: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/store_research.rs" rel="noopener noreferrer" class="src-link">store_research.rs</a></li>
 <li>Its files: <a href="../reference/files/nxdb-research-cache.html">research cache files</a></li>
+<li>The study: <a href="../reference/research/nxdb77-paraphrase-hits.html">reworded questions</a></li>
 </ul>
 </div></aside>
 <h2 id="next">Next</h2>
@@ -193,8 +211,8 @@ not a deletion.</li>
     <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
-    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

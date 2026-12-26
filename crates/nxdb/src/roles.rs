@@ -551,6 +551,13 @@ pub fn role_topic(p: &RoleProfile) -> String {
     }
 }
 
+/// Slugs of the roles whose text [`routing_text`] cuts.
+fn cut_roles(roster: &Roster) -> Vec<String> {
+    let len = |p: &RoleProfile| p.name.len() + p.description.len() + p.vibe.len() + p.persona.len() + 3;
+    let long = roster.profiles.iter().filter(|p| len(p) > MAX_ROLE_TEXT_BYTES);
+    long.map(|p| p.slug.clone()).collect()
+}
+
 /// The text stored for routing: name, description, tag line and the persona, cut on a character boundary at
 /// [`MAX_ROLE_TEXT_BYTES`].
 pub fn routing_text(p: &RoleProfile) -> String {
@@ -593,6 +600,9 @@ pub struct TeachSummary {
     pub taught: usize,
     pub unchanged: usize,
     pub skipped: Vec<ImportError>,
+    /// Slugs of the roles whose text is longer than [`MAX_ROLE_TEXT_BYTES`]: only its beginning is in the store and
+    /// counts for a pick.
+    pub cut: Vec<String>,
     /// Wall time (ms).
     pub ms: f64,
 }
@@ -607,15 +617,26 @@ fn role_source(p: &RoleProfile) -> String {
 /// `roster:<path>`. The same text again changes nothing (teach's duplicate rule: `unchanged`).
 ///
 /// A profile the store refuses is listed in `skipped` with a fixed code; the others are kept (each teach is a
-/// whole, committed edit).
+/// whole, committed edit). `store_busy`: another program holds the store's edit lock. Then this role and all after it are
+/// listed without a further try, because each try would wait the same 5 seconds again.
 pub fn teach_roster(store: &mut EditStore, roster: &Roster) -> Result<TeachSummary, String> {
     let t0 = std::time::Instant::now();
-    let mut out = TeachSummary::default();
-    for p in &roster.profiles {
+    let mut out = TeachSummary {
+        cut: cut_roles(roster),
+        ..Default::default()
+    };
+    for (i, p) in roster.profiles.iter().enumerate() {
         let src = role_source(p);
         match store.teach_with_source(&role_topic(p), &routing_text(p), None, Some(&src)) {
             Ok(r) if r.duplicate_of.is_none() => out.taught += 1,
             Ok(_) => out.unchanged += 1,
+            Err(e) if e == crate::store::edit::STORE_BUSY => {
+                out.skipped.extend(roster.profiles[i..].iter().map(|p| ImportError {
+                    path: p.source.clone(),
+                    code: "store_busy".into(),
+                }));
+                break;
+            }
             Err(_) => out.skipped.push(ImportError {
                 path: p.source.clone(),
                 code: "teach_refused".into(),
@@ -639,10 +660,21 @@ pub fn build_roster_store(roster: &Roster, out: &Path) -> Result<TeachSummary, S
     if roster.profiles.is_empty() {
         return Err("the roster has no profiles".into());
     }
+    if roster.profiles.len() < crate::router::MIN_TOPICS {
+        // In the words of this command: here a topic is a role.
+        return Err(
+            "a new roles store needs at least two topics, one per role, and the roster has one role: add a role, or \
+             import it into a store that exists already"
+                .into(),
+        );
+    }
     let mut name = out.file_name().ok_or("bad store folder name")?.to_os_string();
     name.push(".roster-corpus.jsonl");
     let corpus = out.with_file_name(name);
-    let mut out_sum = TeachSummary::default();
+    let mut out_sum = TeachSummary {
+        cut: cut_roles(roster),
+        ..Default::default()
+    };
     let write = || -> Result<(), String> {
         // SECURITY: create_new refuses an existing file or symlink (no clobber, CWE-59 / CWE-367).
         let f = std::fs::OpenOptions::new()
@@ -1139,6 +1171,12 @@ mod tests {
             build_roster_store(&r, &root.join("roles-store")).is_err(),
             "never into an existing folder"
         );
+        // One role is one topic, and such a store could never be opened again.
+        let mut one = r.clone();
+        one.profiles.truncate(1);
+        let e = build_roster_store(&one, &root.join("one-role")).unwrap_err();
+        assert!(e.contains("at least two topics"), "{e}");
+        assert!(!root.join("one-role").exists() && !root.join("one-role.roster-corpus.jsonl").exists());
         let st = open_store(&root.join("roles-store")).unwrap();
         check_picks(&st);
         // The stored document cites its roster file.

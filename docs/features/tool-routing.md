@@ -27,6 +27,8 @@ offered, the runtime still authorises every call. Formal compliance needs assess
 `cache.get(&cat, tool, &args, now)`, on `Missing`/`Stale` run the tool, then `cache.put(...)`.
 `write_catalog` / `read_catalog` store and load `tools.nxdbp`. On the command line: `nxdb tools route tools.json --request
 TEXT`, with `--mode recall` as the default and at most 64 tools (`--max-tools`, 0 = no cap; NEXUS refuses more than 64).
+`all_kept: true` says that every tool of the catalog is offered. After a cut by `--max-tools` it is false and `capped` is
+true, also when no tool matched the request.
 
 ## 5. Dependencies
 None new: serde_json, sha2 =0.10.9 (already pinned). CVE status: no new crate; last live OSV check of the pinned set is

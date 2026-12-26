@@ -89,8 +89,9 @@ The answer has one entry for each rule that is on. This is the one that matched:
    program supplies both scores, every question comes back with a block. A rule of your own does this only when you
    write `"fail_closed": true`; otherwise its answer says `score missing (not checked)`.
 
-A guard model is a small model that rates how risky a question is. Its scores come in with `--verdict`. Only names
-that begin with `qwen3guard/` are taken from that file, so it can never fill in the score of a built-in rule.
+A guard model is a small model that rates how risky a question is. Its scores come in with `--verdict`. Every name in
+that file must begin with `qwen3guard/`. If one does not, the whole file is refused, so it can never fill in the score
+of a built-in rule.
 
 ## Word lists that you can switch off until an hour
 
@@ -118,10 +119,16 @@ nxdb serve-audit verify topics.json.audit.jsonl
 {"lines": 2, "legacy": 0, "head": "cf88415e...", "broken_at": null, "reason": null}
 ```
 
-Two changes, two lines in the log, and no break. A line holds the time, the topic and whether it is on, but not the
-phrases. It also holds the hash of the line before it. `head` is the hash of the last line, and yours will differ.
+Two changes, two lines in the log, and no break. A line holds the time, the topic, whether it is on, and how many
+phrases the topic had before and after, each list with its hash. The phrases themselves are not in it. It also holds the
+hash of the line before it. `head` is the hash of the last line, and yours will differ.
 A change to an earlier line shows up as a break. A change to the last line, or lines cut off at the end, does not,
 so write `head` down somewhere else if that matters to you.
+
+`define` replaces the phrases of a topic with the new list. One topic is different: `child-safety` is locked. It cannot be
+switched off, its list cannot be empty, and `define` only adds phrases to it. An attempt to switch it off ends with
+`guard_locked: child safety cannot be disabled`, and the attempt gets a line in the log too. No list comes with the
+program; you add the phrases yourself.
 
 ## A guard model, measured
 
@@ -136,10 +143,11 @@ Time for one question on four processor cores | half took 1.74 seconds or less; 
 
 :::secure How it is kept safe
 - A topic change is written to the log first. If the log cannot be written, the change is not saved (NIST AU-5).
+- Two commands that change the same topic file take turns, so no change is lost (CWE-362).
 - Topic names may hold only letters, digits, `-` and `_`, so a name cannot forge a log line (CWE-117).
 - Matching uses no regular expressions, so no phrase can be made slow on purpose (CWE-1333).
-- Sizes have limits: 4 MiB for a guards file or topic file, 256 guards, 4,096 phrases in one list. A question text
-  over 1 MiB is answered with a block (CWE-400).
+- Sizes have limits: 4 MiB for a guards file or topic file, and in a guards file at most 256 guards with 4,096 phrases in
+  one list. A question text over 1 MiB is answered with a block (CWE-400).
 - The topic file is written under a temporary name and then renamed, and a path to it that holds `..` is refused
   (CWE-22, CWE-367).
 :::
@@ -151,7 +159,10 @@ Time for one question on four processor cores | half took 1.74 seconds or less; 
 - Word lists are easy to get around, as "maximum dose" shows.
 - `nxdb guards` keeps nothing between runs. A switch made from the library, and its log, are gone when the program
   ends.
-- Whoever can write in the folder can change the guards file, the topic file and the log.
+- Whoever can write in the folder can change the guards file, the topic file and the log, also the locked topic. The lock
+  holds for the program's commands, not for a text editor.
+- The hash of a phrase list does not hide a short or common list: someone who guesses it can confirm the guess. Give the
+  log only to people who may see the phrases.
 - The library has a small function that fills the two built-in scores from a short fixed list of phrases. It is a
   stand-in, not a trained classifier, and no command uses it.
 - Nothing here was tried on Windows.

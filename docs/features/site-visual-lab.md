@@ -10,7 +10,8 @@ from the real source code. Related pages: [the spec file format](../files/site-l
 A lab is an interactive page that explains one part of the project. Until 2026-12-22 most labs on this site were
 drawn by two generic engines (`_claude_studio.js` and `_gemini_studio.js`). Those engines animated the same
 picture for every lab and filled the side panel with numbers that looked like measurements but came from no
-measurement and no code. A reader could not tell a real result from decoration.
+measurement and no code. A reader could not tell a real result from decoration. Both engines were deleted on
+2026-12-26, when the last lab had its spec.
 
 The new format fixes that:
 
@@ -23,8 +24,8 @@ The new format fixes that:
 - a checker refuses a lab whose cited file or name does not exist, whose worked examples are wrong, or whose
   slider changes nothing.
 
-A lab that has no spec yet still runs on an old engine. The checker counts those, and `LAB_STRICT` in
-`site/tools/check.mjs` turns them into build failures once every lab of the site is converted.
+Since 2026-12-26 every lab of this site has a spec, and `LAB_STRICT` in `site/tools/check.mjs` is on: a lab without a
+spec fails the site check.
 
 ## 2. How it works
 
@@ -85,13 +86,14 @@ The tests of the feature itself are the evidence for the feature.
 
 ## 4. How to use it
 
-Add or convert a lab:
+Add a lab:
 
 1. Read the source code of the feature. Note the functions and constants the lab will follow.
 2. Write `site/assets/lab/specs/<id>.js` to the format in [files/site-lab-specs.md](../files/site-lab-specs.md).
    Work at least two examples by hand from the source and put them in `checks`.
-3. For a new lab, add its id to `CLAUDE_SCENES` and `GEMINI_SCENES` in `site/assets/lab/boot.js`. A converted
-   lab is already there.
+3. Add its id to `CLAUDE_SCENES` and `GEMINI_SCENES` in `site/assets/lab/boot.js`, and a row with its id and its
+   group to `site/tools/labs.json`. The order of that file is the order of the lab list. The build stops at a lab
+   that has a spec and no row, or a row and no spec.
 4. Check that one lab while you write it:
 
    ```bash
@@ -131,7 +133,6 @@ kept as a picture.
   whose value changed. Mitigation: name the constant in `sources`, quote it in a comment in the spec, and review
   the lab when the cited file changes.
 - A lab holds at most 3 sliders, 3 cases and 8 steps. A feature that needs more is split into two labs.
-- Labs without a spec still use an old engine until they are converted. `check-labs.mjs` prints how many.
 - The lint that keeps specs pure is not a sandbox.
 
 ## 7. Troubleshooting

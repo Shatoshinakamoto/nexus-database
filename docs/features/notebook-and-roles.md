@@ -28,7 +28,34 @@ flowchart LR
   start. Now the shown part is built around the sentence that best matches the question and grows to its
   neighbours while they fit; see [Which part of a long passage is shown](#which-part-of-a-long-passage-is-shown-nxdb-91).
 - `notebook check` reads the model's answer, re-derives the shown passages (the caller cannot supply its own) and
-  cites a sentence only when a shown passage holds at least 60 % of its claim words or an exact span.
+  cites a sentence only when a shown passage holds all its values and at least 60 % of its claim words that the question
+  did not already contain. Values are numbers in digits with their sign, unit and currency, dates and clock times, names
+  with a digit in them (`RTX3060`, `SHA-256`), `code` and "quoted text".
+- One rule decides: a value of the sentence must be equal to a value of the passage. Both texts are read in the same way,
+  and nothing is searched inside a longer number or name. So "8 bar" and "1 bar" get no source from a passage that says
+  "1.8 bar", "5" none from "-5" or "$5 million", "2 inch" none from "1/2 inch", "5 mg" none from "5 mg/kg", and
+  `--allow-write` none from `--allow-writes`. What the amount is counted by belongs to it: "5 mg per hour" gets none from
+  "5 mg per day", "500 mg every hour" none from "500 mg every 4 hours", and "$100 per night" none from "$100 per week". When
+  the number of the passage has no rate, the same sentence of the passage must name it ("The daily dose is 4 g"); a
+  duration is no rate, so "$30 per month" gets none from "$30 for 3 months". When in doubt the sentence stays without a
+  source.
+- Other spellings of the same value are equal: "10ms" and "10 milliseconds", "1,200" and "1200", "30-second" and
+  "30 Seconds", "5 mg/day" and "5 mg per day", "-20 °C" and "minus 20 °C", "5 million" and "5,000,000", "$5 million" and
+  "5 million dollars", "EUR 200" and "200 €", "4x8 GB" and "4 modules of 8 GB", "SHA-256" and "SHA256", "v1.25" and "version
+  1.25", "20 m²" and "20 square metres", "9:00 AM", "09:00" and "9:00", "5 p.m." and "17:00", "$20.00" and "$20", "60 mph" and
+  "60 miles per hour", "3x" and "3 times". A number that the passage writes as an English word counts, too: "3 pumps" gets
+  the source of "three pumps". Two values with a slash are read apart ("8GB/16GB", "250 mg/5 ml", "5 L/100 km"). A bare number ("64 of them") may stand for a number with a unit ("64 MB"), but not the other way round, and not
+  when a word like "million" belongs to it.
+- Dates are compared as dates: "2026-12-22", "22 December 2026", "Dec. 22, 2026", "22. Dezember 2026" and "22.12.2026" are one
+  day. With slashes a date counts only when it can be read in one way: "12/22/2026" can, "12/05/2026" cannot, so it
+  matches only itself. The names of the months, with their short forms, and of the units of time are known in English,
+  German, French and Spanish.
+- The unit of the last number of a list or range is that of the others ("200, 400 and 600 mg", "EUR 5 to 10 million"). A comma
+  alone joins nothing: "In group 2, 10 mg was given" does not say 2 mg, and "In 2024, 15 %" does not say 2024 %.
+- Each item of a list, each row of a table, each heading and each paragraph of the answer is a sentence of its own. The
+  number of a list item is shown but not compared, when the list has more than one item.
+- Only a sentence that says nothing but "not in the sources" counts as a refusal and is left out. A sentence that also
+  claims something stays in the answer and is marked like any other.
 - `roles import` parses each role file (front matter + persona), flags suspicious phrases, and builds a new store
   (or teaches an existing one) with one topic per role.
 - `roles pick` scores from the router word table only: `search` = catdb's FTS5 BM25 with a 1/rank division vote;
@@ -60,11 +87,13 @@ limits: [research/nxdb91-notebook-retrieval.md](../research/nxdb91-notebook-retr
 |---|---|---|
 | Model invents a citation | citations come only from the system's attribution | OWASP LLM09 |
 | Caller swaps passages between prompt and check | check re-derives them; `--expect` refuses a changed digest | NIST SI-7 |
-| Changed partition bytes | chunk + root checks; a failed read refuses the call | NIST SI-7 |
+| Changed partition bytes | chunk + root checks. An unreadable file refuses the call (`source_unreadable`) when it is in a picked topic or in a topic that holds a part of a picked document, or when a picked document was found nowhere. One in another topic is left out, counted in `partitions_unreadable` and named in the text of the answer; it may still hold another document of the same name | NIST SI-7 |
+| A number gets a source that says another number | values are compared for equality, with sign, unit, currency and rate, never as a piece of a longer one; a quotation is compared also when it is open at one end | OWASP LLM09 |
+| An answer looks different from what was compared | characters that nobody sees (zero width spaces, marks of the writing direction) are dropped from the answer; digits of all scripts are read as digits | CWE-150, CWE-1007 |
 | Persona prompt injection | personas are labelled reference data; `tools` requests are reported, never granted | OWASP LLM01, NIST AC-6 |
 | Hostile roster files | no YAML library, no symlinks, `.md` only, depth/count/byte caps, SHA-256 per file | CWE-22, CWE-59, CWE-400, CWE-502 |
 | Oversized inputs | question 2,000 chars, answer file 64 KiB, task 64 KiB, eval file 64 MiB | CWE-400 |
-| A huge or odd passage makes choosing the shown part slow, or breaks it | every sentence is scored once (linear cost), the result never passes 1,000 characters, and cuts happen only next to ASCII bytes, so multi-byte text cannot break a cut | CWE-400, CWE-135 |
+| A huge or odd passage makes choosing the shown part slow, or breaks it | every sentence is scored once (linear cost), the result never passes 1,000 characters, and cuts happen only between characters, so multi-byte text cannot break a cut | CWE-400, CWE-135 |
 | Looser word matching becomes looser citations | parts of words are used only to rank and to choose the shown part; a citation still needs the strict words and exact spans in the shown text | OWASP LLM09 |
 | Shown part changed between prompt and check | the shown part is in the digest, so `--expect` refuses a check made with another question or another build | NIST SI-7 |
 | Error leaks | fixed error codes | CWE-209 |
@@ -96,6 +125,34 @@ No new crates and no lockfile change (serde, serde_json and sha2 were already pi
   was written only for them, and no model was in the measurement.
 - A citation is checked against the shown part, not the whole passage. A true sentence about a part that was not
   shown is marked "not found in your sources" (the safe side).
+- Only values are compared exactly, not the words around them. When enough other words match, "at most 5 bar" can get the
+  source of a passage that says "at least 5 bar", "< 5 bar" that of "> 5 bar", and "nine bar" (an answer with its number in
+  words) that of "8 bar". Read the source where such a word decides.
+- A bare number is not compared with the word behind it: "5 desks" gets the source of "3 desks and 5 chairs" when enough other
+  words match.
+- Two values that changed places in one passage are not noticed: to "8 cores and 16 threads" the sentence "16 cores and 8
+  threads" gets the source, and so does a sentence that takes a number from the wrong column of a table. Each value is
+  there; only the words say what it belongs to.
+- Amounts are not converted: "1,000 m" gets no source from "1 km". The usual units are known in their common spellings
+  (bytes and bits, time, length, area, weight, volume, amount of substance, force and torque, frequency, energy, power,
+  voltage, current, resistance, capacitance, pressure, temperature, %, and the larger currencies; the list is `UNITS` in
+  `src/notebook_spans.rs`). Another unit, or a longer spelling of one ("megawatt hours" for "MWh"), is an ordinary word.
+- "1,800" and "1.800" are different numbers (a comma before three digits groups thousands, a point is a decimal sign). So
+  "1.500" in a German text is 1.5 here, and "1500" gets no source from it. A space groups thousands only after one or two
+  digits: "2 500 mg" is 2,500 mg, while "300 000" are two numbers.
+- Numbers in words are read in the passage only, in English, and only when they are one word with at most one scale word
+  ("twenty-five", "two hundred"). "Two hundred and fifty", "two thirds" and "three and a half" are not read as numbers.
+- "5 days" gets no source from "5 business days", because five business days are a week. "Pounds" are read as a weight and as
+  money, whatever the passage means.
+- True sentences that stay without a source because the value is written in a rare way: "- 20 °C" (a space after the minus
+  sign), "27 in" for 27 inches, "15m" for 15 minutes, "2h 30m" for "2 hours 30 minutes", `width = 80` for `width=80`, and source marks that the
+  model writes itself ("[1]", "[Source 1]").
+- Single quotes are not compared, because the same character is the apostrophe.
+- A sentence that only repeats words of the question and holds no value gets no source: to "Is the pump red?" both "The
+  pump is red." and "The pump is not red." are marked "not found in your sources", because "not" is no claim word. Ask
+  "What colour is the pump?" instead.
+- Lines of an answer without a full stop, a list mark or an empty line between them are read as one sentence.
+- NXDB is stricter than catdb here since 2026-12-22: equal values, and only a bare refusal is dropped.
 - nexus-engine's runtime notebook route uses the earlier single-folder notebook (`notebook::quick`), not this
   ranking; this page describes `nxdb notebook prompt | check` and library callers of `prepare_ask`.
 
@@ -105,6 +162,9 @@ No new crates and no lockfile change (serde, serde_json and sha2 were already pi
 - The answer is in the document but the shown passages miss it: open the passage with `nxdb notebook passage ID`
   to see the whole text, and ask with the words the document uses (word forms are not matched).
 - `no_sources`: give at least one `--doc` or `--topic`.
+- `source_unreadable`: a file that probably holds a part of the picked sources is damaged or [archived](tiers.md). Check the
+  files with `nxdb verify <store>/parts/FILE`, list archived ones with `nxdb store tiers <store> status`, or pick other
+  sources.
 - `router_unreadable`: the word table failed its check; check the file with
   `nxdb verify <store>/router.nxdbp`, then rebuild the store from the corpus.
 

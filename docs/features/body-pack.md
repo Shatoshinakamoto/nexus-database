@@ -110,7 +110,7 @@ sequenceDiagram
 * **Export** is a one-shot `nxdb body pack export ... --out -` (the pack on stdout) in the read-only jail. The keys
   are the embodb backend's files in the embodb folder (created first by the runtime), so a node keeps one publisher
   identity whichever backend it uses. App names starting with `-` are never passed (CWE-88).
-* **Import** must go through the process that holds the body's writer lock: the runtime's `nxdb mcp --allow-write`
+* **Import** goes through the process that writes the body for the agent: the runtime's `nxdb mcp --allow-write`
   helper, started with `--pack-inbox <embodb dir>/nxdb-inbox`. That turns on one JSON-RPC method,
   `nxdb/pack_import`, which is **not a tool**: it is never listed, `tools/call` cannot reach it, so a model cannot
   import packs (OWASP LLM06). It takes a bare file name (`<64 lower hex>.pack`) inside the inbox, the person's

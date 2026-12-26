@@ -144,11 +144,18 @@ A branch with names like `rules/receipts` cannot be applied to a store, because 
 - Two copies that learn on their own give their new texts the same numbers. Within one topic a merge then shows a
   conflict; in two topics the merge passes and `apply` refuses with a line like `two catalog keys use id 7`. Choose
   the numbers yourself with `--id` when you teach in two places.
-- `apply` makes the store match exactly: what is not on the branch is forgotten. Try `--dry-run` first.
+- `apply` makes the store match exactly: what is not on the branch is forgotten. Try `--dry-run` first. If you mistype
+  it, the command stops and changes nothing.
+- Single words of a text that `apply` forgot stay in the store's journal until you run `nxdb store compact`. If the text
+  itself may still be readable in an older copy, for example in an archive, the answer names the place under
+  `text_may_remain_in`.
 - `apply` makes many small edits, not one. If it is cut off, run it again; `"matches"` tells you when it is done.
 - The source label of a text (`--source`) is not carried over by `apply`.
-- Commits are not signed, and `nxdb sign` does not take them. Someone who can rewrite the whole folder can write a new history. Note the id of the last
-  commit in another place, so you can compare it.
+- Commits are not signed, and `nxdb sign` does not take them. Someone who can rewrite the whole folder can write a new
+  history. Note the id of the last commit in another place, so you can compare it.
+- If a store has [tiers](../tutorials/storage-tier-plan.html) and a file of it lies in the archive, `snapshot` and
+  `apply` stop with the words `failed its check`, although the file is not damaged. Bring everything back first with
+  `nxdb store tiers notes move --to hot --all --wear-ledger wear.json`.
 - A command that crashed can leave the file `lock` behind. Remove it when no other `nxdb branch` runs.
 :::
 

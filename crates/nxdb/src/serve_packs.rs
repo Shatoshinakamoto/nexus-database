@@ -178,19 +178,24 @@ pub fn publish(root: &Path, body: &[u8], policy: Policy) -> Result<(PackSummary,
     let d = dir(root);
     fs::create_dir_all(&d).map_err(|_| "io")?;
     let dest = d.join(format!("{sha}.pack"));
-    if fs::symlink_metadata(&dest).is_ok() {
+    // The stored file counts only while its bytes still match its name; a damaged one is replaced by these bytes, which
+    // do match it (NIST SI-7, CWE-354). A pack without its summary is not listed, so it counts as damaged too.
+    let whole = get(root, &sha).is_ok();
+    let listed = self::summary(root, &sha).as_ref() == Some(&summary);
+    if whole && listed {
         return Ok((summary, true));
     }
-    if ids(root).len() >= MAX_PACKS {
+    let repair = fs::symlink_metadata(&dest).is_ok();
+    if !repair && ids(root).len() >= MAX_PACKS {
         return Err("commons_full");
     }
     let text = serde_json::to_vec(&summary).map_err(|_| "io")?;
-    // Summary first: a listed pack always has its summary (list skips ids whose summary is missing).
-    let sum_path = d.join(format!("{sha}.json"));
-    if fs::symlink_metadata(&sum_path).is_err() {
-        write_new(&d, &sum_path, &text)?;
+    // Summary first: a listed pack always has its summary (list skips ids whose summary is missing). It is made from the
+    // verified head, so a damaged one is simply written again.
+    write_new(&d, &d.join(format!("{sha}.json")), &text)?;
+    if !whole {
+        write_new(&d, &dest, body)?;
     }
-    write_new(&d, &dest, body)?;
     Ok((summary, false))
 }
 
@@ -306,6 +311,7 @@ pub fn get(root: &Path, id: &str) -> Result<Vec<u8>, &'static str> {
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct PullReport {
     pub listed: usize,
+    /// Packs stored by this pull: new ones, and damaged ones that were replaced.
     pub added: usize,
     pub already: usize,
     /// Packs the primary listed but that failed the id check or verification here (never stored).
@@ -342,7 +348,8 @@ pub fn pull(cli: &crate::serve::NxdbClient, root: &Path, policy: Policy) -> Resu
             }
             rep.listed += 1;
             after = Some(id.clone());
-            if fs::symlink_metadata(dir(root).join(format!("{id}.pack"))).is_ok() {
+            // Read and hashed, not only looked up: a damaged copy, or one whose summary cannot be read, is fetched again.
+            if get(root, id).is_ok() && summary(root, id).is_some() {
                 rep.already += 1;
                 continue;
             }
@@ -433,6 +440,21 @@ mod tests {
         b[0] = b' ';
         fs::write(&path, b).unwrap();
         assert_eq!(get(&d, &s1.sha256), Err("pack_damaged"));
+        // Published again, the same bytes repair it, and so they do for a summary that is damaged or gone: without it the
+        // pack is in no list.
+        assert!(!publish(&d, &ed, Policy::default()).unwrap().1);
+        assert_eq!(get(&d, &s1.sha256).unwrap(), ed);
+        let sum = dir(&d).join(format!("{}.json", s1.sha256));
+        for gone in [false, true] {
+            fs::write(&sum, "{").unwrap();
+            if gone {
+                fs::remove_file(&sum).unwrap();
+            }
+            assert_eq!(summary(&d, &s1.sha256), None);
+            assert!(!publish(&d, &ed, Policy::default()).unwrap().1);
+            assert_eq!(summary(&d, &s1.sha256).as_ref(), Some(&s1));
+            assert!(publish(&d, &ed, Policy::default()).unwrap().1);
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

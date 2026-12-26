@@ -28,7 +28,8 @@
  *   - CWE-22: page names must match a fixed pattern; picture names are built from the page name with only letters,
  *     digits and "_" left.
  *   - CWE-117: messages from pages are cut to 200 characters and lose their control characters.
- *   - CWE-400: 4 pages at a time, every page load and every wait has a time limit, and at most 5,000 pages.
+ *   - CWE-400: 4 pages at a time, every page load and every wait has a time limit, and at most 5,000 pages. A public site
+ *     (--live) gets one page at a time with a pause, and the tool stops when the host refuses (403 or 429) three times.
  *
  * Dependencies: Node standard library and Playwright. Playwright is a tool of the person who runs this command, found
  *          the same way lib/mermaid.mjs finds it; it is not a dependency of the site and nothing is downloaded.
@@ -51,6 +52,10 @@ const AT_ONCE = 4;
 /** Loading may take this long before a page counts as broken (the first 3D scene compiles its shaders in software). */
 const LOAD_MS = 45_000;
 const LAB_MS = 25_000;
+/** A public site gets one page at a time with this pause before it, because its host refuses a fast row of requests. */
+const LIVE_PAUSE_MS = 2_000;
+/** After this many refusals in a row the tool stops asking instead of pressing on. */
+const LIVE_REFUSALS = 3;
 
 export const USAGE = 'usage: node site/tools/browse.mjs [--only <page>[,<page>...]] [--size desktop|phone|both] [--shots <folder>] [--live engine|database|p2p|ide] [--json]';
 
@@ -248,7 +253,7 @@ async function useControls(page, add) {
  * @param {string} [o.live]     id of a public site instead of the local files
  * @param {string} [o.shots]    folder for pictures
  * @param {(line: string) => void} [o.note]  called with progress lines
- * @returns {Promise<{pages: number, views: number, labs: number, problems: Array<{page: string, size: string, kind: string, msg: string}>}>}
+ * @returns {Promise<{pages: number, views: number, labs: number, stopped: string, problems: Array<{page: string, size: string, kind: string, msg: string}>}>}
  */
 export async function browse({ site = SITE, only = [], sizes = ['desktop', 'phone'], live = '', shots = '', note = () => {} } = {}) {
   let server = null; let base; let args; let proxy = null;
@@ -267,7 +272,7 @@ export async function browse({ site = SITE, only = [], sizes = ['desktop', 'phon
     // SECURITY: the browser cannot find any other host, so a page can neither load nor send anything (NIST SC-7).
     args = ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'];
   }
-  const problems = []; let views = 0; let labs = 0; let browser = null; let pages = [];
+  const problems = []; let refused = 0; let stopped = ''; let views = 0; let labs = 0; let browser = null; let pages = [];
   try {
     const started = await startBrowser(args, proxy); browser = started.browser;
     if (live) {
@@ -284,7 +289,9 @@ export async function browse({ site = SITE, only = [], sizes = ['desktop', 'phon
       const context = await browser.newContext(size === 'phone' ? { ...started.devices['iPhone 13'], deviceScaleFactor: 1 } : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
       let next = 0;
       const worker = async () => {
-        while (next < pages.length) {
+        while (next < pages.length && !stopped) {
+          if (live) await new Promise((ok) => { setTimeout(ok, LIVE_PAUSE_MS); });
+          const before = problems.length;            // used with --live only, where one page is open at a time
           const name = pages[next++]; const page = await context.newPage(); const said = new Set();
           const add = (kind, msg) => { const line = tidy(msg); if (said.has(line) || said.size > 20) return; said.add(line); problems.push({ page: name, size, kind, msg: line }); };
           // The example apps talk to an engine on the reader's own computer, and here none is running. Nothing else may.
@@ -294,7 +301,14 @@ export async function browse({ site = SITE, only = [], sizes = ['desktop', 'phon
           page.on('response', (r) => { if (r.status() >= 400) add('request', `${r.status()} for ${r.url()}`); });
           page.on('request', (r) => { if (!r.url().startsWith(base) && !/^(data|blob|about):/.test(r.url()) && !ownEngine(r.url())) add('outside', `the page asks another address: ${r.url()}`); });
           try {
-            await page.goto(base + name.replace(/(^|\/)index\.html$/, '$1'), { waitUntil: 'load', timeout: LOAD_MS });
+            const answer = await page.goto(base + name.replace(/(^|\/)index\.html$/, '$1'), { waitUntil: 'load', timeout: LOAD_MS });
+            if (live && answer && [403, 429].includes(answer.status())) {
+              // The host refused the visit. That says nothing about the page, so the page gets one line and no other check.
+              problems.length = before; problems.push({ page: name, size, kind: 'refused', msg: `the host answered ${answer.status()}, the page was not looked at` });
+              if (++refused >= LIVE_REFUSALS) stopped = `the host refused ${refused} pages in a row; stopped after ${views + 1} views, wait some minutes and go on with --only`;
+              await page.close(); views++; continue;
+            }
+            refused = 0;
             await page.waitForTimeout(250);          // the shared script and lazy parts get a moment to run
             for (const [kind, msg] of await page.evaluate(lookAtPage)) add(kind, msg);
             for (const msg of await page.evaluate(lookAtFlows)) add('steps', msg);
@@ -317,7 +331,7 @@ export async function browse({ site = SITE, only = [], sizes = ['desktop', 'phon
           if (views % 100 === 0) note(`${views} of ${pages.length * sizes.length} views done`);
         }
       };
-      await Promise.all(Array.from({ length: AT_ONCE }, worker));
+      await Promise.all(Array.from({ length: live ? 1 : AT_ONCE }, worker));
       await context.close();
     }
   } finally {
@@ -325,7 +339,7 @@ export async function browse({ site = SITE, only = [], sizes = ['desktop', 'phon
     if (server) { server.closeAllConnections(); server.close(); }
   }
   problems.sort((a, b) => a.page.localeCompare(b.page) || a.size.localeCompare(b.size));
-  return { pages: pages.length, views, labs, problems };
+  return { pages: pages.length, views, labs, stopped, problems };
 }
 
 /** Command line. */
@@ -337,6 +351,7 @@ async function main() {
   if (opt.json) console.log(JSON.stringify(result, null, 2));
   else {
     for (const p of result.problems) console.log(`${p.page} [${p.size}] ${p.kind}: ${p.msg}`);
+    if (result.stopped) console.log(`browse: ${result.stopped}`);
     console.log(`browse: ${result.pages} pages, ${result.views} views (${opt.sizes.join(' and ')}), ${result.labs} of them with a Visual Lab, ${result.problems.length} problem${result.problems.length === 1 ? '' : 's'}`);
   }
   process.exitCode = result.problems.length ? 1 : 0;

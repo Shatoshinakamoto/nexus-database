@@ -537,13 +537,11 @@ fn person_cli_approves_journal_steps_and_never_prints_vault_values() {
     let pid = call(&s, "journal_status", json!({"saga": saga}))["pending_approvals"][0]["id"]
         .as_i64()
         .unwrap();
-    drop(s); // releases the writer lock for the person's CLI
-             // ... the person approves it at the terminal ...
+    // ... the person approves it at the terminal while the agent's server runs ...
     let (ok, out) = run(&["body", "journal", "approve", b, &pid.to_string(), "--root", root]);
     assert!(ok, "{out}");
     assert!(out.contains("\"approved\""), "{out}");
     // ... and the model may then record it once, with the same intent.
-    let s = server(&body, true, &o);
     let mut with = ext.clone();
     with["approval"] = json!(pid);
     assert_eq!(call(&s, "journal_external", with.clone())["status"], json!("done"));

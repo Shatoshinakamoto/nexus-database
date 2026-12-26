@@ -1,7 +1,8 @@
 # `nxdb lessons` (NXDB-55)
 
 Experience memory of one store. Runs as the normal user (writes only inside the store folder). Output: JSON on
-stdout; errors: one line on stderr, exit 1 (runtime) or 2 (usage).
+stdout; errors: one line on stderr, exit 1 (what the store refuses, for example `store_needs_two_topics`) or 2 (a missing
+argument or an unknown sub-command; the help follows).
 
 ```
 nxdb lessons <sub> <store-dir> ...
@@ -10,7 +11,7 @@ nxdb lessons <sub> <store-dir> ...
 | Sub | Arguments | What it does |
 |---|---|---|
 | `record-failure` | `<tool> <error> [--context TEXT]` | record one failure; prints the lesson (with `signature`) |
-| `record-fix` | `<signature> <fix> [--source LABEL]` | add a fix candidate; LABEL is 1-16 lower-case letters: `person` starts at confidence 0.6, `peer` 0.2, anything else (e.g. `agent`) 0.3 |
+| `record-fix` | `<signature> <fix> [--source LABEL]` | add a fix candidate; LABEL is 1-16 lower-case letters: `person` starts at confidence 0.6, `peer` 0.2, anything else (e.g. `agent`) 0.3. A fix over the size limit is refused (`text_too_long`), not cut: the end of a fix is often the step that makes it safe |
 | `verify` | `<signature>` | the call succeeded after the fix: consolidate, teach `lessons/<tool>`, delete samples |
 | `lookup` | `<tool> <error>` | the lesson for this error's shape, or nothing |
 | `similar` | `<tool> <error>` | up to 5 near shapes (hints) |

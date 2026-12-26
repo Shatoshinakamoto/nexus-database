@@ -184,6 +184,28 @@ part of it.</p>
 lines stay. That is the only repair of the journal the program makes. If a finished line or the checkpoint was
 changed, <code>verify</code> stops with a message such as <code>journal record 1 does not match its hash</code>, and a part that needs the
 damaged piece refuses to answer. Then you need a copy. Any backup tool can copy the folder while nothing writes to it.</p>
+<p>Use the same or a newer <code>nxdb</code> for a body that a newer one has written. An older program does not open what it does not
+know, and it may call a healthy body damaged. A body can carry a list of the features a program must know. <code>nxdb</code> reads
+this list when it opens the body and names the first feature that it lacks. So far no command writes an entry into it.</p>
+<p>There is one known false alarm in the other direction. If an <code>nxdb</code> from before 24 December 2026 imported a
+<a href="sharing-between-agents.html">pack</a> with screen names and folded the body, today's <code>verify</code> says
+<code>the body checkpoint does not equal a replay of the journal</code>, although nothing is damaged. The body still opens and
+works, and the older program still verifies it.</p>
+<h2 id="a-copy-from-an-earlier-moment">A copy from an earlier moment</h2>
+<p>Say you turn a chat with the agent back by ten minutes. The body would still say that the later tasks are done. <code>fork</code>
+makes a new body that holds only what was written up to a moment:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body <span class="hljs-built_in">log</span> my-agent
+nxdb body fork my-agent earlier --at MOMENT
+nxdb body task checklist earlier</code></pre></div>
+<p><code>log</code> lists the lines of the journal with their time <code>t</code>, the oldest first. It stops after 100 lines; <code>--limit</code> and
+<code>--from</code> show others. For <code>MOMENT</code> we took the <code>t</code> of the second line, so the copy knows two of the three tasks. A time
+in UTC such as <code>2026-12-26T13:04:41Z</code> works too.</p>
+<div class="code" data-lang="text" data-title="answer to the last command"><div class="code-title">answer to the last command</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">○ Send the monthly bill
+  ○ Write the bill as a PDF</code></pre></div>
+<p>From then on the two folders go their own ways, and the first one stays as it was. The copy takes the lines of the
+journal up to that moment, also sealed secrets, which open with the same key. The files with earlier versions of what
+the agent changed stay behind. So take back a change to a file with the first body and not with the copy. The new folder
+must be empty or not exist, and after <code>nxdb body trim</code> a fork is not possible. There is no MCP tool for it.</p>
 <h2 id="give-it-to-an-agent">Give it to an agent</h2>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb mcp --body my-agent
 nxdb mcp --body my-agent --allow-write</code></pre></div>
@@ -233,15 +255,15 @@ around the model.</li>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/embodied-faculties.page"><code>site/content/learn/embodied-faculties.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/image-stores.html"><span>Previous</span>Pictures and their embeddings</a><a class="pager-next" href="../learn/agent-tasks-and-skills.html"><span>Next</span>Tasks, skills and waiting times</a></nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#make-one">Make one</a></li><li class="toc-l2"><a href="#the-parts">The parts</a></li><li class="toc-l2"><a href="#how-it-works">How it works</a></li><li class="toc-l2"><a href="#check-it-and-what-happens-after-a-crash">Check it, and what happens after a crash</a></li><li class="toc-l2"><a href="#give-it-to-an-agent">Give it to an agent</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#make-one">Make one</a></li><li class="toc-l2"><a href="#the-parts">The parts</a></li><li class="toc-l2"><a href="#how-it-works">How it works</a></li><li class="toc-l2"><a href="#check-it-and-what-happens-after-a-crash">Check it, and what happens after a crash</a></li><li class="toc-l2"><a href="#a-copy-from-an-earlier-moment">A copy from an earlier moment</a></li><li class="toc-l2"><a href="#give-it-to-an-agent">Give it to an agent</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
     <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
-    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

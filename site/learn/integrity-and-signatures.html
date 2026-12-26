@@ -59,17 +59,22 @@ files inside, your numbers differ:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify recipes.nxdbp</code></pre></div>
 <div class="code" data-lang="json" data-title="answer, root shortened"><div class="code-title">answer, root shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
   <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">200071</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;not_checked&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-string">&quot;who made it: pass --sig FILE --trust HEX&quot;</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;ok&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;f503c864...&quot;</span><span class="hljs-punctuation">,</span>
-  <span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span>
+  <span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;signature_checked&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span>
 <span class="hljs-punctuation">}</span></code></pre></div>
-<p>Nobody damaged this file. To add who made it, make a key and sign:</p>
+<p>This file is not damaged, and the answer says what was not looked at: who made it. To add that, make a key and sign:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb key keys
 nxdb sign recipes.nxdbp --key-dir keys --label <span class="hljs-string">&quot;from my laptop&quot;</span></code></pre></div>
 <p><code>nxdb key</code> makes a pair of keys in the folder <code>keys</code> and prints the <em>public</em> one, 64 letters and digits. The <em>private</em>
 key stays in the file <code>keys/nxdb-signing.key</code> and is never shown. Whoever has that file can sign as you, so keep it to
-yourself. <code>nxdb sign</code> writes the small file <code>recipes.nxdbp.sig</code> and leaves <code>recipes.nxdbp</code> as it is. If that <code>.sig</code> file
-is already there, it stops with <code>exists</code>: delete the old one, or choose another name with <code>--out</code>.</p>
+yourself. <code>nxdb sign</code> first reads and checks the whole file, writes the small file <code>recipes.nxdbp.sig</code> and leaves
+<code>recipes.nxdbp</code> as it is. If that <code>.sig</code> file is already there, it stops with <code>exists</code>: delete the old one, or choose
+another name with <code>--out</code>.</p>
 <p>Send both files to a friend, and the public key by another way, for example by phone. They put your public key at the end
 of this line:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify recipes.nxdbp --sig recipes.nxdbp.sig --trust PUBLIC-KEY-HERE</code></pre></div>
@@ -79,10 +84,11 @@ of this line:</p>
   <span class="hljs-attr">&quot;signature&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
     <span class="hljs-attr">&quot;label&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;from my laptop&quot;</span><span class="hljs-punctuation">,</span>
     <span class="hljs-attr">&quot;publisher&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;85849ccf...&quot;</span>
-  <span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;signature_checked&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span>
 <span class="hljs-punctuation">}</span></code></pre></div>
-<p>Look for the part named <code>signature</code>. Only <code>--sig</code> makes the program check who signed. A plain <code>nxdb verify</code> checks the
-lid, not the handwriting.</p>
+<p>Look for <code>&quot;signature_checked&quot;: true</code>. Only <code>--sig</code> makes the program check who signed. A plain <code>nxdb verify</code> checks the
+lid, not the handwriting. If you give <code>--trust</code> and forget <code>--sig</code>, the command stops and checks nothing.</p>
 <h2 id="how-one-hash-covers-a-whole-file">How one hash covers a whole file</h2>
 <figure class="diagram"><a class="only-dark" href="../diagrams/ced53176b8ef6b14-dark.svg" title="Open the diagram at full size"><img src="../diagrams/ced53176b8ef6b14-dark.svg" alt="Four blocks of a file each give a hash. Two hashes together give a new hash, and so on, until one root is left. The key signs the root." loading="lazy"></a><a class="only-light" href="../diagrams/ced53176b8ef6b14-light.svg" title="Open the diagram at full size"><img src="../diagrams/ced53176b8ef6b14-light.svg" alt="Four blocks of a file each give a hash. Two hashes together give a new hash, and so on, until one root is left. The key signs the root." loading="lazy"></a></figure>
 <p>A <em>hash</em> is a short number computed from data; the program uses SHA-256. A partition file is cut into blocks and each
@@ -160,6 +166,14 @@ made another file and checked it against the old signature:</p>
 <td><code>segment chunk 0 does not match its hash</code></td>
 <td>The file is damaged or was changed</td>
 </tr>
+<tr>
+<td><code>damaged_partition</code></td>
+<td>You tried to sign a damaged file. Nothing was signed</td>
+</tr>
+<tr>
+<td><code>key_not_private</code></td>
+<td>Others can read or change your private key file, so it was not used. The message says what to do</td>
+</tr>
 </tbody>
 </table></div>
 <h2 id="keep-a-list-of-keys">Keep a list of keys</h2>
@@ -183,12 +197,16 @@ must put the new one into their list themselves.</p>
 <h2 id="sign-more-than-one-file">Sign more than one file</h2>
 <p>A signature belongs to one file. For a whole store, make a signed snapshot: it holds a signed list of all files. The
 <a href="sharing-and-serving.html">sharing guide</a> shows how. For several stores, sign the list that <code>nxdb db</code> keeps, the file
-<code>catalog.nxdbp</code>; <code>nxdb db verify FOLDER --full</code> then compares the stores with that list. After every change the lists and
-files are written again, and the old signature no longer fits. Then you sign again.</p>
+<code>catalog.nxdbp</code>; <code>nxdb db verify FOLDER --full</code> then compares the stores with that list. Without <code>--full</code> it looks only at
+sizes and lists of contents, and says so under <code>not_checked</code>. After every change the lists and files are written again,
+and the old signature no longer fits. Then you sign again.</p>
 <aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
 <li>Without a key you list, no signature is accepted (CWE-347).</li>
-<li>The private key file is made for your account only, on Linux and on Windows (CWE-732). It is never printed (CWE-522).</li>
+<li>The private key file is made for your account only, on Linux and on Windows (CWE-732). It is never printed (CWE-522).
+On Linux and macOS a key file that others can read or change is refused. The program does not change the rights
+itself, because it cannot know if somebody has already copied the key.</li>
+<li><code>nxdb sign</code> reads every block before it signs and refuses a damaged file (CWE-354).</li>
 <li>A signature dated more than five minutes in the future is refused.</li>
 <li>Signature files and notes are only written under new names, never over an old file (CWE-367).</li>
 <li>After the full read the program compares the signed root once more with the file it has just read.</li>
@@ -202,7 +220,6 @@ files are written again, and the old signature no longer fits. Then you sign aga
 new one is not enough.</li>
 <li>Your friends learn about a stolen key only when you send them the new list. The program asks nobody on the internet.</li>
 <li>There is no end date for a signature.</li>
-<li><code>nxdb sign</code> checks the list in the file, not every block. Run <code>nxdb verify</code> before you sign.</li>
 <li>Ed25519 is not made to withstand future quantum computers.</li>
 </ul>
 </div></aside>
@@ -229,8 +246,8 @@ new one is not enough.</li>
     <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
-    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

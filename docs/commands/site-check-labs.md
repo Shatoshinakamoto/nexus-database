@@ -23,7 +23,7 @@ node site/tools/check-labs.mjs [--strict] [--write] [--json] [--only <lab id>]
 
 | Flag | Argument | Default | What it does | Security note |
 |---|---|---|---|---|
-| `--strict` | none | off | Also reports every lab that has no spec. Use it once a site is fully converted. Cannot be combined with `--only` | None |
+| `--strict` | none | off | Also reports every lab that has no spec. The site check (`check.mjs`) always does this. Cannot be combined with `--only` | None |
 | `--write` | none | off | Rewrites the two generated scene files of each spec before checking | Writes only two fixed file names per spec, under `site/assets/lab/`. An old hand-made scene file with the same id is replaced |
 | `--json` | none | off | Prints the result as JSON: `problems`, `converted`, `legacy`, `written` | The output holds lab ids and fixed messages, never file contents (CWE-209) |
 | `--only` | one lab id: lower-case letters, digits and dashes, 3 to 64 characters | all labs | Checks (and with `--write`, writes) that one lab. A lab id with no spec file is a problem | The value must match the lab id pattern, so it can never be a path (CWE-20, CWE-22) |
@@ -41,7 +41,7 @@ Environment variables read: none.
 | 2 | Wrong usage |
 
 Output: one line per problem (`lab <id>: <message>`), then one summary line, for example
-`check-labs: 1 lab(s) with a spec, 55 without one, 0 problem(s)`.
+`check-labs: 54 lab(s) with a spec, 0 without one, 0 problem(s)`.
 
 ## Security notes
 
@@ -60,7 +60,7 @@ node site/tools/check-labs.mjs
 # Common: while writing one lab, write its generated files and check only that lab
 node site/tools/check-labs.mjs --write --only nxdb-wear-budget
 
-# Advanced: a fully converted site, machine-readable, labs without a spec refused
+# Advanced: machine-readable, labs without a spec refused
 node site/tools/check-labs.mjs --strict --json
 
 # The tests of the rules and of this command

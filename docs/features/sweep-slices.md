@@ -44,5 +44,6 @@ operator's trusted keys; an unsigned receipt is refused when keys are given.
 ## Runtime hook (2026-12-19)
 
 `nxdb sweep-slices STORE QUESTION|-` prints `{"slices":[{"id":"partition#docid","text":...}],"partitions_read","truncated","unreadable"}` in
-`order(.., OrderMode::Sketch)` order (read-only, chunk-verified, `--max-docs` default 2000 / cap 100,000, `--max-bytes` default 8 MiB / cap 64 MiB).
+`order(.., OrderMode::Sketch)` order (read-only, chunk-verified, `--max-docs` default 2000 / cap 100,000, `--max-bytes` default 8 MiB / cap 64 MiB; `--count-uses` counts
+the partitions read for the [tiers](tiers.md) of the store, off by default).
 nexus-engine's sweep route calls it through its jailed helper launcher (`source: {"nxdb": {"store": name}}`). Slice texts are untrusted data for the caller.

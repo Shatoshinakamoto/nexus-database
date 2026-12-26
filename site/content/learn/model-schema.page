@@ -4,7 +4,7 @@ description: How nxdb takes a GGUF model file apart into tables and partition fi
 group: Models
 order: 10
 status: tested
-status_note: Every command here was run on Linux for this page with a 1.2 MB public test model; the larger figures come from the recorded studies, also on Linux. On Windows, importing a model and checking that it rebuilds have recorded runs. nxdb itself does not run a model.
+status_note: Every command here was run on Linux for this page with a 1.2 MB public test model; the larger figures come from recorded studies, on Linux except where the page says Windows. On Windows, importing a model and checking that it rebuilds have recorded runs. nxdb itself does not run a model.
 ref: docs/features/model-schema.md, docs/files/nxdb-model.md, docs/features/lookup-native.md, docs/features/convert.md
 lab: nxdb-moe-hit-placement
 tutorial: import-twil-8b
@@ -123,7 +123,12 @@ per element type, without writing anything.
 
 ## What was measured
 
-The first four rows come from a real 1.1 GB model. The last two come from made-up tables.
+The first four lines come from a real 1.1 GB model, the others from made-up tables.
+
+Many models are stored with fewer bits for each number, so that they take less room. The formats Q4_K and Q2_K use
+between 4 and 5 bits, and between 2 and 3, instead of 16. Such rows are read as they are, without unpacking them first.
+That helps when a program reads many rows at once, because more of them fit into one checked block. The last three lines
+measured this with the library, on a Windows computer: 16,384 rows of 256 numbers, nothing kept in memory.
 
 ```gen measured head="Question|Result"
 Taking a 1.1 GB model apart (28 layers, 151,936 rows) | 4.1 s, folder 0.1 % larger than the file || 4.1 s ;; 0.1 % || docs/research/nxdb60-model-schema.md
@@ -132,6 +137,9 @@ One checked row read, table held open | about 56 microseconds || about 56 us per
 The same row read straight from the file, nothing checked | 0.5 to 0.9 microseconds, about 60 to 110 times faster || 0.5-0.9 us || docs/research/nxdb60-model-schema.md
 Checked read of a 272-byte row when the whole table fits in the library's cache | 311 nanoseconds, still about 2 to 5 times slower than an unchecked read || 311 ns ;; 2-5x slower || docs/research/nxdb61-lookup-native.md
 The same cache when the table is larger than it | no gain in speed || Working set larger than the cache: no gain || docs/research/nxdb61-lookup-native.md
+The table in the format Q2_K (84 bytes for each row), against 16 bits (512 bytes) | 1.45 MB, 5.86 times smaller || **1.45 MB** ;; **5.86x** smaller than `F16` ;; **84 B** || docs/research/nxdb82-lowbit-lookup.md
+64 checked rows in one go: Q2_K, Q4_K, 16 bits | 0.997, 1.288 and 2.065 milliseconds || **0.997 ms** ;; **1.288 ms** ;; 2.065 ms || docs/research/nxdb82-lowbit-lookup.md
+One checked row alone | 44 to 46 microseconds, however many bits || (~44-46 us) || docs/research/nxdb82-lowbit-lookup.md
 ```
 
 :::secure How it is kept safe
@@ -158,15 +166,15 @@ The same cache when the table is larger than it | no gain in speed || Working se
 - A folder shows only that it rebuilds the file it names. Whether that file is the model you think it is depends on
   where you got it, so [sign it](integrity-and-signatures.html) if the origin matters.
 - The tokenizer and the chat template sit inside the metadata record rather than in records of their own.
-- On Windows, the recorded runs cover `nxdb model import` and the check that the rebuilt file is the same. The other
-  commands here were not tried there.
+- On Windows, the recorded runs cover `nxdb model import`, the check that the rebuilt file is the same, and the library's
+  row reads in the table above. The other commands here were not tried there.
 :::
 
 :::code Where this lives in the code
 - Taking apart, rebuilding, rows and experts: [model.rs](repo:crates/nxdb/src/model.rs)
 - The header reader: [gguf.rs](repo:crates/nxdb/src/gguf.rs)
 - Other formats: [formats.rs](repo:crates/nxdb/src/formats.rs)
-- Cache, prefetch and per-expert reads: [lookup.rs](repo:crates/nxdb/src/lookup.rs)
+- Cache, prefetch, many rows at once and per-expert reads: [lookup.rs](repo:crates/nxdb/src/lookup.rs)
 - The folder's format, key by key: [nxdb-model.md](doc:docs/files/nxdb-model.md)
 :::
 

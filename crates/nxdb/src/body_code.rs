@@ -1587,6 +1587,9 @@ pub struct CodeGraph {
     log_fold: u64,
     /// The store is in the NXDB-58.3 (v1) layout (an index with a key too long for keyed blocks).
     v1: bool,
+    /// The index covers the whole root: a stored one of this root opened, or [`CodeGraph::index`] ran. Without it, single
+    /// files that an edit or a read put into `idx` are neither an answer about the folder nor written to `store`.
+    whole: bool,
     rng: SystemRandom,
     /// NXDB-58.3d: build a new base in the background once the delta passes a quarter of the base (default on).
     background: bool,
@@ -1702,6 +1705,7 @@ impl CodeGraph {
             log_bytes: 0,
             log_fold: LOG_FOLD_BYTES,
             v1: false,
+            whole: false,
             rng: SystemRandom::new(),
             background: true,
             build: None,
@@ -1726,11 +1730,13 @@ impl CodeGraph {
                         if entries.into_iter().try_for_each(|e| l.overlay_put(e)).is_ok() {
                             g.lazy = Some(l);
                             g.log_bytes = good;
+                            g.whole = true;
                         }
                     }
                     Ok(Stored::Whole(idx)) => {
                         g.idx = *idx;
                         g.v1 = true;
+                        g.whole = true;
                         let (entries, good) = read_log(p);
                         for e in entries {
                             g.idx.put(e);
@@ -1748,6 +1754,12 @@ impl CodeGraph {
     /// the index is in memory (after `index`, `bench`, a log fold, an NXDB-58.3 store, or no store).
     pub fn lazy(&self) -> bool {
         self.lazy.is_some()
+    }
+
+    /// True when there is an index to answer from: a stored one that opened (also one of an empty folder), or one made by
+    /// [`CodeGraph::index`]. False means that an empty answer says nothing about the folder.
+    pub fn indexed(&self) -> bool {
+        self.whole
     }
 
     /// The canonical root.
@@ -2267,6 +2279,11 @@ impl CodeGraph {
     /// The index is derived data: a lost line only means that file is re-indexed on its next read.
     fn log(&mut self, path: &str) -> Result<(), String> {
         let Some(p) = self.store.clone() else { return Ok(()) };
+        // Correctness: an index of another folder, a damaged one or a file that is not there never gets the entry of one
+        // file: later questions would take it for the index of the whole folder.
+        if !self.whole {
+            return Ok(());
+        }
         if !p.exists() {
             return self.save();
         }
@@ -2445,6 +2462,7 @@ impl CodeGraph {
         for (f, src) in &kept {
             self.index_one(f, src)?;
         }
+        self.whole = true;
         self.save()?;
         let mut s = self.stats();
         s.skipped = skipped;

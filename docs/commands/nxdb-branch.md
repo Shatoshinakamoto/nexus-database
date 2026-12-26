@@ -30,8 +30,8 @@ nxdb branch log      <repo> <branch|commit> [--limit N]
 | `commit` | one commit changing the listed keys | commit + ref |
 | `snapshot` | the store's whole catalog becomes the branch's catalog (one commit) | commit + ref |
 | `diff` | `{added, modified, removed}` from base to head (names or commit ids) | no |
-| `merge` | three-way merge of `<from>` into `<into>` | commit + ref, or nothing on conflicts |
-| `apply` | makes `<store>` hold exactly the catalog (keys `<topic>#<id>`): forgets documents not in it, teaches new or changed ones with their id; texts the store lacks come from `--from` stores, found by digest and re-hashed. Refused before any write if a text is missing, a key is bad, an id repeats or a topic would get the same text twice. Prints `{added, modified, removed, dry_run, matches}`; exit 1 if the store does not match afterwards (run again to finish) | the store (through its own edit path), or nothing with `--dry-run` |
+| `merge` | three-way merge of `<from>` into `<into>`; conflicts are different changes of one key, one document number in two topics, and the same text under two numbers of a topic | commit + ref, or nothing on conflicts |
+| `apply` | makes `<store>` hold exactly the catalog (keys `<topic>#<id>`): forgets documents not in it, teaches new or changed ones with their id; texts the store lacks come from `--from` stores, found by digest and re-hashed. Refused before any write if a text is missing, a key is bad, an id repeats or a topic would get the same text twice (the message names the keys and the way out). Prints `{added, modified, removed, dry_run, matches}`; exit 1 if the store does not match afterwards (run again to finish) | the store (through its own edit path), or nothing with `--dry-run` |
 | `log` | first-parent history, newest first | no |
 
 ## Flags
@@ -43,7 +43,7 @@ nxdb branch log      <repo> <branch|commit> [--limit N]
 | `--put KEY FILE` | key, path | none | key 1..256 bytes, no control chars | sets KEY to the SHA-256 of FILE (streamed; contents never printed) |
 | `--delete KEY` | key | none | a key on the branch | removes the key; an absent key is an error |
 | `-m` | text | `""` | at most 1,024 bytes, no control chars except newline | commit message |
-| `--strategy` | word | `fail` | `fail`, `ours`, `theirs` | `ours`/`theirs` silently pick a side for every conflict: review `conflicts` in the output |
+| `--strategy` | word | `fail` | `fail`, `ours`, `theirs` | `ours`/`theirs` silently pick a side for every conflict; of two keys that cannot live together the other side's is dropped or goes back to its old text. Review `conflicts` in the output |
 | `--limit` | number | 20 | 1..100,000 | log length |
 
 ## Examples

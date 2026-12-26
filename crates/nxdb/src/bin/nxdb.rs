@@ -28,11 +28,14 @@
 //   - With --wear-ledger, writers charge the drive's daily wear budget
 //     before writing and settle to the bytes really written; the wear
 //     ledger is replaced atomically under a lock (NIST SC-5).
-//   - Errors are one line without internals or backtraces (CWE-209).
+//   - Errors are one line without internals or backtraces (CWE-209). A closed
+//     or full stdout or stderr never ends the program half way (CWE-248).
 // Dependencies: nxdb library, serde_json.
 // =============================================================================
+// `println!` ends the program with a panic when stdout is closed (`nxdb ... | head`) or full: use `say`.
+#![deny(clippy::print_stdout)]
 
-use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
+use nxdb::partition::{self, PartitionError, PartitionReader, PartitionWriter, SegmentKind};
 use nxdb::{
     adaptive_io_and_guards, bandwidth_aware_planner, catalog, catdb_bridge, cli_options, compose, decision,
     engram_nvme_table, escalate, explain, feasibility, formats, gguf, guards, lessons, mcp, model, notebook, placement,
@@ -41,6 +44,14 @@ use nxdb::{
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
+
+/// `eprintln!` that drops the line when stderr is closed or full. The one from the standard library panics then, and a
+/// command that had done its work would end with exit code 101 (CWE-248).
+macro_rules! eprintln {
+    ($($text:tt)*) => {{
+        let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("{}\n", format_args!($($text)*)));
+    }};
+}
 
 const MAX_JSON: u64 = 64 << 20;
 
@@ -59,10 +70,11 @@ const USAGE: &str = "usage:
   nxdb branch merge <repo> <from> <into> [--strategy fail|ours|theirs] [-m MSG]
   nxdb branch apply <repo> <branch|commit> <store> [--from STORE ...] [--dry-run]
   nxdb serve <store_dir> [--addr IP:PORT] [--token TOKEN (tests only: other users see it)] [--tls-cert PEM --tls-key PEM] [--max-conns N] [--tenants FILE]
-             [--packs] [--embodied] [--warn-k K] [--receipt-log-key HEX] [--revocations-key HEX]   (token: NXDB_SERVE_TOKEN)
+             [--count-uses] [--packs] [--embodied] [--warn-k K] [--receipt-log-key HEX] [--revocations-key HEX]   (token: NXDB_SERVE_TOKEN)
   nxdb serve-tenants digest   (reads one token on stdin, prints its SHA-256 for a tenants file)
   nxdb serve-tenants check <tenants.json> <store_dir>
-  nxdb serve-audit verify <audit.jsonl>   (checks the hash chain; prints lines, legacy, head, broken_at)
+  nxdb serve-audit verify <audit.jsonl> [--head HEX]
+      (checks the hash chain; prints lines, legacy, head, broken_at; --head: a head noted earlier must still be there)
   nxdb guards check <guards.json>
   nxdb guards eval <guards.json> <guard-input.json> [--verdict FILE]
   nxdb pack <new.nxdbp> --seg KIND NAME FILE [--seg KIND NAME FILE ...] [--chunk-kb 64..65536]
@@ -100,17 +112,18 @@ const USAGE: &str = "usage:
   nxdb decide-eval <decide-output.jsonl>
   nxdb compose <store-dir> <question | - (stdin, at most 64 KiB)> [--budget 64..32768] [--partitions 1..256] [--per-leaf 1..64] [--chunks 1..256]
                [--scoring bm25|read-order] [--no-compress] [--dedupe] [--k N] [--max-sketch N] [--sketch-stop 1..64] [--render | --chat] [--sketch-ram-mb N]
-               [--sliced auto|off|ram|disk|one-shot] [--span-reads 0..64] [--min-overlap 0..1]
+               [--sliced auto|off|ram|disk|one-shot] [--span-reads 0..64] [--min-overlap 0..1] [--count-uses]
   nxdb compose-batch <store-dir> <questions.jsonl> [flags of compose, but not render and chat]
   nxdb explain <store-dir> <question | -> [flags of compose, but not render and chat]
-  nxdb sweep-slices <store-dir> <question | -> [--max-docs N (2000)] [--max-bytes N (8 MiB)]
+  nxdb sweep-slices <store-dir> <question | -> [--max-docs N (2000)] [--max-bytes N (8 MiB)] [--count-uses]
+      (--count-uses, also of serve and mcp: the tiers of the store count this reader too; one small file is written)
   nxdb compose-bench --store STORE_DIR --dir <prepared-dataset-dir> [--queries 1..100000] [--budget 64..32768]
   nxdb escalate fit <decide-output.jsonl> --model NAME --temps FILE [--kind choice|score|yes_no]
   nxdb escalate eval <decide-output.jsonl> [more.jsonl ...] [--rates R,R,..] [--thresholds T,T,..]
   nxdb escalate decide <decide-output.jsonl> --model NAME --threshold T (--temps FILE | --raw) [--attempt 0|1]
   nxdb route-bench --dir <prepared-dataset-dir> [--sketch-bits 1..32] [--store STORE_DIR]
   nxdb route-calib --dir <prepared-dataset-dir> [--store STORE_DIR]
-  nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE] [--allow-store-write [--max-writes 1..100000]]
+  nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE] [--count-uses] [--allow-store-write [--max-writes 1..100000]]
            [--body BODY-DIR] [--code-root DIR [--code-index FILE]] [--allow-write]
            [--stores all|saga,prospective,affordance,rehearsal,preferences,receipts,effector,world,curiosity,vocal,body_schema,turn_taking,voice,gaps]
            [--vault-key-dir DIR] [--journal-root DIR] [--doctwin-root DIR]   (each needs --body)
@@ -122,7 +135,8 @@ const USAGE: &str = "usage:
   nxdb db log <db-dir> [--last N]
   nxdb db show <db-dir> [--generation N] [--files]
   nxdb body init <new-body-dir>
-  nxdb body status|verify|fold|trim <body-dir> [--keep BYTES]
+  nxdb body status|verify|fold|trim <body-dir> [--keep BYTES] [--head HEX]
+      (--head, for verify: a head noted earlier must still be in the journal)
   nxdb body observe <body-dir> --app APP (--tree TREE.json | --frame GRAY.raw --width W --height H)
   nxdb body record <body-dir> --from ID --kind KIND [--target T] --to ID (--ok | --fail)
   nxdb body label <body-dir> <state-id> <label>
@@ -377,8 +391,42 @@ fn num<T: std::str::FromStr>(args: &[String], name: &str) -> Result<Option<T>, S
 }
 
 fn print<T: serde::Serialize>(v: &T) -> Result<(), String> {
-    println!("{}", serde_json::to_string_pretty(v).map_err(|e| e.to_string())?);
-    Ok(())
+    say(&(serde_json::to_string_pretty(v).map_err(|e| e.to_string())? + "\n")).map(|_| ())
+}
+
+/// Writes `text` to stdout. False: the reader has closed the pipe (`nxdb ... | head`). That is the reader's choice and
+/// no failure, so the command's own result stands.
+///
+/// Security: a full disk is an error (exit 1) and not a panic; the text names what a person needs to know after a
+/// command that changes something (CWE-248, CWE-754).
+fn say(text: &str) -> Result<bool, String> {
+    use std::io::Write;
+    let mut o = std::io::stdout().lock();
+    match o.write_all(text.as_bytes()).and_then(|()| o.flush()) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(false),
+        Err(_) => Err(
+            "cannot write the output (is the disk full?). What the command changes was already done, so look \
+                       before you run it again"
+                .into(),
+        ),
+    }
+}
+
+/// `--count-uses`: the questions of this program count for the tiers of `st` (NXDB-56). A switch, because these commands
+/// promise to write nothing, and some callers run them where they cannot write.
+fn count_uses(args: &[String], st: &mut store::Store) {
+    if args.iter().any(|a| a == "--count-uses") {
+        st.count_uses();
+    }
+}
+
+/// Writes the use counts of a command that is about to end. The person has the answer already, so a count that cannot be
+/// written (another program edits the store) is a warning and no failure.
+fn write_uses(st: &store::Store) {
+    if let Err(e) = st.flush_uses() {
+        eprintln!("nxdb: warning: this use is missing in the counts of the tiers: {e}");
+    }
 }
 
 /// An open wear charge for one operator job (NXDB-25).
@@ -403,12 +451,9 @@ fn legacy_volume_disk(vol: &str) -> Option<String> {
     let key = wear::drive_key(&storage::detect_class(Path::new(&root)));
     key.starts_with("pd").then_some(key)
 }
-
-/// With `--wear-ledger FILE`, charges `planned` bytes to the drive that will hold `out` before a job writes.
-///
-/// The job is refused when it would pass the drive's daily budget and `--enforce-wear` is set; otherwise it is
-/// allowed with a warning on stderr. A job that later fails keeps its planned bytes charged (pessimistic: a
-/// half-written temp file wore the drive too). Without the flag nothing is read or written.
+/// With `--wear-ledger FILE`, charges `planned` bytes to the drive that will hold the NEW output `out` before a job
+/// writes it ([`wear_charge`]). An output that exists is refused before anything is charged. Without the flag nothing is
+/// read or written.
 fn wear_begin(args: &[String], out: &Path, planned: u64) -> Result<Option<WearCharge>, (u8, String)> {
     let Some(ledger) = flag(args, "--wear-ledger") else {
         return Ok(None);
@@ -417,11 +462,29 @@ fn wear_begin(args: &[String], out: &Path, planned: u64) -> Result<Option<WearCh
     if out.exists() {
         return Err((1, format!("{} already exists", out.display())));
     }
-    let enforce = args.iter().any(|a| a == "--enforce-wear");
     let dir = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    wear_charge(args, ledger, dir, planned).map(Some)
+}
+
+/// As [`wear_begin`], for a command that changes a store that is already there (teach, research-remember, import, forget,
+/// compact): there is no new output that could be in the way, and the drive is the one that holds the store.
+fn wear_begin_edit(args: &[String], store: &Path, planned: u64) -> Result<Option<WearCharge>, (u8, String)> {
+    match flag(args, "--wear-ledger") {
+        None => Ok(None),
+        Some(ledger) => wear_charge(args, ledger, store, planned).map(Some),
+    }
+}
+
+/// Charges `planned` bytes to the drive that holds folder `dir`, in the ledger file `ledger`.
+///
+/// The job is refused when it would pass the drive's daily budget and `--enforce-wear` is set; otherwise it is
+/// allowed with a warning on stderr. A job that later fails keeps its planned bytes charged (pessimistic: a
+/// half-written temp file wore the drive too).
+fn wear_charge(args: &[String], ledger: &str, dir: &Path, planned: u64) -> Result<WearCharge, (u8, String)> {
+    let enforce = args.iter().any(|a| a == "--enforce-wear");
     let drive = wear::DriveRef::of(&storage::detect_class(dir), dir);
     let d = wear::with_ledger(Path::new(ledger), |l| {
         // A ledger from before physical-disk keys: fold this disk's drive-letter entries in first (NXDB-PC-8 rerun).
@@ -457,10 +520,10 @@ fn wear_begin(args: &[String], out: &Path, planned: u64) -> Result<Option<WearCh
             gb(d.budget.unwrap_or(0))
         );
     }
-    Ok(Some(WearCharge {
+    Ok(WearCharge {
         ledger: PathBuf::from(ledger),
         decision: d,
-    }))
+    })
 }
 
 /// Replaces the planned charge with the bytes the job really wrote. A ledger error only warns: the job is done.
@@ -471,8 +534,33 @@ fn wear_end(c: Option<WearCharge>, actual: u64) {
         }
     }
 }
+/// The result of `store import` once its report is printed: an error when only the beginning of a long document was
+/// stored, so that a script does not take the document as imported (CWE-754). What was stored stays.
+///
+/// SECURITY: `source` is the citation name without control characters, so it cannot forge a line (CWE-117).
+fn whole_document(r: &store::ImportReport) -> Result<(), (u8, String)> {
+    match (r.truncated, r.doc_ids.last()) {
+        (true, Some(last)) => Err((
+            1,
+            format!(
+                "only the first {} parts of {} are in the store, the rest was left out. `nxdb notebook passage STORE \
+                 {last}` shows where it stops: put the text after that into a second document and import that",
+                r.parts, r.source
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
 
-/// Size of a file, 0 when unreadable.
+/// `--head HEX`: the head of a log or journal, noted earlier (64 lowercase hex digits).
+fn head_flag(args: &[String]) -> Result<Option<[u8; 32]>, String> {
+    flag(args, "--head")
+        .map(|h| {
+            sign::unhex::<32>(h).ok_or_else(|| "--head needs 64 lowercase hex digits, as verify prints them".into())
+        })
+        .transpose()
+}
+
 /// Reads a text file (or stdin for `-`) of at most `cap` bytes as UTF-8 (NXDB-35 teach).
 ///
 /// Security: at most cap + 1 bytes are read from the open handle (CWE-400); invalid UTF-8 is refused, not repaired,
@@ -638,7 +726,7 @@ fn safeguards_cmd(args: &[String]) -> Result<(), (u8, String)> {
             // SECURITY: temp file + no-clobber publish, so an existing report is never replaced (CWE-367).
             sign::write_new_file(Path::new(o), &j).map_err(|e| rt(e.to_string()))?;
         }
-        println!("{text}");
+        say(&format!("{text}\n")).map_err(rt)?;
         Ok(())
     };
     match args.get(1).map(String::as_str) {
@@ -752,6 +840,8 @@ fn escalate_cmd(args: &[String]) -> Result<(), (u8, String)> {
         records.extend(r);
         unparsed += bad;
     }
+    // Records that parse but whose numbers cannot be true: never used, always counted (as `decide-eval` does).
+    let invalid = records.iter().filter(|r| !decision::is_valid(r)).count();
     let model = || -> Result<&str, (u8, String)> {
         let m = flag(args, "--model").ok_or_else(|| usage("--model is required"))?;
         // SECURITY: the name is echoed and stored, so it is allow-listed (CWE-117).
@@ -795,13 +885,18 @@ fn escalate_cmd(args: &[String]) -> Result<(), (u8, String)> {
                 fitted.push(e);
             }
             temps.save(path).map_err(rt)?;
-            print(&serde_json::json!({"fitted": fitted, "unparsed_lines": unparsed})).map_err(rt)
+            print(&serde_json::json!({"fitted": fitted, "unparsed_lines": unparsed, "invalid_records": invalid}))
+                .map_err(rt)
         }
         Some("eval") => {
             let rates = num_list(flag(args, "--rates").unwrap_or("0.1,0.2,0.3,0.4")).map_err(|e| usage(&e))?;
             let thr = num_list(flag(args, "--thresholds").unwrap_or("0.5,0.6,0.7,0.8,0.9")).map_err(|e| usage(&e))?;
             let rep = escalate::escalation_eval(&records, &rates, &thr).map_err(|e| usage(&e))?;
-            print(&serde_json::json!({"report": rep, "records": records.len(), "unparsed_lines": unparsed})).map_err(rt)
+            print(
+                &serde_json::json!({"report": rep, "records": records.len(), "unparsed_lines": unparsed,
+                "invalid_records": invalid}),
+            )
+            .map_err(rt)
         }
         Some("decide") => {
             if files.len() != 1 {
@@ -822,9 +917,16 @@ fn escalate_cmd(args: &[String]) -> Result<(), (u8, String)> {
                 (None, true) => None,
                 _ => return Err(usage("give exactly one of --temps FILE or --raw")),
             };
-            let mut out = Vec::new();
-            for r in records.iter().filter(|r| decision::is_valid(r)) {
+            let (mut out, mut no_temp) = (Vec::new(), 0);
+            for r in &records {
                 let kind = escalate::kind_of(r);
+                // SECURITY: an impossible record gets an error line instead of a step, so that a caller who matches the
+                // decisions to its questions sees that this one was not decided (fail closed, CWE-20, CWE-754).
+                if let Err(why) = decision::check(r) {
+                    out.push(serde_json::json!({"id": r.id, "kind": kind,
+                        "error": format!("impossible numbers, not decided: {why}")}));
+                    continue;
+                }
                 // SECURITY: without a stored temperature the decision is refused unless --raw was asked for, so an
                 // over-confident raw probability never passes the threshold silently (fail closed).
                 let temp = match &temps {
@@ -837,14 +939,40 @@ fn escalate_cmd(args: &[String]) -> Result<(), (u8, String)> {
                         serde_json::json!({"id": r.id, "kind": kind, "chosen": chosen, "confidence": conf,
                             "temperature": if raw { None } else { Some(tv) }, "step": policy.step(conf, attempt)})
                     }
-                    None => serde_json::json!({"id": r.id, "kind": kind,
-                        "error": "no stored temperature for this model and kind; run escalate fit or pass --raw"}),
+                    None => {
+                        no_temp += 1;
+                        serde_json::json!({"id": r.id, "kind": kind,
+                            "error": "no stored temperature for this model and kind; run escalate fit or pass --raw"})
+                    }
                 };
                 out.push(line);
             }
-            print(&serde_json::json!({"decisions": out, "unparsed_lines": unparsed})).map_err(rt)
+            print(&serde_json::json!({"decisions": out, "unparsed_lines": unparsed, "invalid_records": invalid}))
+                .map_err(rt)?;
+            // A script that reads only the exit code must not go on as if every question had an answer (CWE-754).
+            not_all(&[
+                (invalid, "records have impossible numbers and were not decided"),
+                (no_temp, "records have no stored temperature and were not decided"),
+                (unparsed, "lines could not be read"),
+            ])
         }
         _ => Err(usage("escalate needs fit, eval or decide")),
+    }
+}
+
+/// The result of a command that could do only a part of its work and has printed its report: exit code 1 and one line
+/// that counts what is missing, or success when every count is 0 (CWE-754).
+///
+/// * `left`: how many, and what they are ("roles were refused").
+fn not_all(left: &[(usize, &str)]) -> Result<(), (u8, String)> {
+    let parts: Vec<String> = left
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, what)| format!("{n} {what}"))
+        .collect();
+    match parts.is_empty() {
+        true => Ok(()),
+        false => Err((1, format!("not everything was done: {}", parts.join("; ")))),
     }
 }
 
@@ -905,8 +1033,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
     // NXDB-PC-8 finding: `probe-write --help` took `--help` as the scratch file and ran a real 16 MiB probe. A help
     // request anywhere prints the usage and does nothing else; no command takes `--help` or `-h` as a value.
     if args.iter().any(|a| a == "--help" || a == "-h") || args.first().is_some_and(|a| a == "help") {
-        println!("{USAGE}");
-        return Ok(());
+        return say(&format!("{USAGE}\n")).map(|_| ()).map_err(rt);
     }
     // SECURITY: `flag` and its relatives below answer "not given" for a mistyped option, for one without its value and
     // for a second one of the same name. So every line is held against the table of cli_options.rs first, and one that
@@ -1134,10 +1261,18 @@ fn cmd_plan(args: &[String]) -> Result<(), (u8, String)> {
 /// Runs `nxdb bound` (`#[inline(never)]` keeps Windows debug stack frames small).
 #[inline(never)]
 fn cmd_bound(args: &[String]) -> Result<(), (u8, String)> {
-    let bpp = num::<f64>(args, "--bpp").map_err(|e| usage(&e))?.unwrap_or(0.5625);
+    let bpp = num::<f64>(args, "--bpp").map_err(|e| usage(&e))?;
+
     let m = flag(args, "--model").ok_or_else(|| usage("bound needs --model"))?;
-    let model = match feasibility::model_preset(m, bpp) {
+    let model = match feasibility::model_preset(m, bpp.unwrap_or(0.5625)) {
         Some(x) => x,
+        // A model file holds its own bytes_per_param; a --bpp beside it changed nothing, without a word.
+        None if bpp.is_some() => {
+            return Err(usage(
+                "--bpp works only with the built-in models deepseek-v3 and twil-8b; for a model file change \
+                         bytes_per_param in the file and leave --bpp out",
+            ))
+        }
         None => serde_json::from_str(&read_json_file(m).map_err(rt)?).map_err(|e| rt(format!("invalid model: {e}")))?,
     };
     let h = flag(args, "--machine").ok_or_else(|| usage("bound needs --machine"))?;
@@ -1399,33 +1534,35 @@ fn cmd_cat(args: &[String]) -> Result<(), (u8, String)> {
     let mut r = PartitionReader::open(Path::new(p)).map_err(|e| rt(e.to_string()))?;
     let offset = num::<u64>(args, "--offset").map_err(|e| usage(&e))?;
     let len = num::<u64>(args, "--len").map_err(|e| usage(&e))?;
-    // Before the file is made: the corrected line would find it and stop.
     if offset.is_some() && len.is_none() {
         return Err(usage("--offset needs --len"));
     }
-    // SECURITY: --out must be a new file (create_new): cat never overwrites (CWE-367).
-    let mut out: Box<dyn std::io::Write> = match flag(args, "--out") {
-        Some(o) => Box::new(
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(o)
-                .map_err(|_| rt(format!("cannot create {o} (it must not exist)")))?,
-        ),
-        None => Box::new(std::io::stdout().lock()),
-    };
-    match (offset, len) {
-        (None, None) => {
-            r.copy_segment(seg, &mut out).map_err(|e| rt(e.to_string()))?;
+    let mut copy = |out: &mut dyn std::io::Write| -> Result<(), PartitionError> {
+        match len {
+            None => r.copy_segment(seg, out).map(|_| ()),
+            Some(l) => Ok(out.write_all(&r.read_range(seg, offset.unwrap_or(0), l, MAX_CAT_RANGE)?)?),
         }
-        (o, l) => {
-            let o = o.unwrap_or(0);
-            let l = l.ok_or_else(|| usage("--offset needs --len"))?;
-            let b = r.read_range(seg, o, l, MAX_CAT_RANGE).map_err(|e| rt(e.to_string()))?;
-            out.write_all(&b).map_err(|_| rt("write failed".into()))?;
+    };
+    match flag(args, "--out") {
+        // SECURITY: only a new file, and only once every byte passed its check: a damaged segment leaves no
+        // file that looks like a good one (CWE-367, CWE-459, NIST SI-7).
+        Some(o) if std::fs::symlink_metadata(o).is_ok() => Err(rt(format!("cannot create {o} (it must not exist)"))),
+        Some(o) => partition::write_new_with(Path::new(o), |f| copy(f)).map_err(|e| {
+            let advice = match e {
+                PartitionError::Integrity(_) => ": restore the partition from a copy or fetch it again",
+                _ => "",
+            };
+            rt(format!("{e}; {o} was not written{advice}"))
+        }),
+        None => {
+            let mut out = std::io::stdout().lock();
+            match copy(&mut out).and_then(|()| Ok(std::io::Write::flush(&mut out)?)) {
+                // The reader took what it wanted (`| head`).
+                Err(PartitionError::Io(e)) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+                r => r.map_err(|e| rt(format!("{e}; the output up to here is not the whole segment"))),
+            }
         }
     }
-    out.flush().map_err(|_| rt("write failed".into()))
 }
 
 /// Runs `nxdb gguf` (`#[inline(never)]` keeps Windows debug stack frames small).
@@ -1524,8 +1661,12 @@ fn cmd_convert(args: &[String]) -> Result<(), (u8, String)> {
             let src = args.get(2).ok_or_else(|| usage("convert tensor needs a partition"))?;
             let name = args.get(3).ok_or_else(|| usage("convert tensor needs a tensor name"))?;
             let b = formats::read_tensor(Path::new(src), name, MAX_CAT_RANGE).map_err(|e| rt(e.to_string()))?;
-            let mut out = std::io::stdout();
-            std::io::Write::write_all(&mut out, &b).map_err(|_| rt("write failed".into()))
+            let mut out = std::io::stdout().lock();
+            match std::io::Write::write_all(&mut out, &b).and_then(|()| std::io::Write::flush(&mut out)) {
+                // A reader that closed the pipe took what it wanted.
+                Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(rt("write failed".into())),
+                _ => Ok(()),
+            }
         }
         _ => Err(usage("convert needs detect, import, export or tensor")),
     }
@@ -1853,7 +1994,8 @@ fn cmd_compose(cmd: &str, args: &[String]) -> Result<(), (u8, String)> {
         } else {
             sliced_flag(args)?
         };
-        let st = store::Store::open_with(Path::new(dir), ram, mode).map_err(rt)?;
+        let mut st = store::Store::open_with(Path::new(dir), ram, mode).map_err(rt)?;
+        count_uses(args, &mut st);
         if cmd == "compose-batch" {
             // One `{"id", "question"}` per line (64 MiB / 100,000 lines / 64 KiB per line); one JSON line out
             // per question: the rendered context, its sources and costs, or an error.
@@ -1864,6 +2006,7 @@ fn cmd_compose(cmd: &str, args: &[String]) -> Result<(), (u8, String)> {
                 question: String,
             }
             let qs: Vec<BatchQ> = router::read_lines(Path::new(q)).map_err(rt)?;
+            let mut failed = 0;
             for bq in qs {
                 // SECURITY: ids are echoed, so they are allow-listed (CWE-117).
                 let id_ok = (1..=128).contains(&bq.id.len())
@@ -1877,11 +2020,18 @@ fn cmd_compose(cmd: &str, args: &[String]) -> Result<(), (u8, String)> {
                     "partitions_unreadable": c.partitions_unreadable, "bytes_read": c.bytes_read,
                     "sources": c.chunks.iter().map(|ch| &ch.source).collect::<Vec<_>>(),
                     "compose_ms": c.compose_ms}),
-                    Err(e) => serde_json::json!({"id": bq.id, "error": e}),
+                    Err(e) => {
+                        failed += 1;
+                        serde_json::json!({"id": bq.id, "error": e})
+                    }
                 };
-                println!("{line}");
+                if !say(&format!("{line}\n")).map_err(rt)? {
+                    // Nobody reads the rest.
+                    break;
+                }
             }
-            return Ok(());
+            write_uses(&st);
+            return not_all(&[(failed, "questions got an error instead of a context")]);
         }
         // NXDB-39: `-` reads the question from stdin (at most 64 KiB of UTF-8), so a caller such as the NEXUS
         // runtime never puts a chat prompt on the command line, where other local users could read it from the
@@ -1902,19 +2052,22 @@ fn cmd_compose(cmd: &str, args: &[String]) -> Result<(), (u8, String)> {
         };
         if cmd == "explain" {
             // NXDB-40a: sources and numbers only, never passage text (safe to log beside a chat; CWE-532).
-            return print(&explain::explain(&st, q, &cfg).map_err(rt)?).map_err(rt);
+            print(&explain::explain(&st, q, &cfg).map_err(rt)?).map_err(rt)?;
+            write_uses(&st);
+            return Ok(());
         }
         let c = compose::compose(&st, q, &cfg).map_err(rt)?;
         if args.iter().any(|a| a == "--chat") {
             // NXDB-39: one JSON object for a chat hook: the rendered context (texts and labels neutralised by
             // `render`) and the sources its `[n]` markers name.
-            print(&chat_answer(&c)).map_err(rt)
+            print(&chat_answer(&c)).map_err(rt)?;
         } else if args.iter().any(|a| a == "--render") {
-            print!("{}", compose::render(&c));
-            Ok(())
+            say(&compose::render(&c)).map_err(rt)?;
         } else {
-            print(&c).map_err(rt)
+            print(&c).map_err(rt)?;
         }
+        write_uses(&st);
+        Ok(())
     }
     // NXDB-46 runtime hook: `nxdb sweep-slices STORE QUESTION|- [--max-docs N] [--max-bytes N]` prints the store's
     // documents as sweep slices, best partition first (read-only; text is untrusted data for the caller).
@@ -1942,8 +2095,9 @@ fn cmd_sweep_slices(args: &[String]) -> Result<(), (u8, String)> {
         .map_err(|e| usage(&e))?
         .unwrap_or(8 << 20)
         .min(64 << 20);
-    let st = store::Store::open_with(Path::new(dir), store::DEFAULT_SKETCH_RAM_MB, sliced::SlicedUse::OneShot)
+    let mut st = store::Store::open_with(Path::new(dir), store::DEFAULT_SKETCH_RAM_MB, sliced::SlicedUse::OneShot)
         .map_err(rt)?;
+    count_uses(args, &mut st);
     let ex = st.sweep_export(q, max_docs, max_bytes).map_err(rt)?;
     let slices: Vec<_> = ex
         .docs
@@ -1954,7 +2108,9 @@ fn cmd_sweep_slices(args: &[String]) -> Result<(), (u8, String)> {
         &serde_json::json!({"slices": slices, "partitions_read": ex.partitions_read,
         "truncated": ex.truncated, "unreadable": ex.unreadable}),
     )
-    .map_err(rt)
+    .map_err(rt)?;
+    write_uses(&st);
+    Ok(())
 }
 
 /// Runs `nxdb compose-bench` (`#[inline(never)]` keeps Windows debug stack frames small).
@@ -2040,6 +2196,7 @@ fn cmd_mcp(args: &[String]) -> Result<(), (u8, String)> {
         }
         let mut st = store::Store::open_with(Path::new(dir), ram, sliced_flag(args)?).map_err(rt)?;
         st.set_cache_mb(cache_mb);
+        count_uses(args, &mut st);
         stores.insert(name.to_string(), st);
     }
     let mut trusted = sign::parse_trusted(flags_all(args, "--trust")).map_err(|e| usage(&e.to_string()))?;
@@ -2080,7 +2237,10 @@ fn cmd_mcp(args: &[String]) -> Result<(), (u8, String)> {
     // NXDB-55: experience memory tools (catdb lesson tool names) for one store folder named by the operator;
     // write tools only with --allow-write (deny by default, OWASP LLM06).
     if let Some(ld) = flag(args, "--lessons") {
-        let lt = nxdb::mcp_lessons::LessonTools::open(Path::new(ld), allow_write, ram).map_err(rt)?;
+        let mut lt = nxdb::mcp_lessons::LessonTools::open(Path::new(ld), allow_write, ram).map_err(rt)?;
+        if args.iter().any(|a| a == "--count-uses") {
+            lt.count_uses();
+        }
         srv = srv.with_lessons(lt);
     }
     // NXDB-52: store write tools only with --allow-store-write (separate from the body's --allow-write: least
@@ -2250,7 +2410,25 @@ fn body_scene_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8, Strin
             print(&b.status().map_err(rt)?).map_err(rt)
         }
         Some("status") => print(&Body::open(d).map_err(rt)?.status().map_err(rt)?).map_err(rt),
-        Some("verify") => print(&Body::verify(d).map_err(rt)?).map_err(rt),
+        Some("verify") => {
+            // SECURITY: records cut off the end show only against a head kept elsewhere (NIST AU-9).
+            let head = head_flag(args)
+                .map_err(|e| usage(&e))?
+                .map(|h| h.iter().map(|b| format!("{b:02x}")).collect::<String>());
+            let r = Body::verify_with(d, head.as_deref()).map_err(rt)?;
+            print(&r).map_err(rt)?;
+            if r.head_found == Some(false) {
+                let trimmed = match r.base_seq {
+                    0 => "",
+                    _ => " (or the head is older than the last `nxdb body trim`)",
+                };
+                return Err(rt(format!(
+                    "the given head is not in this journal: records were cut off its end, or it was written \
+                             anew{trimmed}; compare it with a backup"
+                )));
+            }
+            Ok(())
+        }
         Some("fold") | Some("trim") => {
             let mut b = Body::open_rw(d).map_err(rt)?;
             if Some(sub) == Some("trim") {
@@ -2378,7 +2556,7 @@ fn body_task_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8, String
             // The lease token is printed once: the worker needs it to finish the step. Only its hash is
             // stored, so the body files cannot finish the step for anyone else.
             let id = body_id_at(args, 4, "a task id")?;
-            let ms = bounded_flag(args, "--lease-secs", 600, 1, 86_400)? * 1000;
+            let ms = bounded_flag(args, "--lease-secs", nxdb::body_ledger::DEFAULT_LEASE_SECS, 1, 86_400)? * 1000;
             let mut b = Body::open_rw(d).map_err(rt)?;
             print(&b.task_start(id, ms).map_err(rt)?).map_err(rt)
         }
@@ -2424,11 +2602,8 @@ fn body_task_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8, String
         }
         Some("task list") => print(&Body::open(d).map_err(rt)?.ledger().map_err(rt)?.list()).map_err(rt),
         Some("task checklist") => {
-            print!(
-                "{}",
-                Body::open(d).map_err(rt)?.ledger().map_err(rt)?.render_checklist()
-            );
-            Ok(())
+            let list = Body::open(d).map_err(rt)?.ledger().map_err(rt)?.render_checklist();
+            say(&list).map(|_| ()).map_err(rt)
         }
         // NXDB-58.5: the skill library (EMB-5). Runs are agent work and stay on the MCP tools (skill_begin /
         // observe / abort); the CLI keeps the library itself: list, compile, suggest, export, import, forget.
@@ -3067,8 +3242,8 @@ fn body_witness_pack_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8
                     // NXDB-58.15: `--out -` writes the pack to stdout (the runtime's swarm share reads it
                     // from a jailed child that may not create files).
                     if out == "-" {
-                        println!("{}", serde_json::to_string(&p).map_err(|_| rt("io".into()))?);
-                        return Ok(());
+                        let line = serde_json::to_string(&p).map_err(|_| rt("io".into()))?;
+                        return say(&format!("{line}\n")).map(|_| ()).map_err(rt);
                     }
                     body_pack::write_file(Path::new(out), &p).map_err(rt)?;
                     let segs: Vec<&String> = p.segments.keys().collect();
@@ -3129,6 +3304,38 @@ fn cmd_code(args: &[String]) -> Result<(), (u8, String)> {
         let root = pos(2, "a root folder")?;
         let index = flag(args, "--index").map(Path::new);
         let mut g = CodeGraph::open(root, index).map_err(rt)?;
+        let asks = matches!(
+            sub,
+            Some("outline" | "find" | "refs" | "callers" | "read" | "replace" | "bench")
+        );
+        // An undo needs no index, but a named one must be able to take the changed file.
+        let asks = asks || (sub == Some("undo") && index.is_some());
+        if asks && !g.indexed() {
+            match index {
+                // No stored index named: the folder is read now and the index stays in memory, as `nxdb mcp
+                // --code-root` does at start.
+                None => {
+                    let s = g.index().map_err(rt)?;
+                    // Correctness: a name that is only in a file nobody read must not look like one that does not exist.
+                    if s.skipped > 0 {
+                        eprintln!(
+                            "nxdb: warning: {} files were not read (over 2 MiB, not readable or over the number of \
+                             files); the answer says nothing about them",
+                            s.skipped
+                        );
+                    }
+                }
+                // Correctness: a named index that is missing, damaged or of another folder must not look like
+                // "there is no such symbol".
+                Some(p) => {
+                    return Err(rt(format!(
+                        "{} is no usable code index of this folder: make it first with `nxdb code index <root> \
+                             --index FILE`",
+                        p.display()
+                    )))
+                }
+            }
+        }
         let body_dir = || {
             flag(args, "--body")
                 .map(Path::new)
@@ -3247,6 +3454,7 @@ fn store_build_query_cmd(args: &[String], sf: &StoreFlags) -> Result<(), (u8, St
             let mode = sliced_flag_or(args, sliced::SlicedUse::OneShot)?;
             let mut st = store::Store::open_with(Path::new(d), ram, mode).map_err(rt)?;
             st.set_cache_mb(cache_mb);
+            st.count_uses();
             let read_topics = args.iter().any(|a| a == "--read-topics");
             // Audit 2026-12-19 item 22: `--variants N` (0..32, default 0 = off) retries a query with no exact
             // match in up to N inflected phrasings the store knows.
@@ -3256,13 +3464,11 @@ fn store_build_query_cmd(args: &[String], sf: &StoreFlags) -> Result<(), (u8, St
             if let Some(e) = &r.router_error {
                 return Err(rt(e.clone()));
             }
-            // NXDB-56: a store with tiers counts the partitions this query used (one small JSON write).
-            if Path::new(d).join("tiers.nxdbt").is_file() {
-                let mut tally = store::tiers::UseTally::new(&st);
-                tally.add(&r);
-                store::tiers::flush_uses(Path::new(d), &tally).map_err(rt)?;
-            }
-            print(&r).map_err(rt)
+            print(&r).map_err(rt)?;
+            // NXDB-56: a store with tiers counts the partitions this query used (one small JSON write). The
+            // answer comes first: another program that edits the store must not cost it.
+            write_uses(&st);
+            Ok(())
         }
         Some("batch") => {
             let d = args.get(2).ok_or_else(|| usage("store batch needs a store folder"))?;
@@ -3353,13 +3559,11 @@ fn store_build_query_cmd(args: &[String], sf: &StoreFlags) -> Result<(), (u8, St
             // Planned: one partition rewrite (<= 1 MiB after the append cap) plus the edits files (a
             // journal record, or a fold that rewrites the checkpoint).
             let planned = (2 << 20) + edits_files_len(d).saturating_mul(2);
-            let charge = wear_begin(args, d, planned)?;
+            let charge = wear_begin_edit(args, d, planned)?;
             let r = st.teach_with_source(leaf, &text, id, source).map_err(rt)?;
-            // NXDB-38e: the edits bytes this process really wrote (journal record, any fold).
-            wear_end(
-                charge,
-                file_len(&d.join("parts").join(&r.partition)) + st.edits_bytes_written(),
-            );
+            // The bytes this process really wrote (the partition file, the journal record, any fold). A text the topic
+            // already holds rewrote no partition.
+            wear_end(charge, st.disk_bytes_written());
             print(&r).map_err(rt)
         }
         _ => unreachable!(),
@@ -3411,13 +3615,13 @@ fn store_import_research_cmd(args: &[String], sf: &StoreFlags) -> Result<(), (u8
             let planned = parts
                 .saturating_mul((2 << 20) + edits_files_len(d).saturating_mul(2))
                 .saturating_add(file_len(&d.join(store::RESEARCH_FILE)));
-            let charge = wear_begin(args, d, planned)?;
+            let charge = wear_begin_edit(args, d, planned)?;
             let r = st
                 .research_remember(url, title, &text, leaf, (ttl > 0).then_some(ttl))
                 .map_err(rt)?;
-            // NXDB-38e: the new parts are one journal record, each forget one more (plus any fold);
-            // NXDB-38g: `bytes_written` counts the research journal record (and a research fold).
-            wear_end(charge, r.bytes_written + st.edits_bytes_written());
+            // Every partition file rewritten (by the new parts and by each forget), the journal records, the research
+            // record and any fold.
+            wear_end(charge, st.disk_bytes_written());
             print(&r).map_err(rt)?;
             // A page that changed replaces its older text, which an archive may still hold (CWE-212).
             warn_text_remains(d, &r.text_may_remain_in);
@@ -3485,7 +3689,8 @@ fn store_import_research_cmd(args: &[String], sf: &StoreFlags) -> Result<(), (u8
             let key = ident.map(|i| store::import_key(leaf, &store::citation_name(name), chunk, label, &i, &bytes));
             if let Some(k) = &key {
                 if let Some(r) = store::import_unchanged(d, k, leaf, name).map_err(rt)? {
-                    return print(&r).map_err(rt);
+                    print(&r).map_err(rt)?;
+                    return whole_document(&r);
                 }
             }
             let markdown = match &conv {
@@ -3496,17 +3701,14 @@ fn store_import_research_cmd(args: &[String], sf: &StoreFlags) -> Result<(), (u8
                 store::EditStore::open_with(d, sliced_flag_or(args, sliced::SlicedUse::OneShot)?).map_err(rt)?;
             let parts = (markdown.len() / chunk + 1).min(store::MAX_DOC_CHUNKS) as u64;
             let planned = parts.saturating_mul((2 << 20) + edits_files_len(d).saturating_mul(2));
-            let charge = wear_begin(args, d, planned)?;
+            let charge = wear_begin_edit(args, d, planned)?;
             let r = st
                 .import_document_keyed(leaf, name, &markdown, chunk, key.as_deref())
                 .map_err(rt)?;
-            // NXDB-38b / 38e: one journal record for the whole document (plus any fold) and the import
-            // record.
-            wear_end(
-                charge,
-                r.bytes_written + st.edits_bytes_written() + file_len(&d.join(store::IMPORTS_FILE)),
-            );
-            print(&r).map_err(rt)
+            // The partition files, one journal record for the whole document (plus any fold) and the import record.
+            wear_end(charge, st.disk_bytes_written());
+            print(&r).map_err(rt)?;
+            whole_document(&r)
         }
         _ => unreachable!(),
     }
@@ -3532,12 +3734,9 @@ fn store_admin_cmd(args: &[String], sf: &StoreFlags) -> Result<(), (u8, String)>
             let mut st =
                 store::EditStore::open_with(d, sliced_flag_or(args, sliced::SlicedUse::OneShot)?).map_err(rt)?;
             let planned = (2 << 20) + edits_files_len(d).saturating_mul(2);
-            let charge = wear_begin(args, d, planned)?;
+            let charge = wear_begin_edit(args, d, planned)?;
             let r = st.forget(id).map_err(rt)?;
-            wear_end(
-                charge,
-                file_len(&d.join("parts").join(&r.partition)) + st.edits_bytes_written(),
-            );
+            wear_end(charge, st.disk_bytes_written());
             print(&r).map_err(rt)?;
             warn_text_remains(d, &r.text_may_remain_in);
             Ok(())
@@ -3555,7 +3754,7 @@ fn store_admin_cmd(args: &[String], sf: &StoreFlags) -> Result<(), (u8, String)>
             )
             .map_err(|_| rt("cannot read the request".to_string()))?;
             let a = nxdb::op::answer(Path::new(d), &req, write);
-            println!("{a}");
+            say(&format!("{a}\n")).map_err(rt)?;
             if a["ok"] == true {
                 Ok(())
             } else {
@@ -3587,9 +3786,13 @@ fn store_admin_cmd(args: &[String], sf: &StoreFlags) -> Result<(), (u8, String)>
                     .map(|f| file_len(&d.join(f)))
                     .sum::<u64>()
             };
-            let charge = wear_begin(args, d, files(d).saturating_mul(3) / 2 + (16 << 20))?;
+            let log = d.join(store::LOG_FILE);
+            let logged = file_len(&log);
+            let charge = wear_begin_edit(args, d, files(d).saturating_mul(3) / 2 + (16 << 20))?;
             let r = store::compact(d, reslice).map_err(rt)?;
-            wear_end(charge, if r.compacted { files(d) } else { 0 });
+            // The new files, and the entry added to the edit log.
+            let wrote = files(d).saturating_add(file_len(&log).saturating_sub(logged));
+            wear_end(charge, if r.compacted { wrote } else { 0 });
             print(&r).map_err(rt)
         }
         Some("index-ids") => {
@@ -3612,10 +3815,7 @@ fn store_admin_cmd(args: &[String], sf: &StoreFlags) -> Result<(), (u8, String)>
             };
             let h = store::history_at(Path::new(d), at).map_err(rt)?;
             print(&h).map_err(rt)?;
-            match h.first_bad_line {
-                Some(l) => Err(rt(format!("the edit log's hash chain breaks at line {l}"))),
-                None => Ok(()),
-            }
+            store::log_fault(h.first_bad_line, h.missing_edits).map_or(Ok(()), |e| Err(rt(e)))
         }
         Some("log") => {
             // NXDB-35b: read-only: verify the edit log's hash chain and show the last entries.
@@ -3623,10 +3823,7 @@ fn store_admin_cmd(args: &[String], sf: &StoreFlags) -> Result<(), (u8, String)>
             let last = bounded_flag(args, "--last", 20, 0, 100_000)? as usize;
             let r = store::read_log(Path::new(d), last).map_err(rt)?;
             print(&r).map_err(rt)?;
-            match r.first_bad_line {
-                Some(l) => Err(rt(format!("the edit log's hash chain breaks at line {l}"))),
-                None => Ok(()),
-            }
+            store::log_fault(r.first_bad_line, r.missing_edits).map_or(Ok(()), |e| Err(rt(e)))
         }
         Some("edit-bench") => {
             // NXDB-34 / 35 benchmark; EDITS the store (use a copy).
@@ -3712,6 +3909,21 @@ fn cmd_serve(args: &[String]) -> Result<(), (u8, String)> {
             }
             None => Vec::new(),
         };
+        // A folder without a usable store would answer every question with an error: say so now (CWE-636). A
+        // tenant's damaged store must not stop the others, so it only gives a warning. With tenants, packs, records
+        // or lists to serve, the server's own folder may be without a store.
+        let other = !tenants.is_empty()
+            || ["--packs", "--embodied", "--receipt-log-key", "--revocations-key"]
+                .iter()
+                .any(|o| args.iter().any(|a| a == o));
+        if let Some(w) = serve::check_root(root, other).map_err(rt)? {
+            eprintln!("nxdb serve: warning: {w}");
+        }
+        for t in &tenants {
+            if let Some(w) = serve::check_root(&t.root, true).unwrap_or_else(Some) {
+                eprintln!("nxdb serve: warning: tenant {}: {w}", t.name);
+            }
+        }
         let cfg = serve::ServeConfig {
             root: root.to_path_buf(),
             tokens,
@@ -3721,6 +3933,7 @@ fn cmd_serve(args: &[String]) -> Result<(), (u8, String)> {
             packs: args.iter().any(|a| a == "--packs"),
             // NXDB-58.W2 / W13: body directory and reputation book, only when asked for (NIST CM-7).
             embodied: args.iter().any(|a| a == "--embodied"),
+            count_uses: args.iter().any(|a| a == "--count-uses"),
             pack_policy: nxdb::body_pack::Policy::from_env(),
             warn_k: match num::<usize>(args, "--warn-k").map_err(|e| usage(&e))? {
                 None => 0,
@@ -3744,7 +3957,7 @@ fn cmd_serve(args: &[String]) -> Result<(), (u8, String)> {
         serve::run_server(listener, cfg, stop).map_err(rt)
     }
     // NIST AU-9 / AU-10: walk a serve audit log's hash chain. Exit 1 (runtime error) on a break, so scripts and
-    // cron jobs notice; the head is printed so it can be recorded off-host.
+    // cron jobs notice; the head is printed so it can be recorded off-host, and --head checks that one still there.
 }
 
 /// Runs `nxdb serve-audit` (`#[inline(never)]` keeps Windows debug stack frames small).
@@ -3755,14 +3968,21 @@ fn cmd_serve_audit(args: &[String]) -> Result<(), (u8, String)> {
             let f = args
                 .get(2)
                 .ok_or_else(|| usage("serve-audit verify needs <audit.jsonl>"))?;
-            let r = nxdb::audit_chain::verify(Path::new(f)).map_err(|e| rt(format!("audit log: {e}")))?;
-            println!("{}", serde_json::to_string(&r).map_err(|e| rt(e.to_string()))?);
-            match r.broken_at {
-                None => Ok(()),
-                Some(n) => Err(rt(format!("audit chain broken at line {n}"))),
+            let head = head_flag(args).map_err(|e| usage(&e))?;
+            let r = nxdb::audit_chain::verify_with(Path::new(f), head.as_ref())
+                .map_err(|e| rt(format!("audit log: {e}")))?;
+            say(&(serde_json::to_string(&r).map_err(|e| rt(e.to_string()))? + "\n")).map_err(rt)?;
+            match (r.broken_at, r.head_found) {
+                (Some(n), _) => Err(rt(format!("audit chain broken at line {n}"))),
+                (None, Some(false)) => Err(rt(
+                    "the given head is not in this log: lines were cut off its end, or its last lines were changed; \
+                         compare it with a backup"
+                        .into(),
+                )),
+                (None, _) => Ok(()),
             }
         }
-        _ => Err(usage("serve-audit verify <audit.jsonl>")),
+        _ => Err(usage("serve-audit verify <audit.jsonl> [--head HEX]")),
     }
 }
 
@@ -3793,7 +4013,7 @@ fn cmd_serve_tenants(args: &[String]) -> Result<(), (u8, String)> {
                     serve::MIN_TOKEN_CHARS
                 );
             }
-            println!("{}", nxdb::serve_tenants::token_digest_hex(tok));
+            say(&(nxdb::serve_tenants::token_digest_hex(tok) + "\n")).map_err(rt)?;
             Ok(())
         }
         Some("check") => {
@@ -3914,7 +4134,7 @@ fn cmd_lessons(args: &[String]) -> Result<(), (u8, String)> {
         Some(
             sub @ ("record-failure" | "record-fix" | "verify" | "lookup" | "list" | "stats" | "compact" | "similar"
             | "fixes" | "delete" | "merge-families" | "import-history" | "digest" | "fold"),
-        ) => lessons_cli(sub, args).map_err(rt),
+        ) => lessons_cli(sub, args),
         Some("query") => {
             let dir = args
                 .get(2)
@@ -4323,10 +4543,17 @@ fn run_notebook(args: &[String]) -> Result<(), (u8, String)> {
         Some(q) => notebook::prepare_ask(&st, &sources, q, model),
         None => notebook::prepare_overview(&st, &sources, model),
     }
-    .map_err(rt)?;
+    .map_err(|e| match e.as_str() {
+        // The code stays first, for programs; the rest says what a person can do about it.
+        "source_unreadable" => rt(format!(
+            "{e}: a file that may hold a part of the picked sources is damaged or archived; check the files with \
+             `nxdb verify {dir}/parts/FILE`, list archived ones with `nxdb store tiers {dir} status`, or pick other sources"
+        )),
+        _ => rt(e),
+    })?;
     if sub == Some("prompt") {
         let text = notebook::prompt(&prepared.question, &prepared.shown);
-        return print(&serde_json::json!({
+        let mut v = serde_json::json!({
             "format": "nxdb-notebook-prompt-v1",
             "question": prepared.question,
             // Nothing shown: answer "Not in the sources." without asking a model.
@@ -4334,8 +4561,12 @@ fn run_notebook(args: &[String]) -> Result<(), (u8, String)> {
             "shown": prepared.shown,
             "shown_digest": prepared.shown_digest,
             "prompt": text,
-        }))
-        .map_err(rt);
+        });
+        // As in the answer of `check`: only named when some file was left out.
+        if prepared.partitions_unreadable > 0 {
+            v["partitions_unreadable"] = prepared.partitions_unreadable.into();
+        }
+        return print(&v).map_err(rt);
     }
     let src = answer_src.ok_or((2u8, "notebook check needs --answer-file FILE (or -)".to_string()))?;
     if let Some(want) = flag(args, "--expect") {
@@ -4365,9 +4596,11 @@ fn write_new_private(path: &str, bytes: &[u8]) -> Result<(), String> {
     let mut f = o
         .open(path)
         .map_err(|_| format!("cannot create {path} (it must not exist)"))?;
-    f.write_all(bytes)
-        .and_then(|_| f.sync_all())
-        .map_err(|_| format!("cannot write {path}"))
+    f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|_| {
+        // This call made the file, so its unfinished part goes again (CWE-459).
+        let _ = std::fs::remove_file(path);
+        format!("cannot write {path}")
+    })
 }
 
 /// Parses `--mode` (allow-list) and `--k` (1..=50) of `roles pick|eval`.
@@ -4430,11 +4663,28 @@ fn run_roles(args: &[String]) -> Result<(), (u8, String)> {
                 "taught": taught.taught,
                 "unchanged": taught.unchanged,
                 "teach_skipped": taught.skipped,
+                "cut": taught.cut,
                 "ms": taught.ms,
                 "flagged": flagged,
                 "tools_requested_by": roster.profiles.iter().filter(|p| !p.tools_requested.is_empty()).count(),
             }))
-            .map_err(rt)
+            .map_err(rt)?;
+            let busy = taught.skipped.iter().any(|e| e.code == "store_busy");
+            not_all(&[
+                (
+                    taught.skipped.len(),
+                    if busy {
+                        "roles were not taught because another program is editing the store (\"teach_skipped\"), try again"
+                    } else {
+                        "roles were refused by the store (\"teach_skipped\")"
+                    },
+                ),
+                (roster.errors.len(), "files could not be used (\"errors\")"),
+                (
+                    taught.cut.len(),
+                    "roles are longer than the store keeps, only their beginning counts (\"cut\")",
+                ),
+            ])
         }
         Some("pick") => {
             let dir = args
@@ -4582,11 +4832,6 @@ fn main() -> ExitCode {
         }
     }
 }
-
-/// NXDB-55: `nxdb lessons <sub> <store-dir> ...`, the experience memory of one store (see docs/commands/nxdb-lessons.md).
-///
-/// Security: tool names, error and fix text are untrusted; `nxdb::lessons` length-caps them, scrubs secrets before
-/// storage (CWE-532) and checks labels against allow-lists (CWE-20). Errors are fixed codes (CWE-209).
 /// `nxdb branch init|list|create|delete|commit|snapshot|diff|merge|apply|log|verify REPO ...` (UNXDB-1): persistent
 /// Git-for-Knowledge branches over document catalogs (src/knowledge_branch.rs). Prints JSON.
 ///
@@ -4700,7 +4945,15 @@ fn branch_cmd(args: &[String]) -> Result<(), (u8, String)> {
             print(&rep).map_err(rt)?;
             if rep.outcome == "conflicts" {
                 // Exit 1: the merge was refused; nothing was written.
-                return Err((1, format!("{} conflicting keys; nothing merged", rep.conflicts.len())));
+                return Err((
+                    1,
+                    format!(
+                        "{} conflicting keys; nothing merged. Keep one side with --strategy ours or --strategy theirs. Two \
+                         new documents with the same number conflict as well: to keep both, forget one in its store, teach \
+                         it again with another --id, take a new snapshot and merge again",
+                        rep.conflicts.len()
+                    ),
+                ));
             }
             Ok(())
         }
@@ -4749,27 +5002,40 @@ fn branch_cmd(args: &[String]) -> Result<(), (u8, String)> {
         )),
     }
 }
-
-fn lessons_cli(sub: &str, args: &[String]) -> Result<(), String> {
+/// NXDB-55: `nxdb lessons <sub> <store-dir> ...`, the experience memory of one store (see docs/commands/nxdb-lessons.md).
+///
+/// Security: tool names, error and fix text are untrusted; `nxdb::lessons` length-caps them, scrubs secrets before
+/// storage (CWE-532) and checks labels against allow-lists (CWE-20). Errors are fixed codes (CWE-209).
+///
+/// A missing argument ends with exit code 2 and the help, like in every other command; what the store refuses ends with 1.
+fn lessons_cli(sub: &str, args: &[String]) -> Result<(), (u8, String)> {
     use nxdb::lessons::{LessonLimits, Lessons};
-    let dir = args.get(2).map(Path::new).ok_or("lessons: missing <store-dir>")?;
+    let usage = |m: String| (2u8, format!("{m}\n{USAGE}"));
+    let dir = args
+        .get(2)
+        .map(Path::new)
+        .ok_or_else(|| usage(format!("lessons {sub}: missing <store-dir>")))?;
     let pos = |i: usize, what: &str| {
         args.get(i)
             .map(String::as_str)
-            .ok_or(format!("lessons {sub}: missing {what}"))
+            .ok_or_else(|| usage(format!("lessons {sub}: missing {what}")))
     };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     let lim = LessonLimits::default();
-    let mut l = Lessons::open(dir).map_err(|e| e.0.to_string())?;
+    let mut l = Lessons::open(dir).map_err(|e| (1u8, e.0.to_string()))?;
     // Fixed codes only; the one a person can fix alone also says how (PC run 2026-12-20, NXDB-PC-18 finding b).
-    let e = |x: nxdb::lessons::LessonError| match x.0 {
-        "store_needs_two_topics" => {
-            "store_needs_two_topics: the store has one topic and cannot route; teach a second topic first".to_string()
-        }
-        c => c.to_string(),
+    let e = |x: nxdb::lessons::LessonError| {
+        let text = match x.0 {
+            "store_needs_two_topics" => {
+                "store_needs_two_topics: the store has one topic, so it cannot route and nothing can be taught to it; build \
+                 a new store from a corpus with two or more topics"
+            }
+            c => c,
+        };
+        (1u8, text.to_string())
     };
     let out = match sub {
         "record-failure" => serde_json::to_value(
@@ -4817,14 +5083,10 @@ fn lessons_cli(sub: &str, args: &[String]) -> Result<(), String> {
             l.lessons_import_history(Path::new(pos(3, "<runs-dir>")?), &lim)
                 .map_err(e)?,
         ),
-        _ => return Err("lessons: unknown subcommand".into()),
+        _ => return Err(usage("lessons: unknown subcommand".into())),
     }
-    .map_err(|_| "lessons: cannot encode the answer".to_string())?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&out).map_err(|_| "lessons: cannot encode the answer".to_string())?
-    );
-    Ok(())
+    .map_err(|_| (1u8, "lessons: cannot encode the answer".to_string()))?;
+    print(&out).map_err(|m| (1u8, m))
 }
 
 /// NXDB-56: `nxdb store tiers <store-dir> <init|claim|policy|status|plan|apply|move|detach|attach|deleted|verify> ...`
@@ -4868,12 +5130,25 @@ fn store_tiers_cli(args: &[String]) -> Result<(), (u8, String)> {
         Some("policy") => {
             let cur = tiers::TierState::load(d)
                 .map_err(rt)?
-                .ok_or_else(|| rt("store has no tiers (run init)".into()))?;
+                .ok_or_else(|| rt(tiers::NO_TIERS.into()))?;
             print(&tiers::set_policy(d, policy(cur.policy.clone())?).map_err(rt)?).map_err(rt)
         }
         Some("status") => print(&tiers::status(d).map_err(rt)?).map_err(rt),
         Some("plan") => print(&tiers::plan(d).map_err(rt)?).map_err(rt),
-        Some("apply") => print(&tiers::apply(d, &opts()?).map_err(rt)?).map_err(rt),
+        Some("apply") => {
+            let o = opts()?;
+            let rep = tiers::apply(d, &o).map_err(rt)?;
+            print(&rep).map_err(rt)?;
+            // A refused move (the budget of the day, a folder that is not connected) is tried again by the next apply, but
+            // a scheduled job has to notice that work is left (CWE-754). A dry run refuses nothing.
+            match rep.refused {
+                0 => Ok(()),
+                n => Err(rt(format!(
+                    "{n} of {} moves were refused (see \"refused\" above); the next apply tries them again",
+                    rep.moves.len()
+                ))),
+            }
+        }
         Some("move") => {
             let to = flag(args, "--to")
                 .and_then(tiers::Tier::parse)
@@ -4925,7 +5200,20 @@ fn store_tiers_cli(args: &[String]) -> Result<(), (u8, String)> {
                 .ok_or_else(|| usage("store tiers attach needs <archive-file>"))?;
             print(&tiers::attach(d, Path::new(f), flag(args, "--wear-ledger").map(Path::new)).map_err(rt)?).map_err(rt)
         }
-        Some("verify") => print(&tiers::verify(d).map_err(rt)?).map_err(rt),
+        Some("verify") => {
+            // SECURITY: like the other verify commands: a check that found an error ends with exit code 1, so a script
+            // cannot take it for a good one (CWE-754, NIST SI-7).
+            let rep = tiers::verify(d).map_err(rt)?;
+            print(&rep).map_err(rt)?;
+            if rep.ok {
+                Ok(())
+            } else {
+                Err(rt(format!(
+                    "{} problems were found (see \"errors\" above)",
+                    rep.errors.len()
+                )))
+            }
+        }
         _ => Err(usage(
             "store tiers needs init, claim, policy, status, plan, apply, move, detach, attach, deleted or verify",
         )),

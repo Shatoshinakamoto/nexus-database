@@ -822,7 +822,16 @@ fn fuzz_votes_match_an_independent_model() {
             }
             let want: Vec<(String, usize, usize)> = per.into_iter().map(|(v, (o, f))| (v, o, f)).collect();
             let (o, f) = want.iter().fold((0, 0), |a, v| (a.0 + v.1, a.1 + v.2));
-            assert_eq!((tally.ok_votes, tally.fail_votes, &tally.versions), (o, f, &want));
+            let mut by_text = tally.versions.clone();
+            by_text.sort();
+            assert_eq!((tally.ok_votes, tally.fail_votes, by_text), (o, f, want));
+            // The oldest version comes first: 1.9 before 1.10. Versions that are not plain numbers have no order here.
+            let plain = |v: &str| -> Option<Vec<u64>> {
+                let digits = |p: &&str| p.bytes().all(|b| b.is_ascii_digit());
+                v.split('.').map(|p| Some(p).filter(digits)?.parse().ok()).collect()
+            };
+            let numbers: Vec<Vec<u64>> = tally.versions.iter().filter_map(|v| plain(&v.0)).collect();
+            assert!(numbers.is_sorted(), "{:?}", tally.versions);
             assert_eq!(tally.score, sv::wilson(o, o + f));
             assert!(tally.versions.len() <= sv::MAX_VERSIONS);
             assert_eq!(sv::tally(&d, &post_to), Ok(tally));

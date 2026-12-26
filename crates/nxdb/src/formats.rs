@@ -10,6 +10,8 @@
 //              `.dbrt`, unknown): stored whole as `raw/file` with the detected format name. Stored means bytes only:
 //              nothing is parsed as code, unpickled or executed, so formats that can carry code are safe to hold.
 //          `export_any` rebuilds the exact file and deletes it if its SHA-256 differs from the recorded source.
+//          Export and tensor reads also open the partitions of the image and adapter stores (safetensors.rs), which name
+//          their segments differently; both writers stay as they are, so no root and no signature changes.
 // Honest limits: "stored whole" formats are archived and verified, not yet split per tensor; per-tensor splitting of
 //          diffusers folders and pickle-free tensor reads are the next converters (each added to
 //          `detect` + a splitter, with the same round-trip test).
@@ -1249,10 +1251,33 @@ pub struct AnyExport {
     pub matches_source: bool,
 }
 
-/// Rebuilds the original file of ANY partition made by [`import_any`] (or `gguf::import_gguf`) at a new path and
-/// proves it byte-identical; a mismatch deletes the output.
+/// Opens a partition that the image and adapter stores made (`safetensors::import`); `None` when `r` is not one.
+///
+/// # Security
+/// `StPartition::open` checks the stored header under its own caps before anything is used (CWE-20, CWE-400).
+fn image_store_part(r: &PartitionReader, part: &Path) -> Result<Option<crate::safetensors::StPartition>> {
+    use crate::safetensors::{Limits, StPartition, ST_FORMAT};
+    if r.manifest().attrs.get("st_format").map(String::as_str) != Some(ST_FORMAT) {
+        return Ok(None);
+    }
+    StPartition::open(part, &Limits::default())
+        .map(Some)
+        .map_err(|e| invalid(&e))
+}
+
+/// Rebuilds the original file of ANY partition made by [`import_any`], `gguf::import_gguf` or `safetensors::import` at a
+/// new path and proves it byte-identical; a mismatch deletes the output.
 pub fn export_any(part: &Path, dest: &Path) -> Result<AnyExport> {
     let mut r = PartitionReader::open(part)?;
+    if let Some(mut p) = image_store_part(&r, part)? {
+        let e = p.export(dest).map_err(|e| invalid(&e))?;
+        return Ok(AnyExport {
+            format: Format::Safetensors.name().into(),
+            bytes: e.bytes,
+            sha256: e.sha256,
+            matches_source: e.matches_source,
+        });
+    }
     let m = r.manifest().clone();
     let fmt = m.attrs.get("source_format").cloned().ok_or_else(|| invalid("partition has no source_format"))?;
     if fmt == "folder" {
@@ -1305,9 +1330,13 @@ pub fn export_any(part: &Path, dest: &Path) -> Result<AnyExport> {
 }
 
 /// Reads one tensor of a tensor-aware partition (single file or folder) by name (verified chunks only).
-/// For folder partitions, pass either `f/<idx>/tensor/<name>` (exact segment) or `<name>` / `<rel>:<name>`.
+/// For folder partitions, pass either `f/<idx>/tensor/<name>` (exact segment) or `<name>`. A partition of the image
+/// stores is read too.
 pub fn read_tensor(part: &Path, tensor: &str, max_len: u64) -> Result<Vec<u8>> {
     let mut r = PartitionReader::open(part)?;
+    if let Some(mut p) = image_store_part(&r, part)? {
+        return p.read_tensor(tensor, max_len).map_err(|e| invalid(&e));
+    }
     let direct = format!("tensor/{tensor}");
     if let Some(s) = r.segment(&direct) {
         let len = s.length;
@@ -1327,6 +1356,16 @@ pub fn read_tensor(part: &Path, tensor: &str, max_len: u64) -> Result<Vec<u8>> {
         .map(|s| s.name.clone())
     {
         let len = r.segment(&seg_name).unwrap().length;
+        return r.read_range(&seg_name, 0, len, max_len);
+    }
+    // A name that cannot be a segment name (a space, `:`) is stored under a number and kept in `tensor_name`.
+    if let Some((seg_name, len)) = r
+        .manifest()
+        .segments
+        .iter()
+        .find(|s| s.name.contains("tensor-idx/") && s.attrs.get("tensor_name").map(String::as_str) == Some(tensor))
+        .map(|s| (s.name.clone(), s.length))
+    {
         return r.read_range(&seg_name, 0, len, max_len);
     }
     Err(invalid("no such tensor"))
@@ -1442,6 +1481,47 @@ mod tests {
         assert!(out.matches_source);
         assert_eq!(std::fs::read(d.join("back.safetensors")).unwrap(), src);
         assert!(export_any(&d.join("m.nxdbp"), &d.join("back.safetensors")).is_err(), "never overwrites");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// C14 of 2026-12-22: the image and adapter stores name their segments differently, so `nxdb convert` could not give
+    /// back a file that they hold.
+    #[test]
+    fn partitions_of_the_image_stores_are_exported_and_read_too() {
+        use crate::safetensors::{build_bytes, import, Dtype, Limits, StPartition};
+        let d = tmp("st-image");
+        let src = build_bytes(
+            &[
+                ("a.weight", Dtype::F32, &[2], (0..8u8).collect()),
+                ("has space", Dtype::U8, &[3], vec![7, 8, 9]),
+            ],
+            &[("made", "here")],
+        );
+        std::fs::write(d.join("m.safetensors"), &src).unwrap();
+        import(&d.join("m.safetensors"), &d.join("image.nxdbp"), &Limits::default()).unwrap();
+        import_any(&d.join("m.safetensors"), &d.join("convert.nxdbp")).unwrap();
+        for part in ["image", "convert"] {
+            let p = d.join(format!("{part}.nxdbp"));
+            let back = d.join(format!("{part}.back"));
+            let out = export_any(&p, &back).unwrap();
+            assert_eq!((out.format.as_str(), out.matches_source), ("safetensors", true), "{part}");
+            assert_eq!(std::fs::read(&back).unwrap(), src, "{part}");
+            assert!(export_any(&p, &back).is_err(), "{part}: never overwrites");
+            // A name that is no legal segment name is found by its name in both layouts.
+            assert_eq!(read_tensor(&p, "a.weight", 1 << 20).unwrap(), (0..8u8).collect::<Vec<_>>());
+            assert_eq!(read_tensor(&p, "has space", 1 << 20).unwrap(), [7, 8, 9], "{part}");
+            assert!(read_tensor(&p, "has spac", 1 << 20).is_err() && read_tensor(&p, "a.weight", 4).is_err());
+        }
+        // The other way round the answer names the way out.
+        let e = StPartition::open(&d.join("convert.nxdbp"), &Limits::default()).err().unwrap();
+        assert!(e.contains("nxdb convert export"), "{e}");
+        // SECURITY: a changed byte of a tensor is refused and leaves no file (NIST SI-7).
+        let mut bytes = std::fs::read(d.join("image.nxdbp")).unwrap();
+        let at = bytes.windows(8).position(|w| w == [0, 1, 2, 3, 4, 5, 6, 7]).unwrap();
+        bytes[at] ^= 1;
+        std::fs::write(d.join("bad.nxdbp"), bytes).unwrap();
+        assert!(export_any(&d.join("bad.nxdbp"), &d.join("bad.back")).is_err());
+        assert!(!d.join("bad.back").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
 
