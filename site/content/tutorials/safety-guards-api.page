@@ -213,8 +213,10 @@ nxdb serve-audit verify topics.json.audit.jsonl
 ```
 
 Three changes, three lines: made, switched off, switched on. Each line holds a hash of the line before it, a fingerprint
-of its contents, so a changed line in the middle shows up as a break. Your words are not in
-the log, only how many there are and a fingerprint of the list.
+of its contents, so a changed line in the middle shows up as a break. Lines cut off the end do not. For that, note the
+long number called `head` from the answer in another place. Later, add `--head` and that number to the last command: it
+ends with an error when the line is gone. Your words are not in the log, only how many there are and a fingerprint of
+the list.
 ::::
 
 :::honest What this tutorial leaves out

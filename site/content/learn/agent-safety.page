@@ -51,12 +51,20 @@ journal_write  {"saga": 1, "path": "../x.txt", "text": "x"}
                {"error":"bad_path"}
 ```
 
-The program keeps the earlier text before it changes a file. The step that cannot be undone waits for you. Stop the
-server first, because only one program can write to a body, then look and decide:
+The program keeps the earlier text before it changes a file. The step that cannot be undone waits for you. The server
+can keep running. Open a second terminal in the same folder, look and decide:
 
 ```sh
 nxdb body journal pending my-agent --root files
 nxdb body journal approve my-agent 3 --root files
+```
+
+An approval sends nothing. The agent repeats the call with `"approval": 3`, is told to go ahead, and only then sends the
+mail with its own mail tool. The approval is good for that one step, with exactly those words, and only once.
+
+You do not like the result? This takes back all file changes of list number 1, the one that `journal_begin` opened:
+
+```sh
 nxdb body journal undo my-agent 1 --root files
 ```
 
@@ -67,19 +75,24 @@ nxdb body journal undo my-agent 1 --root files
     1
   ],
   "compensations_due": [],
-  "irreversible": [],
+  "irreversible": [
+    [
+      3,
+      "external send the list by mail"
+    ]
+  ],
   "stopped_at": null
 }
 ```
 
-`list.txt` is back with its old text.
-
-An approval sends nothing. Start the server again; the agent repeats the call with `"approval": 3`, is told to go
-ahead, and only then sends the mail with its own mail tool. The approval is good for that one step, with exactly those
-words, and only once.
+`list.txt` is back with its old text. A mail that was sent stays sent; the undo only lists it.
 
 If *you* changed a file after the agent did, the undo stops there and leaves your text alone. Steps from before that
-point are then not undone either. A mail that was sent stays sent; the undo only lists it.
+point are then not undone either.
+
+Only one program can write to a body at a time. The server takes its turn when a tool is called and lets go afterwards, so
+your commands fit in between. A tool call that waits longer than five seconds for its turn answers `body_busy` and
+changes nothing.
 
 ```gen consts names=MAX_COPY,MAX_TOTAL_COPIES file=crates/nxdb/src/body_saga_fs.rs
 ```

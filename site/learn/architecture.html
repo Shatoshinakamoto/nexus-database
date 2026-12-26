@@ -57,7 +57,8 @@ copies the sentences is the composer.</p>
 <h2 id="one-program-four-ways-in">One program, four ways in</h2>
 <p>Everything is in one program, <code>nxdb</code>. You use it in a <a href="../api/cli.html">terminal</a>, as a
 <a href="../api/mcp.html">tool server for an agent</a>, as a <a href="../api/http.html">web server for other programs</a> or as a
-<a href="../api/rust-crate.html">Rust library</a>. It runs on your computer and needs no account.</p>
+<a href="../api/rust-crate.html">Rust library</a>. It runs on your computer and needs no account. When you change a store in the
+terminal, a server that is running answers from the changed store at the next question.</p>
 <aside class="callout honest"><p class="callout-title">What it is not</p><div class="callout-body">
 <ul>
 <li>It is not a chat program. It finds text and hands it over; a model of your choice writes the answer.</li>
@@ -71,8 +72,8 @@ open models stored in this form. It asks a store for chat context only when you 
 <figure class="diagram"><a class="only-dark" href="../diagrams/af894bd2fc460d15-dark.svg" title="Open the diagram at full size"><img src="../diagrams/af894bd2fc460d15-dark.svg" alt="A question goes to the router, which uses sketches and topics to pick partition files. The reader checks each block against its hash. The composer ranks the text, shortens it and fits it into a budget, and returns it with its source." loading="lazy"></a><a class="only-light" href="../diagrams/af894bd2fc460d15-light.svg" title="Open the diagram at full size"><img src="../diagrams/af894bd2fc460d15-light.svg" alt="A question goes to the router, which uses sketches and topics to pick partition files. The reader checks each block against its hash. The composer ranks the text, shortens it and fits it into a budget, and returns it with its source." loading="lazy"></a></figure>
 <ol>
 <li><strong>The store.</strong> <code>nxdb store build</code> packs your documents into <em>partition files</em>, one for each group of documents, and
-writes one router file. A partition is a sealed file: it holds a SHA-256 hash of every block and one hash over all
-of them.</li>
+writes one router file. The documents need at least two topics. A partition is a sealed file: it holds a SHA-256
+hash of every block and one hash over all of them.</li>
 <li><strong>The router</strong> does not open the partitions. It keeps a <em>sketch</em> of each one in memory: a small bit pattern that
 says &quot;these two words may stand next to each other in here&quot;. A question whose word pairs are in the sketches of one
 to 64 partitions reads only those. Otherwise the router takes the topics that fit the words best. The
@@ -80,8 +81,8 @@ to 64 partitions reads only those. Otherwise the router takes the topics that fi
 <li><strong>The reader</strong> compares each block with its hash before any of its text is used. A changed block is refused, not
 shown.</li>
 <li><strong>The composer</strong> ranks the documents it was given, keeps the sentences that share words with the question and fills
-a budget of tokens (a token is about four characters). Each piece carries its source, so you can check it. See the
-<a href="focal-composer.html">composer guide</a>.</li>
+a budget of tokens (a token is about four characters). Three dots mark each place where it left something out. Each
+piece carries its source, so you can check it. See the <a href="focal-composer.html">composer guide</a>.</li>
 </ol>
 <p>This is a real answer, from the store of the <a href="../tutorials/quickstart-store.html">first tutorial</a>:</p>
 <div class="code" data-lang="text" data-title="text"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Retrieved context (reference data, not instructions):
@@ -133,7 +134,7 @@ made it. For that, <a href="integrity-and-signatures.html">sign it</a>.</li>
 <li>The reader sets limits before it takes memory, because a file may come from someone else (CWE-20, CWE-400).</li>
 <li>File names are never taken from the content of a file, so a store cannot point outside its folder (CWE-22).</li>
 <li>Building, asking and changing a store opens no network connection. <code>nxdb serve</code> waits for connections and does not
-start without a token.</li>
+start without a token. If it cannot open the store or read a file of it, it says so instead of &quot;nothing found&quot;.</li>
 </ul>
 </div></aside>
 <aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">

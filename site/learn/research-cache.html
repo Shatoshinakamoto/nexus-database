@@ -183,7 +183,8 @@ not a deletion.</li>
 <li>The check for secrets in links goes by the name of the part, and for unclear names by the look of the value. A secret
 in the path of a link, or under an ordinary name, passes. So do not store private links.</li>
 <li><strong>A very long document is cut off after 1,024 parts</strong>, about 4 million characters. The answer then says
-<code>&quot;truncated&quot;: true</code>. Larger parts, up to <code>--chunk-chars 12000</code>, let more in.</li>
+<code>&quot;truncated&quot;: true</code>, and the command ends with exit code 1. Its message shows how to find the place where it stopped, so
+that you can import the rest as a second document. Larger parts, up to <code>--chunk-chars 12000</code>, let more in.</li>
 <li>One file for each command. Scanned pages without text need text recognition first.</li>
 <li>The parts are text. Pictures and layout are not kept.</li>
 </ul>

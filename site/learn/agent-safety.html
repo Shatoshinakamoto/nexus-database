@@ -110,26 +110,34 @@ journal_external {"saga": 1, "intent": "send the list by mail", "class": "irreve
                {"error":"needs_approval"}
 journal_write  {"saga": 1, "path": "../x.txt", "text": "x"}
                {"error":"bad_path"}</code></pre></div>
-<p>The program keeps the earlier text before it changes a file. The step that cannot be undone waits for you. Stop the
-server first, because only one program can write to a body, then look and decide:</p>
+<p>The program keeps the earlier text before it changes a file. The step that cannot be undone waits for you. The server
+can keep running. Open a second terminal in the same folder, look and decide:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body journal pending my-agent --root files
-nxdb body journal approve my-agent 3 --root files
-nxdb body journal undo my-agent 1 --root files</code></pre></div>
+nxdb body journal approve my-agent 3 --root files</code></pre></div>
+<p>An approval sends nothing. The agent repeats the call with <code>&quot;approval&quot;: 3</code>, is told to go ahead, and only then sends the
+mail with its own mail tool. The approval is good for that one step, with exactly those words, and only once.</p>
+<p>You do not like the result? This takes back all file changes of list number 1, the one that <code>journal_begin</code> opened:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body journal undo my-agent 1 --root files</code></pre></div>
 <div class="code" data-lang="json" data-title="answer to the last command"><div class="code-title">answer to the last command</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
   <span class="hljs-attr">&quot;restored&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
     <span class="hljs-number">2</span><span class="hljs-punctuation">,</span>
     <span class="hljs-number">1</span>
   <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;compensations_due&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
-  <span class="hljs-attr">&quot;irreversible&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;irreversible&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">[</span>
+      <span class="hljs-number">3</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-string">&quot;external send the list by mail&quot;</span>
+    <span class="hljs-punctuation">]</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;stopped_at&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span>
 <span class="hljs-punctuation">}</span></code></pre></div>
-<p><code>list.txt</code> is back with its old text.</p>
-<p>An approval sends nothing. Start the server again; the agent repeats the call with <code>&quot;approval&quot;: 3</code>, is told to go
-ahead, and only then sends the mail with its own mail tool. The approval is good for that one step, with exactly those
-words, and only once.</p>
+<p><code>list.txt</code> is back with its old text. A mail that was sent stays sent; the undo only lists it.</p>
 <p>If <em>you</em> changed a file after the agent did, the undo stops there and leaves your text alone. Steps from before that
-point are then not undone either. A mail that was sent stays sent; the undo only lists it.</p>
+point are then not undone either.</p>
+<p>Only one program can write to a body at a time. The server takes its turn when a tool is called and lets go afterwards, so
+your commands fit in between. A tool call that waits longer than five seconds for its turn answers <code>body_busy</code> and
+changes nothing.</p>
 <div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_saga_fs.rs#L64"><code>MAX_COPY</code></a></td><td><code>16 * 1024 * 1024</code></td><td>Largest file copy kept for one step; a bigger delete / overwrite is irreversible and needs approval.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_saga_fs.rs#L66"><code>MAX_TOTAL_COPIES</code></a></td><td><code>256 * 1024 * 1024</code></td><td>Largest total of kept copies in one body.</td></tr></tbody></table></div>
 <h2 id="an-undo-list-for-everything-else">An undo list for everything else</h2>
 <p>A calendar entry or a renamed photo is not a file in that folder. For such things the agent writes down each action

@@ -111,12 +111,12 @@ nxdb branch log      &lt;repo&gt; &lt;branch|commit&gt; [--limit N]</code></pre>
 </tr>
 <tr>
 <td><code>merge</code></td>
-<td>three-way merge of <code>&lt;from&gt;</code> into <code>&lt;into&gt;</code></td>
+<td>three-way merge of <code>&lt;from&gt;</code> into <code>&lt;into&gt;</code>; conflicts are different changes of one key, one document number in two topics, and the same text under two numbers of a topic</td>
 <td>commit + ref, or nothing on conflicts</td>
 </tr>
 <tr>
 <td><code>apply</code></td>
-<td>makes <code>&lt;store&gt;</code> hold exactly the catalog (keys <code>&lt;topic&gt;#&lt;id&gt;</code>): forgets documents not in it, teaches new or changed ones with their id; texts the store lacks come from <code>--from</code> stores, found by digest and re-hashed. Refused before any write if a text is missing, a key is bad, an id repeats or a topic would get the same text twice. Prints <code>{added, modified, removed, dry_run, matches}</code>; exit 1 if the store does not match afterwards (run again to finish)</td>
+<td>makes <code>&lt;store&gt;</code> hold exactly the catalog (keys <code>&lt;topic&gt;#&lt;id&gt;</code>): forgets documents not in it, teaches new or changed ones with their id; texts the store lacks come from <code>--from</code> stores, found by digest and re-hashed. Refused before any write if a text is missing, a key is bad, an id repeats or a topic would get the same text twice (the message names the keys and the way out). Prints <code>{added, modified, removed, dry_run, matches}</code>; exit 1 if the store does not match afterwards (run again to finish)</td>
 <td>the store (through its own edit path), or nothing with <code>--dry-run</code></td>
 </tr>
 <tr>
@@ -185,7 +185,7 @@ nxdb branch log      &lt;repo&gt; &lt;branch|commit&gt; [--limit N]</code></pre>
 <td>word</td>
 <td><code>fail</code></td>
 <td><code>fail</code>, <code>ours</code>, <code>theirs</code></td>
-<td><code>ours</code>/<code>theirs</code> silently pick a side for every conflict: review <code>conflicts</code> in the output</td>
+<td><code>ours</code>/<code>theirs</code> silently pick a side for every conflict; of two keys that cannot live together the other side's is dropped or goes back to its old text. Review <code>conflicts</code> in the output</td>
 </tr>
 <tr>
 <td><code>--limit</code></td>

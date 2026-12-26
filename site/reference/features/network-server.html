@@ -55,9 +55,45 @@ byte range by byte range for replicas, verifying every chunk. <code>NxdbClient</
 <code>render</code> with one <code>sources</code> entry per <code>[n]</code> marker and its partition root; the same context <code>nxdb compose --chat</code> gives;
 unknown fields and out-of-range numbers are 400; <code>NxdbClient::focal_context</code>), <code>POST /v1/chat/completions</code>
 (context service: the reply is the store's top passages; no model runs here), <code>GET /v1/partitions/&lt;name&gt;/meta</code>,
-<code>GET /v1/partitions/&lt;name&gt;/range?offset=O&amp;len=L</code> (L at most 4 MiB). The store is opened once and shared by all
-connections; it is reopened when <code>router.nxdbp</code> or <code>edits.nxdbp</code> changes size or time. After <code>nxdb store teach</code> or
-<code>forget</code> on the same folder, run <code>nxdb store compact</code> or restart the server, so that it answers from the new state.</p>
+<code>GET /v1/partitions/&lt;name&gt;/range?offset=O&amp;len=L</code> (L at most 4 MiB). <code>&lt;name&gt;</code> is a <code>.nxdbp</code> file that lies directly in the
+served folder, without the ending; one that is not there answers 404.</p>
+<p>The document partitions of a store lie in its <code>parts/</code> folder and are <strong>not</strong> served by these two routes, on purpose: a
+reader token gives answers to questions, not the whole text of the store. The files a store keeps beside them for its owner
+(<code>edits.nxdbp</code>, <code>ids.nxdbp</code>, <code>lessons.nxdbp</code>, <code>research.nxdbp</code>, <code>imports.nxdbp</code>) answer 404 as if they were not there. To copy a store to another machine, use
+<code>nxdb snapshot</code> (<a href="snapshot-sharing.html">snapshot-sharing.md</a>), which has its own server and its own token.</p>
+<p>The store is opened once and shared by all connections. Before each answer the server looks at the size and time of
+<code>router.nxdbp</code>, <code>edits.nxdbp</code> and <code>edits.journal</code> and opens the store again when one of them changed. So <code>nxdb store teach</code>, <code>forget</code> and <code>compact</code> on the same folder count from the next request on, without a restart.</p>
+<p>An empty list of hits means &quot;searched and not found&quot;. When that would be a guess, the answer says so. (An empty question
+finds nothing and is not searched. A chat request whose last message has no text, such as a list of parts, gets 400.)</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Situation</th>
+<th><code>GET /v1/snapshot/query</code></th>
+<th><code>POST /v1/snapshot/query</code></th>
+<th><code>POST /v1/chat/completions</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No store in the folder, it does not open, or its word table fails its check</td>
+<td>503 <code>store unavailable</code></td>
+<td>503</td>
+<td>503 <code>store unavailable</code></td>
+</tr>
+<tr>
+<td>A partition that should be searched cannot be read</td>
+<td>200, the partition is named in <code>partitions_unreadable</code> (topic and shard, for example <code>B/Z/z/s0</code>)</td>
+<td>200, counted in <code>partitions_unreadable</code></td>
+<td>200 when other files hold hits, else 503 <code>part of the store is unreadable</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><code>nxdb serve</code> checks the folder before it starts: a folder without a store, with one that does not open, or with a router file
+that fails its check is refused (exit 1). Partition files are not read then: one that cannot be read is named in the
+answers (see the table). A folder without a store only gives a warning when the server has another use (<code>--packs</code>, <code>--embodied</code>, <code>--tenants</code>,
+<code>--receipt-log-key</code>, <code>--revocations-key</code>) or when loose partition files are in the folder. The folder of a tenant only
+gives a warning in every case, so that one tenant's damaged store does not stop the others.</p>
 <h3 id="pack-commons-nxdb-5840">Pack commons (NXDB-58.40)</h3>
 <p>With <code>--packs</code>, the server also keeps a commons of signed embodied body packs (nexus-embodb pack v1 / v2, the files
 <code>nxdb body pack export</code> writes, <a href="body-pack.html">body-pack.md</a>) under <code>&lt;store&gt;/packs/&lt;sha256&gt;.pack</code>:</p>
@@ -93,7 +129,9 @@ decides: <code>NxdbClient::fetch_pack(id, trusted_keys, policy)</code> re-hashes
 change one or pass off an untrusted publisher. Import the fetched pack with <code>nxdb body pack import</code>.</p>
 <p><strong>Replay votes and app-update warnings (EMB-41 / EMB-42).</strong> Nodes report how a pack's skills replayed on an app
 version. A vote is signed by the node's Ed25519 key over <code>nxdb-replay-vote-v1\n&lt;pack&gt;\n&lt;app_version&gt;\n&lt;ok&gt;\n&lt;fail&gt;\n&lt;signed_at&gt;</code>
-(<code>serve_votes::sign</code>, <code>NxdbClient::vote</code>). Same rules as the P2P-AI gateway commons:</p>
+(<code>serve_votes::sign</code>, <code>NxdbClient::vote</code>). Modelled on the P2P-AI gateway commons, with three differences: votes are
+signed, versions are compared by number (the gateway compares them as text), and only versions with ok votes count as
+working (the gateway also counts the version a pack was published for):</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -111,7 +149,7 @@ version. A vote is signed by the node's Ed25519 key over <code>nxdb-replay-vote-
 <tr>
 <td><code>GET /v1/packs/&lt;sha256&gt;/votes</code></td>
 <td>any</td>
-<td><code>{pack, ok_votes, fail_votes, score, versions: [[version, ok, fail]]}</code>; score = Wilson lower bound (z 1.96)</td>
+<td><code>{pack, ok_votes, fail_votes, score, versions: [[version, ok, fail]]}</code>, oldest version first; score = Wilson lower bound (z 1.96)</td>
 </tr>
 <tr>
 <td><code>GET /v1/pack-warnings?app=</code></td>
@@ -120,7 +158,9 @@ version. A vote is signed by the node's Ed25519 key over <code>nxdb-replay-vote-
 </tr>
 </tbody>
 </table></div>
-<p>k comes from <code>--warn-k</code> (default 5, at least 3). Voter keys are never listed (counts only).</p>
+<p>k comes from <code>--warn-k</code> (default 5, at least 3). Voter keys are never listed (counts only). &quot;Newest&quot; compares the numbers in
+a version as numbers (10.0 is newer than 9.0), and a version that goes on with <code>-</code> and a letter is older than the plain
+one (2.0-beta before 2.0). Versions are free text, so no rule is always right.</p>
 <p><strong>Replicas (NXDB-65).</strong> <code>nxdb replica pull-packs &lt;store&gt; --from HOST:PORT --tls-ca cert.pem</code> (token in
 <code>NXDB_PULL_TOKEN</code>) copies a primary's commons into another store, verifying every pack as if it were published there
 (<code>serve_packs::pull</code>); a replica can be stricter (<code>NEXUS_REQUIRE_PQ=1</code> skips Ed25519-only packs, counted as
@@ -260,7 +300,7 @@ server's own tokens work exactly as before, on the server root.</p>
 </tr>
 <tr>
 <td>Audit log edited, lines deleted or reordered</td>
-<td>every line carries <code>prev</code> = SHA-256 of the line before (<code>audit_chain.rs</code>); <code>nxdb serve-audit verify</code> names the first broken line</td>
+<td>every line carries <code>prev</code> = SHA-256 of the line before (<code>audit_chain.rs</code>); <code>nxdb serve-audit verify</code> names the first broken line, and <code>--head</code> shows a cut end against a head that was kept elsewhere</td>
 <td>AU-9, AU-10</td>
 </tr>
 <tr>
@@ -272,6 +312,21 @@ server's own tokens work exactly as before, on the server root.</p>
 <td>Information leaks</td>
 <td>fixed error strings; OS errors and paths stay on the server</td>
 <td>CWE-209</td>
+</tr>
+<tr>
+<td>&quot;Nothing found&quot; although the store could not be read</td>
+<td>503, or the unreadable partitions are named (table in section 2); a folder without a usable store is refused at the start</td>
+<td>CWE-636, SI-7</td>
+</tr>
+<tr>
+<td>A forgotten text is still answered by a running server</td>
+<td>the state of the files is checked before each answer; a store that cannot be opened again gives 503, never an answer from the old state</td>
+<td>CWE-212, SI-12</td>
+</tr>
+<tr>
+<td>Requests that make the server read a damaged store again and again</td>
+<td>a failed open is remembered for 5 seconds, or until a file changes</td>
+<td>CWE-400</td>
 </tr>
 <tr>
 <td>Tampered partitions</td>
@@ -452,9 +507,10 @@ logged.</p>
 <h2 id="6-limitations-and-known-risks">6. Limitations and known risks</h2>
 <ul>
 <li>
-<p>The audit chain shows edits, deletions and reordering inside the log, but not lines cut off the end or a whole
-rewritten file. Record the <code>head</code> printed by <code>nxdb serve-audit verify</code> somewhere the server cannot write (another
-host, a signed note) and compare later. Lines written before chaining are reported as <code>legacy</code>. A 503
+<p>The audit chain alone shows edits, deletions and reordering inside the log, but not lines cut off the end, a changed last
+line or a whole rewritten file. Record the <code>head</code> printed by <code>nxdb serve-audit verify</code> somewhere the server cannot write
+(another host, a signed note) and check later with <code>nxdb serve-audit verify FILE --head HEX</code>: exit 1 when the log no longer
+holds that line. What was written after the head was noted is vouched for by nothing. Lines written before chaining are reported as <code>legacy</code>. A 503
 <code>audit_unavailable</code> can follow a write that already happened (teach, forget); the stderr line tells the operator.</p>
 </li>
 <li>
@@ -560,6 +616,26 @@ change or a restart. What is posted to the server itself always counts at once.<
 <tr>
 <td><code>503 server busy</code></td>
 <td>more than <code>--max-conns</code> connections at once</td>
+</tr>
+<tr>
+<td><code>503 store unavailable</code></td>
+<td>the word table is damaged or the store does not open. On the server's machine <code>nxdb verify &lt;store&gt;/router.nxdbp</code> shows the first, <code>nxdb store stats &lt;store&gt;</code> the second. The server tries again by itself</td>
+</tr>
+<tr>
+<td><code>503 part of the store is unreadable</code>, or names in <code>partitions_unreadable</code></td>
+<td>the names are topics and shards, not files: run <code>nxdb verify</code> on every file in <code>&lt;store&gt;/parts/</code> and restore the damaged one from a copy. Archived files are listed under <code>seals</code> in <code>nxdb store tiers &lt;store&gt; status</code></td>
+</tr>
+<tr>
+<td><code>400 the last message has no text content</code></td>
+<td>send the question as one string in <code>content</code>; a list of parts is not read</td>
+</tr>
+<tr>
+<td>serve exits with <code>... is not a store (no router.nxdbp), or its build has not finished</code></td>
+<td>wrong folder, no store yet (<code>nxdb store build</code>), or a build that is still running</td>
+</tr>
+<tr>
+<td>serve exits with <code>... is damaged: its router.nxdbp is missing or empty</code></td>
+<td>restore the store folder from a copy, or build it again</td>
 </tr>
 <tr>
 <td><code>403 forbidden</code> on <code>POST /v1/packs</code></td>

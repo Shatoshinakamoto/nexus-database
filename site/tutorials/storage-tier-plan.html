@@ -214,7 +214,7 @@ nxdb store tiers notes plan</code></pre></div>
   <span class="hljs-attr">&quot;dry_run&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span>
 <span class="hljs-punctuation">}</span></code></pre></div>
 <p>Only one of the four files was needed. The other three would go to the warm folder. Your own store has more files, and
-this list tells you before anything happens.</p>
+this list tells you before anything happens. The full answer also says under <code>uses_counted</code> which programs were counted.</p>
 </div></section>
 <section class="step" id="step-9" data-step="9"><h3 class="step-title"><span class="step-num">9</span>Try the move, then make it<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store tiers notes apply --dry-run
@@ -229,9 +229,9 @@ nxdb wear status wear.json .</code></pre></div>
 Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.</code></pre></div>
 <div class="code" data-lang="json" data-title="answer to the last line, only the part used_today"><div class="code-title">answer to the last line, only the part used_today</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;background&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">86064</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;operator&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">172223</span> <span class="hljs-punctuation">}</span></code></pre></div>
 <p><code>operator</code> is what you started yourself, here building the store. <code>background</code> is what the moves wrote. A move that would
-go over the daily limit is refused, and the file stays where it is. <code>apply</code> ends as a success all the same, so look at
-the numbers <code>done</code> and <code>refused</code> in the answer. This brings all files back, and it ends with an error if a move was
-refused:</p>
+go over the daily limit is refused, and the file stays where it is. <code>apply</code> then ends with an error, also when other
+moves were made, and the answer gives the reason for each file under <code>refused</code>. Run it again the next day. This brings
+all files back, and it too ends with an error if a move was refused:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store tiers notes move --to hot --all --wear-ledger wear.json</code></pre></div>
 </div></section>
 <aside class="callout honest"><p class="callout-title">What this tutorial leaves out</p><div class="callout-body">
@@ -241,10 +241,13 @@ not been measured yet.</li>
 <li>The plan is a rule of thumb: most time saved per byte first. A better one may exist.</li>
 <li><code>nxdb plan</code> and <code>nxdb store tiers</code> do not know each other. The first is a sum on paper for any data, the second moves
 the files of one store.</li>
-<li>Only <code>nxdb store query</code> counts as use. Questions through <code>nxdb compose</code>, an agent or the web server do not. For such a
-store, look at the plan before you apply it.</li>
-<li>The ledger counts only jobs that get <code>--wear-ledger</code>. Leave it away with <code>teach</code>, <code>forget</code> and <code>compact</code>: what they
-write is not counted for now.</li>
+<li><code>nxdb store query</code> always counts as use. <code>nxdb compose</code>, the server for agents (<code>nxdb mcp</code>) and the web server
+(<code>nxdb serve</code>) count only when you start them with <code>--count-uses</code>. Without it, a file that only they read looks unused.
+<code>nxdb notebook</code> and <code>nxdb store batch</code> never count.</li>
+<li>The web server writes its counts down after 64 questions, or with the first question after a minute. When you stop it,
+what it counted since then is lost.</li>
+<li>The ledger counts only jobs that get <code>--wear-ledger</code>. <code>teach</code>, <code>forget</code>, <code>import</code> and <code>compact</code> take it too. What an
+agent writes through <code>nxdb mcp</code> is not counted.</li>
 </ul>
 </div></aside>
 <h2 id="next">Next</h2>

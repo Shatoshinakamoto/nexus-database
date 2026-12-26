@@ -93,7 +93,7 @@ program what they say about a question. Nothing is sent anywhere.</p>
 <tr>
 <td>Showing the rules to an AI assistant</td>
 <td>list only, it cannot check a question</td>
-<td><code>nxdb mcp --guards FILE</code></td>
+<td><code>nxdb mcp --guards FILE</code>, tool <code>nxdb_guards_list</code></td>
 </tr>
 </tbody>
 </table></div>
@@ -128,7 +128,7 @@ the value from which it counts.</li>
  <span class="hljs-attr">&quot;action&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;route&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;target&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;careful-medicine&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
  <span class="hljs-attr">&quot;why&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;lexical term matched&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
 <ol start="4">
-<li><strong>A missing score counts as a match.</strong> The two scores above are made up. Nothing in <code>nxdb</code> works them out. Leave
+<li><strong>A missing score counts as a match.</strong> The two scores above are made up. No <code>nxdb</code> command works them out. Leave
 them away and both built-in rules answer <code>block</code>, with
 <code>nexus-content-safety/child-safety score missing (fail closed)</code> and the same for the other. So until another
 program supplies both scores, every question comes back with a block. A rule of your own does this only when you
@@ -147,12 +147,16 @@ nxdb topic-guard <span class="hljs-built_in">eval</span> topics.json <span class
 it counts as on again by itself:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb topic-guard toggle topics.json medicine --<span class="hljs-built_in">disable</span> --for-hours 2
 nxdb serve-audit verify topics.json.audit.jsonl</code></pre></div>
-<div class="code" data-lang="json" data-title="answer of the second command"><div class="code-title">answer of the second command</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;lines&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;legacy&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;head&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;cf88415e...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;broken_at&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;reason&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="json" data-title="answer of the second command"><div class="code-title">answer of the second command</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;lines&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;legacy&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;head&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;cf88415e...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;broken_at&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;reason&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;head_found&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span></code></pre></div>
 <p>Two changes, two lines in the log, and no break. A line holds the time, the topic, whether it is on, and how many
 phrases the topic had before and after, each list with its hash. The phrases themselves are not in it. It also holds the
-hash of the line before it. <code>head</code> is the hash of the last line, and yours will differ.
-A change to an earlier line shows up as a break. A change to the last line, or lines cut off at the end, does not,
-so write <code>head</code> down somewhere else if that matters to you.</p>
+hash of the line before it. <code>head</code> is the hash of the last line, and yours will differ. <code>head_found</code> stays <code>null</code> until
+you hand in an earlier hash, as below.</p>
+<p>A change to an earlier line shows up as a break. A change to the last line, or lines cut off at the end, does not. So
+write <code>head</code> down in another place, and later ask whether the log still holds it. Put the long value you noted here:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve-audit verify topics.json.audit.jsonl --<span class="hljs-built_in">head</span> PUT-THE-NOTED-HEAD-HERE</code></pre></div>
+<p><code>&quot;head_found&quot;: true</code> means that the line is still there, also when new lines came after it. If it is gone, the answer is
+<code>false</code> and the command ends with exit code 1.</p>
 <p><code>define</code> replaces the phrases of a topic with the new list. One topic is different: <code>child-safety</code> is locked. It cannot be
 switched off, its list cannot be empty, and <code>define</code> only adds phrases to it. An attempt to switch it off ends with
 <code>guard_locked: child safety cannot be disabled</code>, and the attempt gets a line in the log too. No list comes with the

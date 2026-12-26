@@ -4,7 +4,7 @@ description: Filing pictures under a fingerprint of their own bytes, keeping wha
 group: Models
 order: 40
 status: partial
-status_note: The three commands shown were run with the real program in a Linux container. The picture parts are library code with no command, so they could not be tried from a terminal. Resuming a half-made picture was also tested on Windows, by NEXUS Engine; nothing else here was tried there.
+status_note: The commands shown were run with the real program in a Linux container. The picture parts are library code with no command, so they could not be tried from a terminal. Resuming a half-made picture was also tested on Windows, by NEXUS Engine; nothing else here was tried there.
 ref: docs/features/image-vision-stores.md, docs/research/nxdb41-42-image-vision.md
 ---
 
@@ -77,8 +77,14 @@ nxdb cat style.nxdbp tensor/lora.up.weight --out up.f32
 ```
 
 This writes the 32 bytes of one table. After one byte of the stored table was changed, the same command answered
-`integrity check failed: segment chunk 0 does not match its hash`. None of the bytes were written, but an empty file with
-the new name was left behind.
+`integrity check failed: segment chunk 0 does not match its hash`, ended with an error and made no file. The new file
+appears only when every byte has passed its check, and a file that is there already is never replaced.
+
+To get the whole original file back, byte for byte:
+
+```sh
+nxdb convert export style.nxdbp style-again.safetensors
+```
 
 | Part | State | Name in the library |
 |---|---|---|
@@ -89,7 +95,7 @@ the new name was left behind.
 | Keeping a half-made picture, to go on later | library code, no command | `GenCache` |
 | Choosing a style add-on from a written request | library code; use the careful form | `pick_confident` |
 | Storing and rebuilding a whole picture model folder | library code, no command | `import_diffusers` |
-| Checking, listing or reading one table | works from the command line | `nxdb verify`, `nxdb ls`, `nxdb cat` |
+| Checking, listing or reading one table, getting the file back | works from the command line | `nxdb verify`, `nxdb ls`, `nxdb cat`, `nxdb convert export` |
 | Decoding, showing or making a picture | never happens here | nothing to use |
 
 ## How it works, step by step
@@ -144,7 +150,7 @@ The same, careful form | 43 right, 9 wrong, 188 without a choice; 1 of the 48 go
 :::
 
 :::honest What it does not do
-- **There is no command for any of the picture parts.** The three commands above are about weights, not pictures.
+- **There is no command for any of the picture parts.** The commands above are about weights, not pictures.
 - Nothing here runs a model or makes a picture. It stores bytes, keeps results and compares rows of numbers.
 - Pictures and results are not encrypted. Whoever can read the folder can read them.
 - Search speed was tried with 10,000 rows only. The feature document expects it to be fine up to about a million; that
@@ -154,8 +160,10 @@ The same, careful form | 43 right, 9 wrong, 188 without a choice; 1 of the 48 go
   leaves most requests without one.
 - A picture model loaded from these files drew exactly the same pictures as from the original files, in tests of NEXUS
   Engine with one model, SD 2.1. Other picture models were not compared.
-- The library's own reader for picture models does not open a file made with the `convert` commands. The two lay out
-  the same tables under different names.
+- The library's own reader for picture models does not open a file made with `nxdb convert import`. The two lay out the
+  same tables under different names, and the message says how to go on: rebuild the original with `nxdb convert export`
+  and import that. The other way round works: `nxdb convert export` and `nxdb convert tensor` also read the files that the
+  picture parts make.
 :::
 
 :::code Where this lives in the code

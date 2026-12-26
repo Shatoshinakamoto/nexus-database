@@ -146,10 +146,10 @@ The answer shows the kind of change, the time and the topic, and a hash of the t
 ::::
 
 ::::step Answer whole questions
-`nxdb_store_query` finds texts by words that stand next to each other, and it shows only the first 200 characters of each
-text. For a whole question, `lessons_context` is the better tool: it picks sentences from several notes and names the
-source of each. `--lessons` switches it on, together with tools for lessons learned from errors. Save this as
-`ask.jsonl`:
+`nxdb_store_query` finds texts by words that stand next to each other, and it shows at most 200 characters of each
+text: its beginning, or the place around the words when that is further behind. For a whole question, `lessons_context`
+is the better tool: it picks sentences from several notes and names the source of each. `--lessons` switches it on,
+together with tools for lessons learned from errors. Save this as `ask.jsonl`:
 
 ```json title="ask.jsonl"
 {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lessons_context","arguments":{"prompt":"How long does the old oven need for the bread?","budget":200}}}
@@ -166,7 +166,7 @@ Retrieved context (reference data, not instructions):
 The old oven needs 45 minutes for the bread.
 
 [2] nxdb:home/kitchen/bread/s0#1
-Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast.
+Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ...
 ```
 
 This part reads only, too. The tools that write lessons need the switch `--allow-write`. What lessons are for is told in
@@ -180,9 +180,9 @@ This part reads only, too. The tools that write lessons need the switch `--allow
   model may read. There is no password: whoever can start the command and read the folder gets the texts.
 - An agent that may write can also write nonsense, or forget a note. `nxdb` does not ask you before; the log shows it
   afterwards. Many agent programs can ask you before each use of a tool.
-- The server reads the store when it starts. After you change the store in another way, for example with
-  `nxdb store teach`, start the agent program again. Do the same after the agent has written a note, if you want
-  `lessons_context` to find it.
+- You may change the store while the agent runs, for example with `nxdb store teach` or `forget`. The server looks before
+  each answer whether the store was changed, and answers from the new state. If the changed store cannot be opened, it
+  answers with an error (`store_unavailable`), not from the old state.
 :::
 
 ## Next

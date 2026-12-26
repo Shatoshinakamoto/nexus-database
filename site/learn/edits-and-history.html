@@ -105,6 +105,7 @@ or at the last <code>compact</code>, they also stay in the router file until the
 <div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
   <span class="hljs-attr">&quot;entries&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">3</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;chain_ok&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;missing_edits&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;teach&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;forget&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;compact&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
@@ -114,8 +115,9 @@ or at the last <code>compact</code>, they also stay in the router file until the
     <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;seq&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;compact&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;prev&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;cb3a8512...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;hash&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;cba530a7...&quot;</span> <span class="hljs-punctuation">}</span>
   <span class="hljs-punctuation">]</span>
 <span class="hljs-punctuation">}</span></code></pre></div>
-<p><code>prev</code> repeats the <code>hash</code> of the line before. If a line inside the log is changed, <code>chain_ok</code> becomes <code>false</code> and the
-command ends with an error. The log holds a hash of each text, never the text itself.</p>
+<p><code>prev</code> repeats the <code>hash</code> of the line before. If a line inside the log is changed, <code>chain_ok</code> becomes <code>false</code>. The store
+also counts its edits itself. If lines were cut off the end of the log, or the whole log is gone, <code>missing_edits</code> is
+higher than 0. In both cases the command ends with an error. The log holds a hash of each text, never the text itself.</p>
 <p><code>nxdb store history</code> answers a different question: what had this store learned at some moment? Give a time in UTC, or
 leave <code>--at</code> away for now. Put in a moment between your own teach and your own forget:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store <span class="hljs-built_in">history</span> notes
@@ -127,6 +129,8 @@ nxdb store <span class="hljs-built_in">history</span> notes --at 2026-12-22T15:0
   <span class="hljs-attr">&quot;learned_live&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;home/kitchen/bread&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;forgotten_since&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span>
 <span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>history</code> makes the same two checks of the log. If one fails, it still prints its numbers, but it ends with an error: do
+not rely on them then.</p>
 <p>And <code>nxdb store stats notes</code> counts what is there today, while <code>nxdb explain notes &quot;your question&quot;</code> shows why a question
 led to certain topics: which words the store knew, which topics were weighed and how close they were.</p>
 <div class="table-wrap"><table>
@@ -168,7 +172,8 @@ led to certain topics: which words the store knew, which topics were weighed and
 <li>Only one edit runs at a time (CWE-362). A question never sees half an edit: a file has either its old or its new
 content (CWE-367).</li>
 <li>An edited file must have exactly the root hash that the journal names. A swapped file is refused (NIST SI-7).</li>
-<li>The log and the journal are chains of hashes, so a changed line shows (NIST AU-10).</li>
+<li>The log and the journal are chains of hashes, so a changed line shows (NIST AU-10). The store counts its edits, so a cut
+or deleted log shows too (CWE-778).</li>
 <li>Texts are limited in size, and topic names may hold only certain characters (CWE-20, CWE-400).</li>
 <li>A source that is a link with a secret in it is refused, because the source is shown with every answer (CWE-522). The
 check goes by the names and the look of the parts after <code>?</code> and <code>#</code>. It does not see a secret in the path of a link or
@@ -177,8 +182,10 @@ under an ordinary name such as <code>q=</code>.</li>
 </div></aside>
 <aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
 <ul>
-<li>The log has no signature. Someone who can write to the folder can cut lines off its end or write a new log. Keep a
-copy elsewhere if that matters to you.</li>
+<li>The log has no signature. Someone who can write to the folder and knows the format can write the whole log anew, with
+other times and topics in it, and make all the hashes fit again. As long as the number of edits is the same, both
+checks pass. Someone who replaces the store together with its log can hide an edit completely. Keep a copy of the log
+on another machine if that matters to you.</li>
 <li><em>Forget</em> changes the live file of this store and deletes an older copy in the store's own
 <a href="storage-physics.html">warm folder</a>. A sealed archive is never changed. The answer lists under <code>text_may_remain_in</code>
 each archive, and a warm copy that could not be deleted, and the program prints what to do about them. Backups, other
@@ -186,8 +193,8 @@ stores, snapshots and copies are not reached and not listed. A drive may also ke
 keeps the hash and the topic of the forgotten text.</li>
 <li><code>nxdb store history</code> gives numbers, not old texts. Texts that were in the store when it was built are not counted as
 learned.</li>
-<li>A program that already has the store open must open it again after an edit. Until then its answers can lack the texts
-of the changed file.</li>
+<li><code>nxdb serve</code> and <code>nxdb mcp</code> see an edit by another program at the next question. A Rust program of your own that keeps a
+store open has to call <code>Store::refresh</code> for that. Until then its answers can lack the texts of the changed file.</li>
 <li><code>nxdb</code> does not check whether a text you teach is true.</li>
 </ul>
 </div></aside>

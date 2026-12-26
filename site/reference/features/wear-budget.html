@@ -99,8 +99,10 @@ It reports buffered and durable sequential MB/s, and the latency of one small ap
 </table></div>
 <p>Capacity comes from <code>/sys/class/block/&lt;dev&gt;/size</code> on Linux. When it is unknown, the drive counts as 1 TB. HDD
 workload ratings count reads too; NXDB only counts its own writes, so the HDD budget is generous by that measure.</p>
-<p><strong>Charging.</strong> With <code>--wear-ledger FILE</code>, a writer first checks that its output does not exist yet, so a job that
-cannot start is never charged. It then charges its planned bytes to the drive that will hold the output:</p>
+<p><strong>Charging.</strong> With <code>--wear-ledger FILE</code>, a writer that makes something new first checks that its output does not exist
+yet, so a job that cannot start is never charged. It then charges its planned bytes to the drive that will hold the
+output. The commands that change a store in place (<code>store teach</code>, <code>forget</code>, <code>import</code>, <code>research-remember</code> and <code>compact</code>)
+charge the drive that holds the store:</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -129,6 +131,21 @@ cannot start is never charged. It then charges its planned bytes to the drive th
 <td><code>store build</code></td>
 <td>1.6 x corpus file + 16 MiB (measured 1.24 x on DBpedia)</td>
 <td>sum of the store's files</td>
+</tr>
+<tr>
+<td><code>store teach</code>, <code>store forget</code></td>
+<td>2 MiB + twice the store's edits files</td>
+<td>all bytes written: the partition file as a whole, journal, checkpoint and edit log; a text that is there already writes no partition</td>
+</tr>
+<tr>
+<td><code>store research-remember</code>, <code>store import</code></td>
+<td>the same for every part of the text (research-remember: also for every old part, and the research file)</td>
+<td>all bytes written: every partition file as a whole, the research cache or the import list, journal, checkpoint and edit log. A partition file also holds its sketch and hashes, so this is more than the <code>bytes_written</code> of the report</td>
+</tr>
+<tr>
+<td><code>store compact</code></td>
+<td>1.5 times the router, the id index and the sliced sketch</td>
+<td>the new files and the new line of the edit log</td>
 </tr>
 <tr>
 <td><code>probe-write</code></td>
@@ -300,7 +317,8 @@ zero time cap).</li>
 <li>Process test (<code>tests/wear_cli.rs</code>): probe-write charges exactly the bytes it wrote; <code>wear status</code> leaves the
 ledger byte-identical; flags over the caps exit 2; with a tiny rating, <code>pack --enforce-wear</code> is refused with no
 output file and no charge, and without it the job is written, warned and settled to the file size; an existing
-output is refused before charging.</li>
+output is refused before charging. <code>store_edits_are_charged_to_the_ledger</code>: the five store commands that write in place
+are charged, a repeated text is not, and an edit over the budget is refused with nothing written.</li>
 <li>Cloud measurements 2026-12-12 (ext4 on a virtio disk <code>vda</code>, classed network; tmpfs), raw JSON in
 <a href="https://github.com/Shatoshinakamoto/nexus-database/tree/main/docs/research/data/nxdb25-26" rel="noopener noreferrer" class="src-link">data/nxdb25-26</a>:</li>
 </ul>

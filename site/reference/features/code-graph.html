@@ -67,6 +67,10 @@ skipped), scans every file, then finds references to any defined name (definitio
 re-indexed on its next <code>read</code> / <code>replace</code>, and that file's entry is appended to <code>FILE.log</code> (each line carries its
 SHA-256); the log is folded away when it passes 512 KiB (into the delta below; a v1 index: into the partition
 at 64 MiB) or at the next <code>index</code>.</li>
+<li><strong>Without a stored index</strong> the commands that ask (<code>outline</code>, <code>find</code>, <code>refs</code>, <code>callers</code>, <code>read</code>, <code>replace</code>, <code>bench</code>) read the
+folder themselves and keep the index in memory for that one answer. That takes a moment on a big folder; <code>--index FILE</code>
+saves it. When FILE is given but missing, damaged or of another folder, the command ends with exit 1 instead of an empty
+answer that would look like &quot;there is no such symbol&quot;.</li>
 <li><strong>Stored index, read lazily (NXDB-58.3b, format <code>nxdb-codegraph-v2</code>)</strong>: four keyed-block segments
 (<a href="../files/nxdb-embodied.html#code-index-nxdb-codegraph-v2-nxdb-583b-written-now">files/nxdb-embodied.md</a>): <code>outline/kb</code> (each file's
 record under <code>path:</code> and its symbols under their handles, a file's keys kept in one block when they fit),
@@ -256,6 +260,11 @@ agent without the vault (NXDB-58.17).</li>
 <td><code>bad_store</code></td>
 <td>the index path is a link or a special file</td>
 <td>use a plain file path you own</td>
+</tr>
+<tr>
+<td><code>FILE is no usable code index of this folder</code></td>
+<td>the file given with <code>--index</code> is missing, damaged or was made for another folder</td>
+<td>make it with <code>nxdb code index ROOT --index FILE</code>, or leave <code>--index</code> out</td>
 </tr>
 <tr>
 <td><code>index_damaged</code></td>

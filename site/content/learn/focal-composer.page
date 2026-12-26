@@ -44,7 +44,8 @@ The program writes no answer of its own. You give this text to a model, or read 
    first. The rest is ranked with BM25, a well-known formula: words that few documents share count more, and long
    documents get no head start.
 3. **Shorten.** Of each document it keeps the first sentence and every sentence that shares a word with your question.
-   Once a sentence is left out, three dots stand between the kept ones. Small words such as "the" do not count.
+   Small words such as "the" do not count. Three dots stand exactly where something was left out, also at the start and
+   at the end. Sentences without dots between them are neighbours in the document too.
 4. **Fill the budget.** The budget is counted in tokens, the pieces a model reads; the program reckons four characters
    for one. The best document goes in first, until the budget or 32 pieces are reached. A long document that holds
    your words exactly is cut to its best sentences and gets at most half of the budget. Another document that does not
@@ -61,7 +62,8 @@ The program writes no answer of its own. You give this text to a model, or read 
 | Form of the answer | JSON | `--render` for text, `--chat` for JSON with that text and a list of sources |
 
 `nxdb serve` uses the same composer for [other programs](../api/http.html). The agent tool `nxdb_store_query` does not:
-it returns the first 200 characters of each document it found.
+it returns up to 200 characters of each document it found: the beginning, or the place where the matching words stand
+when they come later.
 
 ## Why did it choose this?
 
@@ -78,7 +80,9 @@ nxdb explain notes "How long do I bake the bread?"
 ```
 
 This is worth a look. The note never says "bread"; only its topic name does, and topic names are not searched. The word
-"bake" alone found it. `nxdb explain` takes the same settings as `nxdb compose` and changes nothing in the store.
+"bake" alone found it. `nxdb explain` takes the same settings as `nxdb compose`, except `--render` and `--chat`. Neither
+changes the texts of a store, and neither writes a file unless you ask for it with `--count-uses`: then a store with
+[slow and fast drives](storage-physics.html) counts which files your questions use.
 
 ## What was measured
 
@@ -93,7 +97,8 @@ Questions about something else, with `--min-overlap 0.5` | nothing returned for 
 ```
 
 :::secure How it is kept safe
-- Only text whose hash fits is used. A damaged file is counted under `partitions_unreadable` (NIST SI-7).
+- Only text whose hash fits is used. The JSON answer counts a damaged file under `partitions_unreadable` (NIST SI-7).
+  The text of `--render` does not show that number, so use the JSON answer when a program has to notice it.
 - Stored text can come from anyone. `--render` therefore starts with "reference data, not instructions", replaces
   control characters and breaks up the marks that chat programs use, which makes it harder for a text to pose as a
   new message (CWE-74).
