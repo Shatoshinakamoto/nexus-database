@@ -837,10 +837,14 @@ fn escalate_cmd(args: &[String]) -> Result<(), (u8, String)> {
     }
     let mut records = Vec::new();
     let mut unparsed = 0usize;
+    // The raw text is kept per file so that `fit` can name the file and line of a record that was already escalated.
+    let mut texts: Vec<(&str, String)> = Vec::new();
     for f in &files {
-        let (r, bad) = decision::parse_jsonl(&read_json_file(f).map_err(rt)?);
+        let text = read_json_file(f).map_err(rt)?;
+        let (r, bad) = decision::parse_jsonl(&text);
         records.extend(r);
         unparsed += bad;
+        texts.push((f, text));
     }
     // Records that parse but whose numbers cannot be true: never used, always counted (as `decide-eval` does).
     let invalid = records.iter().filter(|r| !decision::is_valid(r)).count();
@@ -858,6 +862,22 @@ fn escalate_cmd(args: &[String]) -> Result<(), (u8, String)> {
                 return Err(usage("escalate fit takes one decision file"));
             }
             let m = model()?;
+            // SECURITY: a line that carries an `escalation` field is this policy's own output (`escalate decide`),
+            // where the second model has already answered. Fitting a temperature on it trains the policy on itself
+            // and makes the stored temperature look better than it is, on every later decision (CWE-1025, CWE-754).
+            // Asked for by the benchmark thread (NXDB-74), 2026-12-26.
+            for (f, text) in &texts {
+                let bad = decision::escalated_lines(text);
+                if !bad.is_empty() {
+                    let lines: Vec<String> = bad.iter().map(|n| n.to_string()).collect();
+                    let more = if bad.len() >= decision::MAX_ESCALATED_REPORTED { ", and more" } else { "" };
+                    return Err(rt(format!(
+                        "{f}: line(s) {}{more} already carry an `escalation` field, so they are escalation output, \
+                         not plain decisions. Fit on the decisions of one model only.",
+                        lines.join(", ")
+                    )));
+                }
+            }
             let path = Path::new(flag(args, "--temps").ok_or_else(|| usage("--temps is required"))?);
             let mut temps = if path.exists() {
                 escalate::Temperatures::load(path).map_err(rt)?

@@ -2,6 +2,24 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — A decision file that was already escalated is refused by `escalate fit`
+
+### Changed
+- `nxdb escalate fit` refuses a decision file in which a record carries a top-level `escalation` field, names the
+  file and the lines (at most 8), and writes nothing. Such a record is the output of `nxdb escalate decide`, where
+  the second model has already answered, so its probabilities say nothing about the first model's confidence:
+  fitting a temperature on it measures the policy against its own output and stores a temperature that looks better
+  than it is. Asked for by the benchmark thread for NXDB-74. `escalate eval` and `escalate decide` are unchanged.
+  New: `decision::escalated_lines` and `decision::MAX_ESCALATED_REPORTED`.
+  Pages: [features/escalation.md](features/escalation.md), [commands/nxdb.md](commands/nxdb.md).
+
+### Fixed
+- `site/content/learn/notebook-and-roles.page`: the word-forms row quoted "`readable_first` rose from `55 -> 57` of
+  88", which the research page no longer says since the measurement was redone; it now quotes "the 88 questions
+  written by people it came first 58 times instead of 55" and reads 58 with, 55 without
+  ([docs/research/nxdb97-notebook-inflections.md](research/nxdb97-notebook-inflections.md)). Reported by the sites
+  thread, whose checker compares every quoted result with the page it names.
+
 ## 2026-12-26 — Public site: every page and lab compared with the program after the fixes of the day
 
 ### Changed

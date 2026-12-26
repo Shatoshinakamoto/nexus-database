@@ -1,5 +1,15 @@
 # Security log
 
+## 2026-12-26 — Fitting the escalation policy on its own output is refused
+- **Type:** hardening (an unusual input that nothing checked)
+- **CVE / CWE / advisory:** none. CWE-1025 (comparison with the wrong thing), CWE-754 (unusual condition not checked).
+- **Severity:** not scored; no CVE. It needs no attacker: the plain mistake of passing `escalate decide` output back to `escalate fit` was enough, and the result was a stored temperature that quietly looked better than it is.
+- **Affected:** `crates/nxdb/src/decision.rs`, `crates/nxdb/src/bin/nxdb.rs` (`nxdb escalate fit`); any `nxdb-temperatures-v1` file fitted from escalation output.
+- **What changed:** `decision::escalated_lines` reads each line of a decision file and reports the 1-based numbers of records that carry a top-level `escalation` field (at most `MAX_ESCALATED_REPORTED` = 8, only the top level, never more records than `parse_jsonl` itself reads). `escalate fit` calls it for every file before it fits, and ends with exit code 1, the file and the lines named, and the temperatures file untouched.
+- **Why it is secure now:** the command fails closed on input it cannot use, instead of using it (NIST SI-10 input validation, SA-11 developer testing; OWASP ASVS V5.1). The temperature a later decision trusts is now fitted on one model's own decisions only.
+- **Residual risk:** a record that came from the escalated model but carries no `escalation` field cannot be told apart; `escalate decide --attempt 1` exists for that case and is the caller's to pass. The field is read at the top level only, which is where `escalate decide` writes it.
+- **Verification:** `cargo test -p nxdb --lib -- decision` 4 passed (new `escalation_output_is_found_by_line`: blank lines keep their place, a non-object line cannot carry the field, a nested `escalation` does not count, the cap holds) and `cargo test -p nxdb --test partial_results_cli` 10 passed (new `escalate_fit_refuses_a_file_that_was_already_escalated`: exit 1, the line named, no temperatures file written, and the same records without the field fit).
+
 ## 2026-12-26 — Checks that see a cut log, exit codes that fail closed, and approvals beside a running agent
 - **Type:** patch and hardening
 - **CVE / CWE / advisory:** no CVE requested. CWE-778 and CWE-345 (a cut or deleted log passed its check), CWE-754 (a failed check or job ended with exit 0, impossible decision records were decided), CWE-354 (a damaged copy counted as good), CWE-362 and CWE-667 (the lock of a body), CWE-248 and CWE-191 (crashes), CWE-459 (half files), CWE-200 and CWE-178 (a store's own files on the partition routes)

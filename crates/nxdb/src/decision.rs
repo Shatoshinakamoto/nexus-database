@@ -284,6 +284,53 @@ pub fn evaluate(records: &[Record]) -> Report {
     }
 }
 
+/// Line numbers (counted from 1) of records that already carry a top-level `escalation` field, at most
+/// [`MAX_ESCALATED_REPORTED`] of them.
+///
+/// # Parameters
+/// - `text`: the contents of a decision file, as `parse_jsonl` reads it (JSON Lines; blank lines skipped, at most
+///   [`MAX_RECORDS`] records read).
+///
+/// # Returns
+/// The 1-based numbers of the offending lines, in file order. Empty when no line carries the field.
+///
+/// # Security
+/// A line with an `escalation` field is the OUTPUT of the escalation policy (`escalate decide`), not a plain
+/// decision: the second model has already answered, so its probabilities say nothing about the first model's
+/// confidence. Fitting a temperature on such lines trains the policy on its own output, and the stored temperature
+/// then looks better than it is, silently, on every later decision that uses it (CWE-1025: comparison of data with
+/// the wrong thing; CWE-754 for the unusual input that nothing checked). `escalate fit` refuses a file with one,
+/// naming the lines, instead of quietly fitting on them. Only the top level is read, because that is where
+/// `escalate decide` writes the field; a decision file is untrusted input, so the check never parses more than the
+/// records `parse_jsonl` itself would read.
+pub fn escalated_lines(text: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut read = 0usize;
+    for (i, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if read >= MAX_RECORDS {
+            break;
+        }
+        read += 1;
+        // A line that is not a JSON object cannot carry the field; it is counted as unparsed by `parse_jsonl`.
+        if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(line) {
+            if map.contains_key("escalation") {
+                out.push(i + 1);
+                if out.len() >= MAX_ESCALATED_REPORTED {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Most offending line numbers [`escalated_lines`] reports (the message stays readable; the file is refused either
+/// way).
+pub const MAX_ESCALATED_REPORTED: usize = 8;
+
 /// Parses JSONL text (one record per non-empty line); a line that does not parse counts as invalid.
 pub fn parse_jsonl(text: &str) -> (Vec<Record>, usize) {
     let mut out = Vec::new();
@@ -378,5 +425,22 @@ mod tests {
         assert_eq!(r.speedup_median, Some(4.0));
         let (parsed, bad_lines) = parse_jsonl("{\"id\":1}\n\nnot json\n");
         assert_eq!((parsed.len(), bad_lines), (0, 2));
+    }
+
+    /// A file that already holds escalation output is named by line, so `escalate fit` can refuse it.
+    #[test]
+    fn escalation_output_is_found_by_line() {
+        // Blank lines keep their place in the count, a line that is not an object cannot carry the field, and a
+        // nested `escalation` is not the policy's own output.
+        let text = "{\"id\":\"a\"}\n\n{\"id\":\"b\",\"escalation\":{\"model\":\"big\"}}\n[1,2]\n\
+                    {\"id\":\"c\",\"result\":{\"escalation\":1}}\n{\"id\":\"d\",\"escalation\":null}\n";
+        assert_eq!(escalated_lines(text), vec![3, 6]);
+        assert!(escalated_lines("{\"id\":\"a\"}\n").is_empty());
+        assert!(escalated_lines("").is_empty());
+        // At most MAX_ESCALATED_REPORTED numbers come back; the file is refused either way.
+        let many: String = (0..MAX_ESCALATED_REPORTED + 4)
+            .map(|i| format!("{{\"id\":\"{i}\",\"escalation\":1}}\n"))
+            .collect();
+        assert_eq!(escalated_lines(&many).len(), MAX_ESCALATED_REPORTED);
     }
 }
