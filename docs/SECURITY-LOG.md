@@ -16,8 +16,8 @@
   8. `cat --out` publishes the new file only when every chunk passed its check. A closed pipe or a full disk no longer ends a command in a crash (exit 101) after its work was done.
 - **Why it is secure now:** a check that cannot vouch for something says so and ends with an error (NIST SI-7, AU-9, AU-10, SI-10; fail closed), and the human gate for irreversible steps works in the normal case, not only after the agent was stopped (OWASP LLM06, NIST AC-3).
 - **Accepted risk:** someone who can replace the store, its log and every noted head can still hide an edit; keep heads or copies of the logs on another machine. What was written after a head was noted is vouched for by nothing. The partition routes of `nxdb serve` do not serve the document partitions of a store, on purpose (NIST AC-6). `--count-uses` lets a reading program write one small file of numbers into the store folder; it is off by default.
-- **Dependencies:** none added or changed. @@AUDIT@@
-- **Verification:** @@VERIF2@@
+- **Dependencies:** none added or changed. `cargo audit --deny warnings` on 2026-12-26: 89 crates, no advisory.
+- **Verification:** `cargo test --locked -p nxdb --tests --examples` on 2026-12-26 (Linux, Rust 1.97.0): 42 test programs, 790 passed, 0 failed, 3 ignored. `cargo clippy --locked -p nxdb --all-targets -- -D warnings` and `gitleaks` over the history and the files: nothing found. Each fault was first shown on the version before the fix. New tests: a cut and a deleted edit log, a noted head (log and journal), two writers of one body in turn with an open skill run, an approval beside a running server, a store refused by `replica` on both sides, a flipped byte in a copy, impossible decision records, merge conflicts between new documents, a partition of both layouts exported. Not run on Windows yet.
 
 ## 2026-12-26 — A forgotten text no longer comes from a running server, and "nothing found" is no longer a guess
 - **Type:** patch and hardening
@@ -34,8 +34,8 @@
   7. A lesson forgets a taught document only when its source is this lesson. Before, `lesson_verify`, `lesson_delete` and the merging of families could remove a document of a person that had taken over the number of a summary; it needed a summary forgotten by hand and a compacted store.
 - **Why it is secure now:** what was removed is not served from memory (NIST SI-12, MP-6), a check that cannot be made is reported instead of passed (NIST SI-7, fail closed), and a source is named only for what it says.
 - **Accepted risk:** a program that replaces a store file by one of the same size and puts the old time back is not noticed; what is read is still checked against its hashes. Votes for made-up app versions can still move the score of a pack; the page calls scores advice. In a citation only values are compared exactly, not the words around them: "at most 5 bar" can get the source of "at least 5 bar", "nine bar" that of "8 bar", and "16 cores and 8 threads" that of "8 cores and 16 threads", when enough other words match.
-- **Dependencies:** none added or changed. @@AUDIT@@
-- **Verification:** @@VERIF@@
+- **Dependencies:** none added or changed. `cargo audit --deny warnings` on 2026-12-26: 89 crates, no advisory.
+- **Verification:** `cargo test --locked -p nxdb --tests --examples` on 2026-12-26 (Linux, Rust 1.97.0): 42 test programs, 790 passed, 0 failed, 3 ignored. `cargo clippy --locked -p nxdb --all-targets -- -D warnings` and `gitleaks` over the history and the files: nothing found. Each fault was first shown on the version before the fix. The citation check was also measured on 251 sentences that we made for this purpose: a wrong value got no source in 122 of 130 cases (29 before), a true sentence got its source in 102 of 121 (85 before). Not run on Windows yet.
 
 ## 2026-12-22 — Seven faults in how records from other computers are read, found by fuzzing (NXDB-92)
 - **Type:** patch and hardening
