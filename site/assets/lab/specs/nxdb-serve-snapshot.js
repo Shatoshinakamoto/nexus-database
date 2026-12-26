@@ -3,7 +3,7 @@
  * Purpose: Visual Lab spec for sharing a store as a read-only snapshot. It follows `fetch_file` in
  *          crates/nxdb/src/snapshot.rs (a file is asked for in byte ranges of at most `MAX_RANGE`, checked as a
  *          whole and only then kept), `open_remote` and `pull` (one question fetches the partitions it needs, a
- *          full copy fetches all), `HttpSource::request` (a busy server is asked again after a wait), and the request
+ *          full copy fetches all), `HttpSource::ask` (a busy server is asked again after a wait), and the request
  *          limit of the server in crates/nxdb/src/snapshot_server.rs.
  * Inputs:  slider values (size of a partition, partitions a question needs, partitions in the snapshot) cleaned
  *          by ../studio-model.js, and the case (a question, a question with one changed byte, a full copy).
@@ -25,7 +25,7 @@
 const MAX_RANGE_MIB = 8;
 /** `per_ip_per_min` in `ServeCfg::default` (snapshot_server.rs). */
 const PER_ADDRESS_PER_MINUTE = 1200;
-/** `BUSY_WAIT` in snapshot.rs: how long one request may wait in total for a busy server, in seconds. */
+/** `BUSY_WAIT` in snapshot.rs: how long one request may go on asking a busy server, in seconds by the clock. */
 const BUSY_WAIT_S = 75;
 
 /** Writes a whole number with thousands separators, the same on every machine. */
@@ -71,7 +71,7 @@ export default {
     const ranges = files * perFile;
     const data = files * p.size;
     // Limiter::take: request number 1,201 of one address inside one window of 60 seconds is refused, with the seconds
-    // until the window ends (Retry-After). HttpSource::request waits that long and asks again, so no file is lost.
+    // until the window ends (Retry-After). HttpSource::ask waits that long and asks again, so no file is lost.
     const over = ranges > PER_ADDRESS_PER_MINUTE;
     const changed = mode === 'changed';
     // The changed file is read to its end, fails its check and is thrown away. The others are kept.
@@ -81,7 +81,7 @@ export default {
     const checkState = changed ? 'bad' : 'ok';
 
     let limitText;
-    if (over) limitText = `The server takes ${num(PER_ADDRESS_PER_MINUTE)} requests a minute from one address. If these ${num(ranges)} come faster, it answers with code 429, and the reader waits and asks again. It gives up when one request would wait more than ${BUSY_WAIT_S} seconds in all.${pull ? ' Then the copy leaves nothing behind.' : ''}`;
+    if (over) limitText = `The server takes ${num(PER_ADDRESS_PER_MINUTE)} requests a minute from one address. If these ${num(ranges)} come faster, it answers with code 429, and the reader waits and asks again. For one request it does so for at most ${BUSY_WAIT_S} seconds, then it gives up.${pull ? ' Then the copy leaves nothing behind.' : ''}`;
     else limitText = `The server takes ${num(PER_ADDRESS_PER_MINUTE)} requests a minute from one address. These ${num(ranges)} alone stay within that. Before them, the file list, the router and the sketch file are asked for, and those requests count too.`;
 
     let checkText;
@@ -148,7 +148,7 @@ export default {
     };
   },
 
-  // Worked by hand from fetch_file, open_remote, pull, HttpSource::request and ServeCfg::default.
+  // Worked by hand from fetch_file, open_remote, pull, HttpSource::ask and ServeCfg::default.
   // 20 MiB in ranges of 8 MiB: 8 + 8 + 4 = 3 requests. A question that needs 3 partitions: 3 x 3 = 9.
   //   With one changed byte the same 9 requests are made, then 1 file is refused.
   // Full copy of 200: 200 x 3 = 600, under 1,200. With 64 MiB: 64 / 8 = 8 requests each, 200 x 8 = 1,600, over

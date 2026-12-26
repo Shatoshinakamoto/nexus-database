@@ -170,25 +170,43 @@ such a program reads looks unused, although it is read every day.</p>
 is missing from answers until you bring the files back. If <code>nxdb store query</code> picked such a file, it names the topic under
 <code>partitions_unreadable</code>. Set <code>--archive-after 0</code> with <code>init</code> or <code>policy</code> to never archive. This brings everything back:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store tiers notes move --to hot --all --wear-ledger wear.json</code></pre></div>
-<p><code>nxdb store tiers notes verify</code> checks the copies in both folders and ends with exit code 1 when one is damaged.</p>
+<p><code>nxdb store tiers notes verify</code> checks the copies in both folders. It ends with exit code 1 when one is damaged, and also
+when a file in the store folder is damaged while a warm copy of it still exists.</p>
 <p>If a file could not be moved, for example because its copy is damaged, the command ends with exit code 1. Do not delete
 an archive before it ends without an error.</p>
 </div></aside>
-<p><strong>Forgetting a text.</strong> <code>nxdb store forget</code> also deletes the older copy of the file in the warm folder. If it cannot, the
-answer names <code>warm</code> under <code>text_may_remain_in</code>. A sealed archive that was made while the text was still there keeps it.
-The answer then names the archive, and the program prints the steps that remove the text. While the file that holds the
-text lies in the archive itself, <code>forget</code> refuses and prints the command that brings the file back first.</p>
+<p><strong>Forgetting a text.</strong> <code>nxdb store forget</code> also deletes the older copy of the file in the warm folder. If it cannot, or if
+this store did not put the copy there, the answer names <code>warm</code> under <code>text_may_remain_in</code>. A sealed archive that was made
+while the text was still there keeps it. The answer then names the archive, and the program prints the steps that remove
+the text. While the file that holds the text lies in the archive itself, <code>forget</code> refuses and prints the command that
+brings the file back first.</p>
 <p><strong>Adding a text.</strong> <code>nxdb store teach</code>, <code>import</code> and <code>research-remember</code> refuse in the same way when the file of that topic is
-in the archive. <code>nxdb store compact</code> needs all files in the store folder, so it refuses as long as one is warm or archived.</p>
+in the archive. <code>nxdb store compact</code> and <code>nxdb snapshot create</code> need all files in the store folder, so they refuse as long as
+one is warm or archived.</p>
 <p><strong>Copying or moving a store.</strong> The warm and the archive folder belong to one store. A plain copy of the store folder
 can read them but never changes or deletes anything there. If you moved the store itself to another folder, or if an
 <code>nxdb</code> from before 22 December 2026 set up the two folders, say so once, and do it before any other <code>tiers</code> command.
 Until then nothing is moved to the two folders, and older copies in them stay, also those with a text you have forgotten:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store tiers notes claim</code></pre></div>
-<p><code>verify</code> lists older copies in the warm folder: under <code>outdated_warm</code> those that the store still knows, and under
-<code>unlisted_warm</code> those that it had lost track of. <code>claim</code> lists the second kind, too. The next <code>apply</code> deletes each one
-whose file is in the store folder. If you moved a store with an <code>nxdb</code> from before 26 December 2026 and then forgot a
-text, run <code>claim</code>, <code>apply</code> and <code>verify</code> once: such a copy could stay there without a word.</p>
+<p><strong>Older copies in the warm folder.</strong> <code>verify</code> lists them under <code>outdated_warm</code>: copies that this store made itself and no
+longer needs. The next <code>apply</code> deletes each one, but only after the file in the store folder passed a full check. If that
+file is damaged, the copy stays, <code>apply</code> lists it under <code>kept_copies</code> and ends with exit code 1. Then compare the two files
+with <code>nxdb ls</code>. If both show the same <code>root</code>, put the copy into the <code>parts</code> folder. If not, the copy is older than your last
+change, and the store does not open with it in <code>parts</code>. Take the file from a backup instead.</p>
+<p><strong>Files that the store does not use.</strong> <code>verify</code>, <code>claim</code>, <code>apply</code> and <code>move</code> list them under <code>unlisted_warm</code>. Nothing deletes
+them by itself, because only you know which of these two cases it is:</p>
+<ul>
+<li>You put back an older backup of the store. Then these files are newer than the store and may be the only copy. Keep
+them, and put back the state of the store that belongs to them. So back up all three folders together.</li>
+<li>You moved the store with an <code>nxdb</code> from before 26 December 2026. Then they are old copies and can hold a text that you
+have forgotten since. Run <code>claim</code>, look at the list, remove the files, and check once more:</li>
+</ul>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store tiers notes apply --dry-run --remove-unlisted
+nxdb store tiers notes apply --remove-unlisted --wear-ledger wear.json
+nxdb store tiers notes verify</code></pre></div>
+<p>What was deleted stands under <code>removed_unlisted</code>, except a file that the same run replaced with a new copy. A file stays
+when its partition is not whole in the store folder; if that one lies in an archive, bring it back first. <code>verify</code> also
+lists archives of another state of the store, under <code>unlisted_archives</code>. The program never changes or deletes those.</p>
 <div class="table-wrap"><table><thead><tr><th>Moving 60 files of a store</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Files moved from hot to warm</td><td>37 of 60, so the fast drive held 62 % fewer bytes</td><td><a href="../reference/research/nxdb56-tiers.html">research/nxdb56-tiers</a></td></tr><tr><td>Answers before and after the move</td><td>40 of 40 the same</td><td><a href="../reference/research/nxdb56-tiers.html">research/nxdb56-tiers</a></td></tr><tr><td>Middle time for one question from the command line</td><td>became slower, from 3.4 to 4.5 ms, because uses are counted</td><td><a href="../reference/research/nxdb56-tiers.html">research/nxdb56-tiers</a></td></tr></tbody></table></div>
 <p>This ran on one Linux computer with one drive, with folders playing the three places. It shows the space and the answers,
 not the speed of a slower drive.</p>
@@ -198,8 +216,9 @@ not the speed of a slower drive.</p>
 <li><code>nxdb probe-write</code> only creates a new file, never writes over one, and removes it also after an error (CWE-59).</li>
 <li>A move copies the file, checks every block and the hash over all of them, and only then removes the old one. A copy
 that does not fit its hash is refused.</li>
-<li>A store changes or deletes files in a warm or archive folder only if the note in that folder names it as the owner
-(CWE-459).</li>
+<li>A store changes or deletes files in a warm or archive folder only if the note in that folder names it as the owner. A
+warm file that this store did not put there is deleted only with <code>--remove-unlisted</code> (CWE-459).</li>
+<li><code>apply</code> and <code>move</code> delete a warm copy only after the file in the store folder passed a full check (CWE-354).</li>
 </ul>
 </div></aside>
 <aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
@@ -215,7 +234,7 @@ you apply it.</li>
 writes the rest when its input ends; only when it is killed, up to 63 questions are lost.</li>
 <li>On Windows, moving files worked and the answers stayed the same. Hot and warm were equally fast there, because the
 files were still in memory. A test with empty memory is open. Forgetting a text with these folders, copying or
-moving such a store, and <code>--count-uses</code> were tried on Linux only for this page.</li>
+moving such a store, putting back a backup, <code>--remove-unlisted</code> and <code>--count-uses</code> were tried on Linux only for this page.</li>
 </ul>
 </div></aside>
 <aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">

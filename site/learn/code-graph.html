@@ -148,8 +148,11 @@ the limits above.</p>
 that is missing, damaged or made from another folder is not used. The command says so and ends with exit code 1. An empty
 list with exit code 0 means that the name is not in the map:</p>
 <div class="code" data-lang="text" data-title="answer to a find with a map that is not there"><div class="code-title">answer to a find with a map that is not there</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: nofile.nxdbp is no usable code index of this folder: make it first with `nxdb code index &lt;root&gt; --index FILE`</code></pre></div>
+<p>A source folder that does not exist is named, too:</p>
+<div class="code" data-lang="text" data-title="answer for a folder that is not there"><div class="code-title">answer for a folder that is not there</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: nofolder: there is no such folder, or it cannot be read</code></pre></div>
 <p>The name after <code>--index</code> is a file that the program writes. If a file is there already and is no code map, nothing is
-written to it. So a mistyped name does not cost you a document:</p>
+written to it. So a mistyped name does not cost you a document. The same holds for the files that the program keeps beside
+it, such as <code>notes.txt.log</code>, also when another program wrote a list of checksums there:</p>
 <div class="code" data-lang="text" data-title="answer to an index with the name of another file, shortened"><div class="code-title">answer to an index with the name of another file, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: notes.txt, or notes.txt.log, notes.txt.delta or notes.txt.next, is there already and is no code index,
 so nothing was written.</code></pre></div>
 <p>The map of another folder is a code map too, so <code>index</code> replaces it. Give each folder its own file.</p>

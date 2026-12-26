@@ -4,7 +4,7 @@ description: How an agent's memory keeps a task list with proof, replays routes 
 group: Memory for agents
 order: 20
 status: partial
-status_note: Tasks, proof, skills, track record, trails and waiting times have commands, tests and studies on Linux. A skill run, also one that was cut, goes on over MCP only. Promises for later are library code without a command. Nothing on this page was tried on Windows.
+status_note: Tasks, proof, skills, track record, trails and waiting times have commands, tests and studies on Linux. A skill runs over MCP only, also after a cut; one kind of cut step is confirmed by a person with a command. Promises for later are library code without a command. Nothing on this page was tried on Windows.
 ref: docs/features/body-done.md, docs/features/body-skills.md, docs/features/body-competence.md, docs/features/body-trails.md, docs/features/body-waits.md, docs/features/body-prospective.md
 tutorial: embodied-body-ledger
 ---
@@ -118,14 +118,36 @@ An agent runs a skill over MCP, one step at a time. `skill_begin` gives the firs
 the screen and calls `skill_observe`. The answer is the next click, `done`, or `diverged` when a different screen
 came up, together with a new route if the map has one. Each whole run counts for or against the skill.
 
-You can write to the same body in a terminal while a run is open, and the run goes on. If you remove or change the skill
-meanwhile, the run ends: the next call answers `unknown_run`.
+You can write to the same body in a terminal while a run is open, and the run goes on. If you remove the skill meanwhile,
+its runs end, also when you make a new one with the same name: the next call answers `unknown_run`.
+
+**Text that was typed on the way.** When an agent fills in a field, the list of controls often stays the same. Such a step
+is not on the route, and the skill would press Save on an empty form. So `skill compile` stops and asks you:
+
+```sh
+nxdb body skill compile my-agent save-note --from FORM --goal SAVED
+```
+
+```text title="answer when text was typed on the first screen, shortened"
+nxdb: typing_left_out: on a screen of this route, text was typed that the route does not hold, ...
+Nothing was compiled.
+```
+
+| You add | The skill |
+|---|---|
+| `--typing include` | types into this field, too. This step must also have worked three times. Each run asks the agent for the text (`text_1`) |
+| `--typing skip` | does not type. `left_out` in the answer names the step, with a warning |
+
+Over MCP, `skill_compile` does the same and takes `typing`. A text that opened another screen for a moment, such as a
+list of suggestions, cannot be part of a skill. `left_out` names it, also with `include`. Fill it in before the skill goes
+on, or make two skills.
 
 **A run that was cut.** The server may be restarted in the middle, or you take over for a moment. Then the run can go
 on. Before each step the body notes where the run is: the skill, a hash of its content, the number of the step and the
-time. `skill_list` shows runs that did not end under `unfinished`. A run that another server is still working on stands
-there too, so let one agent at a time go on with a run. The agent reads the screen again and calls `skill_resume`. These
-are real calls and answers, shortened:
+time. `skill_list` shows runs that did not end under `unfinished`, also one that another server is still working on. Let
+one agent at a time go on with a run: whoever goes on takes it over and may get the last step again, and the other server
+answers `run_moved` and gives out no more steps. The agent reads the screen again and calls `skill_resume`. Real calls and
+answers, shortened:
 
 ```text title="calls and answers over MCP, after a restart"
 skill_list     {}
@@ -141,9 +163,24 @@ skill_resume   {"run": "6e6db06a...", "observed": "fa0a9578...", "args": {"text_
 | The one to which the last step leads | The next step, or `done` |
 | Any other | `diverged`, as above |
 
-After `ask_person` the run goes on when the screen behind that step is reported. Texts are never noted, so the agent has
-to give the texts of the remaining steps again in `args`. `skill_abort` ends a cut run and counts it as a failure. There
-is no command for this; `skill_resume` is an MCP tool and needs `--allow-write`.
+After `ask_person` the run goes on when the screen behind that step is reported. But typing into a field "Send to" often
+leaves the screen as it was. Then look, do the step if it is missing, and say that it is done:
+
+```sh
+nxdb body skill runs my-agent
+nxdb body skill step-done my-agent RUN 0
+```
+
+```json title="answer to the second command, the run is shortened"
+{ "done": 0, "next": 1, "of": 2, "run": "3a49f8d8...", "skill": "send" }
+```
+
+`skill runs` shows the same runs as `skill_list`, each with the number (`index`) and the action of its step. After
+`step-done` the agent calls `skill_resume` again and gets the next step. No MCP tool does this, so an agent without a
+terminal cannot confirm its own payment.
+
+Texts are never noted, so the agent has to give the texts of the remaining steps again in `args`. `skill_abort` ends a cut
+run and counts it as a failure. Both need `--allow-write`.
 
 **Routes and skills from another computer.** They can come in a signed [pack](sharing-between-agents.html). The program
 uses such a route as a hint when it plans, but not as proof: `skill compile` answers `not_proven` until the route has
@@ -162,9 +199,8 @@ nxdb: irreversible_step: nothing was imported.
 The name of a screen that came with a pack is marked as borrowed. `nxdb body pack export --labels` leaves it out until
 you name the screen yourself with `nxdb body label`, so you do not pass on another person's words as your own.
 `names_left_out` in the answer counts such names. Screens that this computer has never seen itself are not in your pack
-at all, and are not counted. All this also works for a body that an older `nxdb` wrote. But if the older one ran
-`nxdb body trim`, nobody knows any more who gave the names from before. Then your own names stay here too, until you give
-them again.
+at all, and are not counted. If an older `nxdb` ran `nxdb body trim`, nobody knows any more who gave the earlier names.
+Then your own stay here too, until you give them again.
 
 ## Track record: when to ask a person
 
@@ -227,7 +263,9 @@ your own program must report each one.
 - Only a hash of the lease token is stored, so the files do not give it away.
 - Skills hold no typed text, and neither does the note of an open run. A step that types asks for the text each time
   (CWE-359).
-- A run that was cut at a step that sends, pays or deletes does not give that step out a second time (OWASP LLM06).
+- A run that was cut at a step that sends, pays or deletes does not give that step out a second time (OWASP LLM06). Only the
+  next screen or a person can say that it was done.
+- Of two servers that hold the same run, only the one that moved it last gives out steps (CWE-362).
 - A trail does not take a link that carries a token, a key or a password (`link_secret`, CWE-522).
 - Triggers are signed with Ed25519, checked at every event and may fire at most once a second (CWE-347, CWE-770).
 :::
@@ -238,12 +276,13 @@ your own program must report each one.
 - Advice such as `ask_person` stops nobody. The program around the model has to follow it.
 - A skill that you made on this computer may contain a click on a button named Send or Delete. Nothing on this page
   stops that. The [safety guide](agent-safety.html) shows what can. Only packs, skills imported with `--peer` and runs
-  that were cut are checked for such steps, and only by English button names.
-- After a restart no run goes on by itself. The agent has to ask `skill_list` and read the screen again. If you removed
-  the skill meanwhile, its open runs are gone.
-- A skill holds only steps that led to a different screen. If the list of controls stays the same after a step, as it
-  often does when you type into a field, `skill compile` leaves that step out and does not say so. Look at the printed
-  steps before you use the skill.
+  that were cut are checked for such steps, and only by English names.
+- After a restart no run goes on until the agent asks for it.
+- `skill compile` asks only about typed text. Any other step that left the screen as it was, such as a ticked box, is not in
+  the skill. `left_out` names it, without a warning.
+- A text that opened another screen is noticed only if a single step led straight back.
+- An older `nxdb`, one without `--typing`, left typed text out without a word. Look at the skills it made with
+  `nxdb body skill export`. If a text is missing, make a new skill.
 - After an app update, screens can look new. Then the old skill does not start (`wrong_start`) and has to be learned
   again.
 - The waiting test used made-up times for simulated buttons, not real apps.

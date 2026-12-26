@@ -411,8 +411,7 @@ curl -H @header.txt http://127.0.0.1:8787/v1/embodied/gaps</code></pre></div>
 the board named the pack:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt http://127.0.0.1:8787/v1/embodied/gaps/board</code></pre></div>
 <div class="code" data-lang="json" data-title="answer, the hash and the key are shortened"><div class="code-title">answer, the hash and the key are shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;data&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;answers&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;closed_since&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1798304728729</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;fail_reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;ok_reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">5</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;pack&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;b79ace99...&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;publisher&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;763e12b4...&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;app&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;notes&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;app_version&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;1.0&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;intent&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;print&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">5</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;status&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;closed&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;min_reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">5</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;object&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;list&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
-<p>The lists are hints, not proof. Go by the board: the answer to <code>POST .../replays</code> shows <code>closed_since</code> from three keys on,
-whatever <code>--warn-k</code> says.</p>
+<p>The lists are hints, not proof. <code>POST .../replays</code> answers with the same counts as the board, also with <code>--warn-k</code>.</p>
 <p>What the other <code>POST</code> routes take:</p>
 <div class="table-wrap"><table>
 <thead>
@@ -500,7 +499,7 @@ whatever <code>--warn-k</code> says.</p>
 </tr>
 <tr>
 <td>400</td>
-<td><code>bad_pack</code>, <code>irreversible_step</code>, <code>recipe_has_values_or_bad_step</code>, <code>needs_consent</code>, <code>consent_not_share</code>, <code>consent_expired</code>, <code>pq_required</code>, <code>bad_id</code>, <code>bad_vote</code>, <code>bad_app</code>, <code>bad_kind</code>, <code>bad_filter</code>, <code>bad_advert</code>, <code>bad_event</code>, <code>bad_node</code>, <code>bad_task</code>, <code>bad_gap</code>, <code>bad_head</code>, <code>bad_list</code>, <code>list_from_future</code>, <code>wrong_key</code>, <code>not_independent</code>, <code>receipt_mismatch</code> and other words with <code>bad_</code></td>
+<td><code>bad_pack</code>, <code>irreversible_step</code>, <code>recipe_has_values_or_bad_step</code>, <code>needs_consent</code>, <code>consent_not_share</code>, <code>consent_expired</code>, <code>pq_required</code>, <code>bad_id</code>, <code>bad_vote</code>, <code>bad_report</code>, <code>bad_app</code>, <code>bad_kind</code>, <code>bad_filter</code>, <code>bad_advert</code>, <code>bad_event</code>, <code>bad_node</code>, <code>bad_task</code>, <code>bad_gap</code>, <code>bad_head</code>, <code>bad_list</code>, <code>list_from_future</code>, <code>wrong_key</code>, <code>not_independent</code>, <code>receipt_mismatch</code> and other words with <code>bad_</code></td>
 <td>What was sent to the pack, machine or receipt routes is refused</td>
 </tr>
 <tr>
@@ -525,8 +524,8 @@ whatever <code>--warn-k</code> says.</p>
 </tr>
 <tr>
 <td>409</td>
-<td><code>stale_vote</code>, <code>stale_report</code>, <code>stale_advert</code>, <code>stale_list</code>, <code>limit_reached</code>, <code>rollback</code>, <code>inconsistent</code></td>
-<td>It does not fit what the server already has, for example an older list</td>
+<td><code>stale_vote</code>, <code>stale_report</code>, <code>stale_advert</code>, <code>stale_list</code>, <code>no_such_pair</code>, <code>limit_reached</code>, <code>rollback</code>, <code>inconsistent</code></td>
+<td>It does not fit what the server already has, for example an older list, or a report on a skill that the pack lacks</td>
 </tr>
 <tr>
 <td>409</td>
@@ -557,11 +556,6 @@ whatever <code>--warn-k</code> says.</p>
 <td>500</td>
 <td><code>io</code>, <code>pack_damaged</code></td>
 <td>A file on the server cannot be read or written</td>
-</tr>
-<tr>
-<td>500</td>
-<td><code>bad_report</code>, <code>no_such_pair</code>, <code>stale_report</code></td>
-<td>From <code>/replays</code>: an invalid or old report, or a skill the pack lacks</td>
 </tr>
 <tr>
 <td>503</td>
@@ -712,9 +706,10 @@ change; <code>chmod 600 users.txt</code> helps. Start with <code>nxdb snapshot s
 </tbody>
 </table></div>
 <p>Every answer has <code>X-Content-Type-Options: nosniff</code>, <code>Cache-Control: no-store</code> and <code>Connection: close</code>. With 429 and 503
-<code>busy</code> comes <code>Retry-After</code>, the seconds to wait. <code>nxdb snapshot pull</code> and <code>query</code> follow it, up to 75 seconds for one
-request. Behind a tunnel all requests seem to come from one address; <code>--client-ip-header</code> names the header in which your
-tunnel writes the real one. Use it only if the tunnel always sets that header itself.</p>
+<code>busy</code> comes <code>Retry-After</code>, the seconds to wait. <code>nxdb snapshot pull</code> and <code>query</code> follow it, but wait at least one second,
+and go on for at most 75 seconds for one request. Behind a tunnel all requests seem to come from one address;
+<code>--client-ip-header</code> names the header in which your tunnel writes the real one. Use it only if the tunnel always sets
+that header itself.</p>
 <h3 id="errors">Errors</h3>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl http://127.0.0.1:8457/v1/snapshot/files/router.nxdbp</code></pre></div>
 <div class="code" data-lang="json" data-title="answer, status 416"><div class="code-title">answer, status 416</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;error&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;range_required&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>

@@ -19,8 +19,8 @@ there are, which click leads where, and which routes worked.
 ## Make a pack and read it in
 
 You need a [body folder](embodied-faculties.html) in which an agent has learned something about an app, here `notes`.
-The example in [Tasks and skills](agent-tasks-and-skills.html) makes such a folder. First make a key. With it you
-sign your packs, and it stays in its own folder:
+The example in [Tasks and skills](agent-tasks-and-skills.html) makes such a folder. First make a key. It signs
+your packs and stays in its own folder:
 
 ```sh
 nxdb body pack key my-agent --key-dir pack-keys
@@ -39,7 +39,7 @@ nxdb body pack export my-agent --key-dir pack-keys --app notes --out notes.pack.
 }
 ```
 
-On the other computer, make the body that will learn from the pack. Trust comes first. Without it nothing is read in:
+On the other computer, make the body that will learn from the pack. Without trust nothing is read in:
 
 ```sh
 nxdb body init other-agent
@@ -85,17 +85,18 @@ nxdb body pack import other-agent --file notes.pack.json --trust-file trusted-ke
 | The steps, with the names of the buttons that were clicked | Secrets from the vault |
 | How often each step worked | Anything this agent got from someone else's pack |
 | Skills with their names, and your names for screens if you add `--labels` | Your private key |
-| Your public key and the time the pack was made | Steps in the map on buttons such as Send, Pay or Delete |
+| Your public key and the time the pack was made | Steps in the map on buttons such as Send, Pay or Delete, or into apps you did not choose |
 
-Button names can tell something. If an agent clicked an entry with a person's name in it, that name is in the step.
-A pack is a readable text file, so look through it before you give it away.
+An import skips a skill that also uses another app (`unknown_state`), unless the pack holds both apps.
+Button names can tell something. If an agent clicked an entry with a person's name, that name is in the step.
+A pack is a readable text file, so read it before you give it away.
 
 ## How others' experience is treated
 
-1. The program checks the signatures, whether you trust the key, and the hash of every part. A single changed letter
+1. The program checks the signatures, whether you trust the key, and the hash of every part. One changed letter
    gives `bad_pack`.
 2. For a step from outside, at most three successes and three failures are counted. So a plan may use it, but it does
-   not look like long experience. It is no proof either: `nxdb body skill compile` answers `not_proven` until your own
+   not look like long experience. It is no proof: `nxdb body skill compile` answers `not_proven` until your own
    agent has walked the route often enough.
 3. The first time your own agent takes that step, its own result replaces the numbers from outside.
 4. An imported skill starts at zero runs, and each step is compared with the real screen when it runs.
@@ -103,7 +104,7 @@ A pack is a readable text file, so look through it before you give it away.
    `irreversible_step`. Such a step in the map of screens is left out too, and `edges_refused` in the answer counts
    them. A server refuses the whole pack if a skill or the map holds such a step.
 6. A name for a screen that came with a pack is marked as borrowed. `--labels` does not pass it on until you name the
-   screen yourself with `nxdb body label`. The command says how many names it left out (`names_left_out`).
+   screen yourself with `nxdb body label`. The answer counts such names (`names_left_out`).
 
 ## A server that collects packs
 
@@ -154,7 +155,7 @@ refused or not fetched. Votes and reports are not copied.
 
 A **vote** is a signed count such as "five times fine, never failed, on version 1.0". The library has the code that
 signs and sends it; there is no command for it. For each version, a newer vote from the same key replaces the older
-one. The key that signed a pack cannot vote on it or report on its skills (see below).
+one. The key that signed a pack cannot vote on it or report on its skills.
 
 In the score, one key is one voice, however many versions it votes on. If the pack worked on one version and failed on
 another, that is half a voice. A key can hold votes on 32 versions of a pack; one more replaces its own oldest vote.
@@ -162,9 +163,9 @@ another, that is half a voice. A key can hold votes on 32 versions of a pack; on
 
 A **warning** appears when at least five keys voted on a version and the pack failed for at least half of them, while it
 worked on another version. If this holds for several versions, the warning names the newest one, and 10.0 counts as newer
-than 9.0. A vote with as many failures as successes counts as a failure. In a trial for this page, three keys reported
-success on 1.0 and five reported failure on 2.0. The score fell from 0.438 to 0.137, and the warning came with the fifth
-report. `--warn-k` changes the number five; three is the smallest. The same number holds for the consensus and for the two
+than 9.0. A vote with as many failures as successes counts as a failure. In a trial, three keys reported
+success on 1.0 and five failure on 2.0. The score fell from 0.438 to 0.137, and the warning came with the fifth
+report. `--warn-k` changes the number five; three is the smallest. It also holds for the consensus and the two
 lists below.
 
 With `--embodied`, the server also keeps a list of computers that offer to do work, and a **reputation** for each. It

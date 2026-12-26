@@ -120,6 +120,9 @@ The town library lends an e-reader for four weeks. Bring your library card and a
 That is a search, not a stored answer: you or your model still has to read the text and see whether it answers the
 question.
 
+A page is also found when its part of the store lies in the [warm folder](storage-physics.html). If that part is in an
+archive, or on a drive that is not connected, the lookup ends with exit code 1 and says how to bring it back.
+
 Without `--ttl-days` an entry never expires. If you remember the same link with a new text, the old text is forgotten,
 unless another link still uses it or you taught it by hand.
 

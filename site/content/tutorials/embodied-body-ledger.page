@@ -242,9 +242,11 @@ it somewhere else. Later, `nxdb body verify my-agent --head THAT-NUMBER` ends wi
 - A real agent does not type these commands. It gets the folder as tools with
   `nxdb mcp --body my-agent --allow-write`. You can go on using the commands of this page while that server runs: each
   side holds the folder only for the moment in which it writes, and sees what the other one wrote.
+- This skill has one click. If an agent also typed text on the first screen, `skill compile` stops with `typing_left_out` and
+  asks whether the text belongs to the skill: `--typing include` or `--typing skip`. The
+  [guide](../learn/agent-tasks-and-skills.html) explains both.
 - A skill is run over MCP only, one step at a time, and `nxdb` does not click. The program that controls the screen
-  does, and tells `nxdb` which screen came. A run that a restart cut can go on; the
-  [guide](../learn/agent-tasks-and-skills.html) shows how.
+  does, and tells `nxdb` which screen came. A run that a restart cut can go on; the same guide shows how.
 - Two agents that share a list must reach the same folder on one computer.
 :::
 

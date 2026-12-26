@@ -153,14 +153,17 @@ under <code>not_checked</code> that nobody looked at who made it. To teach or fo
 <code>nxdb store index-ids copy</code> once. After such a change it no longer matches the signed list. In another copy we changed
 one character and pulled again:</p>
 <div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: parts/p000001.nxdbp: bytes differ from the snapshot manifest; refused</code></pre></div>
-<p>If the store has taught or forgotten texts since it was built, <code>create</code> asks you to run <code>nxdb store compact</code> first.</p>
+<p>If the store has taught or forgotten texts since it was built, <code>create</code> asks you to run <code>nxdb store compact</code> first. It also
+refuses a store with files on a slower drive or in an archive (<a href="../tutorials/storage-tier-plan.html">storage tiers</a>),
+because they would be missing in the copy. The message names the command that brings them back.</p>
 <p><code>nxdb snapshot serve shared</code> offers the folder at <code>127.0.0.1:8457</code>, for reading only. It speaks plain HTTP and refuses
 other addresses, so for the internet you put a protected tunnel in front. A reader can then <code>pull</code> everything, or ask at
 once and fetch only the index and the files that the question needs:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot query http://127.0.0.1:8457 cache <span class="hljs-string">&quot;shop server&quot;</span> --trust PUBLIC-KEY-HERE</code></pre></div>
 <p>If that server is busy, or you sent more requests than it takes in a minute, <code>pull</code> and <code>query</code> do not fail at once. They
-print a line such as <code>nxdb: the server is busy; asking again in 60.0 s</code>, wait as long as the server says and ask again. If
-one request would have to wait more than 75 seconds in all, they stop with an error.</p>
+print a line such as <code>nxdb: the server is busy; asking again in 60.0 s</code>, wait as long as the server says, at least one
+second, and ask again. For one request they do this for at most 75 seconds. If the next wait would end later than that,
+they stop with an error that says how long the server asks to wait.</p>
 <div class="table-wrap"><table><thead><tr><th>A store of 18 MB, 300 questions</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Same text found as in the original store</td><td>300 of 300</td><td><a href="../reference/research/nxdb57-sharing.html">research/nxdb57-sharing</a></td></tr><tr><td>First answer when fetching only what is needed</td><td>68 ms; a full copy first took 1,072 ms</td><td><a href="../reference/research/nxdb57-sharing.html">research/nxdb57-sharing</a></td></tr><tr><td>Questions spread over all topics</td><td>no saving: after 100 questions the whole store had been fetched</td><td><a href="../reference/research/nxdb57-sharing.html">research/nxdb57-sharing</a></td></tr><tr><td>Middle time of a question through nxdb serve with TLS, a store of 240,942 texts</td><td>3.61 ms; without a server 1.86 ms</td><td><a href="../reference/research/nxdb64b-https-cost.html">research/nxdb64b-https-cost</a></td></tr></tbody></table></div>
 <p>Both sides ran on one computer, so no time for a real network is in these numbers.</p>
 <h2 id="watch-over-several-stores-nxdb-db">Watch over several stores: nxdb db</h2>

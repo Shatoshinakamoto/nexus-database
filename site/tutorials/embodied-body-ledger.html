@@ -166,9 +166,11 @@ the mail program.</li>
 <li>A real agent does not type these commands. It gets the folder as tools with
 <code>nxdb mcp --body my-agent --allow-write</code>. You can go on using the commands of this page while that server runs: each
 side holds the folder only for the moment in which it writes, and sees what the other one wrote.</li>
+<li>This skill has one click. If an agent also typed text on the first screen, <code>skill compile</code> stops with <code>typing_left_out</code> and
+asks whether the text belongs to the skill: <code>--typing include</code> or <code>--typing skip</code>. The
+<a href="../learn/agent-tasks-and-skills.html">guide</a> explains both.</li>
 <li>A skill is run over MCP only, one step at a time, and <code>nxdb</code> does not click. The program that controls the screen
-does, and tells <code>nxdb</code> which screen came. A run that a restart cut can go on; the
-<a href="../learn/agent-tasks-and-skills.html">guide</a> shows how.</li>
+does, and tells <code>nxdb</code> which screen came. A run that a restart cut can go on; the same guide shows how.</li>
 <li>Two agents that share a list must reach the same folder on one computer.</li>
 </ul>
 </div></aside>

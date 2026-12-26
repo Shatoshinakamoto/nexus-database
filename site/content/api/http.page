@@ -241,8 +241,7 @@ curl -H @header.txt http://127.0.0.1:8787/v1/embodied/gaps/board
 {"data":[{"answers":[{"closed_since":1798304728729,"fail_reporters":0,"ok_reporters":5,"pack":"b79ace99...","publisher":"763e12b4..."}],"app":"notes","app_version":"1.0","intent":"print","reporters":5,"status":"closed"}],"min_reporters":5,"object":"list"}
 ```
 
-The lists are hints, not proof. Go by the board: the answer to `POST .../replays` shows `closed_since` from three keys on,
-whatever `--warn-k` says.
+The lists are hints, not proof. `POST .../replays` answers with the same counts as the board, also with `--warn-k`.
 
 What the other `POST` routes take:
 
@@ -275,19 +274,18 @@ curl -H "Authorization: Bearer wrong" http://127.0.0.1:8787/v1/snapshot/query
 | 400 | `invalid partition name`, `range not readable` | Wrong name; a range that is empty, too long or outside the file |
 | 400 | `the last message has no text content` | Chat: `content` is missing or not plain text |
 | 400 | `malformed request line`, `malformed header`, `unreadable header`, `truncated header`, `truncated body`, `transfer-encoding not supported` | The request itself is broken, or sent in pieces (*chunked*) |
-| 400 | `bad_pack`, `irreversible_step`, `recipe_has_values_or_bad_step`, `needs_consent`, `consent_not_share`, `consent_expired`, `pq_required`, `bad_id`, `bad_vote`, `bad_app`, `bad_kind`, `bad_filter`, `bad_advert`, `bad_event`, `bad_node`, `bad_task`, `bad_gap`, `bad_head`, `bad_list`, `list_from_future`, `wrong_key`, `not_independent`, `receipt_mismatch` and other words with `bad_` | What was sent to the pack, machine or receipt routes is refused |
+| 400 | `bad_pack`, `irreversible_step`, `recipe_has_values_or_bad_step`, `needs_consent`, `consent_not_share`, `consent_expired`, `pq_required`, `bad_id`, `bad_vote`, `bad_report`, `bad_app`, `bad_kind`, `bad_filter`, `bad_advert`, `bad_event`, `bad_node`, `bad_task`, `bad_gap`, `bad_head`, `bad_list`, `list_from_future`, `wrong_key`, `not_independent`, `receipt_mismatch` and other words with `bad_` | What was sent to the pack, machine or receipt routes is refused |
 | 401 | `unauthorized` | No token, or a wrong one |
 | 403 | `forbidden` | This token may not do that |
 | 403 | `own_pack`, `revoked` | A vote or report for your own pack, or a key that was called back |
 | 404 | `not found`, `partition not found`, `not_found`, `unknown_task`, `no list held` | No such address, file, pack or task. Also a known address with the wrong method |
-| 409 | `stale_vote`, `stale_report`, `stale_advert`, `stale_list`, `limit_reached`, `rollback`, `inconsistent` | It does not fit what the server already has, for example an older list |
+| 409 | `stale_vote`, `stale_report`, `stale_advert`, `stale_list`, `no_such_pair`, `limit_reached`, `rollback`, `inconsistent` | It does not fit what the server already has, for example an older list, or a report on a skill that the pack lacks |
 | 409 | `already_recorded`, `receipt_reused`, `not_done`, `already_disputed`, `dispute_closed`, `already_witnessed`, `witness_limit`, `log_not_configured`, `head_not_witnessed` | From `POST /v1/reputation`: this step was done before, comes too early or too late, or needs a receipt log that the server does not know |
 | 413 | `header too large`, `body too large`, `too_large` | Over the limits below |
 | 429 | `rate limit exceeded`, `vote budget exceeded`, `advert budget exceeded`, `gap report budget exceeded` | Too many requests with this token; wait |
 | 429 | `daily_limit` | 200 gap reports from one key in 24 hours |
 | 429 | `tenant rate limit exceeded`, `tenant busy`, `tenant byte quota exceeded` | The limits in the tenants file |
 | 500 | `io`, `pack_damaged` | A file on the server cannot be read or written |
-| 500 | `bad_report`, `no_such_pair`, `stale_report` | From `/replays`: an invalid or old report, or a skill the pack lacks |
 | 503 | `store unavailable`, `context unavailable` | The store cannot be opened or read |
 | 503 | `part of the store is unreadable` | Chat: nothing found, but not everything could be searched |
 | 503 | `server busy` | All connections are in use. With TLS the connection is closed without a word |
@@ -385,9 +383,10 @@ change; `chmod 600 users.txt` helps. Start with `nxdb snapshot serve shared --us
 | Waiting for a slow sender | 10 seconds | fixed |
 
 Every answer has `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Connection: close`. With 429 and 503
-`busy` comes `Retry-After`, the seconds to wait. `nxdb snapshot pull` and `query` follow it, up to 75 seconds for one
-request. Behind a tunnel all requests seem to come from one address; `--client-ip-header` names the header in which your
-tunnel writes the real one. Use it only if the tunnel always sets that header itself.
+`busy` comes `Retry-After`, the seconds to wait. `nxdb snapshot pull` and `query` follow it, but wait at least one second,
+and go on for at most 75 seconds for one request. Behind a tunnel all requests seem to come from one address;
+`--client-ip-header` names the header in which your tunnel writes the real one. Use it only if the tunnel always sets
+that header itself.
 
 ### Errors
 

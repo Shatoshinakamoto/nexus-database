@@ -145,7 +145,9 @@ one character and pulled again:
 nxdb: parts/p000001.nxdbp: bytes differ from the snapshot manifest; refused
 ```
 
-If the store has taught or forgotten texts since it was built, `create` asks you to run `nxdb store compact` first.
+If the store has taught or forgotten texts since it was built, `create` asks you to run `nxdb store compact` first. It also
+refuses a store with files on a slower drive or in an archive ([storage tiers](../tutorials/storage-tier-plan.html)),
+because they would be missing in the copy. The message names the command that brings them back.
 
 `nxdb snapshot serve shared` offers the folder at `127.0.0.1:8457`, for reading only. It speaks plain HTTP and refuses
 other addresses, so for the internet you put a protected tunnel in front. A reader can then `pull` everything, or ask at
@@ -156,8 +158,9 @@ nxdb snapshot query http://127.0.0.1:8457 cache "shop server" --trust PUBLIC-KEY
 ```
 
 If that server is busy, or you sent more requests than it takes in a minute, `pull` and `query` do not fail at once. They
-print a line such as `nxdb: the server is busy; asking again in 60.0 s`, wait as long as the server says and ask again. If
-one request would have to wait more than 75 seconds in all, they stop with an error.
+print a line such as `nxdb: the server is busy; asking again in 60.0 s`, wait as long as the server says, at least one
+second, and ask again. For one request they do this for at most 75 seconds. If the next wait would end later than that,
+they stop with an error that says how long the server asks to wait.
 
 ```gen measured head="A store of 18 MB, 300 questions|Result"
 Same text found as in the original store | 300 of 300 || 300 / 300 || docs/research/nxdb57-sharing.md

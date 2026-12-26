@@ -100,8 +100,8 @@ drawers; the long list further down is there for looking things up.</p>
 built that way, but a library follows the settings of the program that uses it. The
 <a href="../examples/rust-library.html">example program</a> explains each line and runs from start to end.</p>
 <h2 id="the-functions-most-programs-need">The functions most programs need</h2>
-<p>Nearly every function gives back a <code>Result</code>: either the answer or a reason in plain words. None of them is <code>async</code>. A
-call returns when the work is done, so an <code>async</code> program should call them on a thread of their own.</p>
+<p>Nearly every function gives back a <code>Result</code>: either the answer or a reason in plain words. None is <code>async</code>: a call
+returns when the work is done, so an <code>async</code> program should call them on a thread of their own.</p>
 <h3 id="open-a-store-and-ask">Open a store and ask</h3>
 <div class="code" data-lang="rust" data-title="nxdb::store and nxdb::compose"><div class="code-title">nxdb::store and nxdb::compose</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-comment">// The folder, and how many MB of memory the sketches may take (DEFAULT_SKETCH_RAM_MB = 1024).</span>
 Store::<span class="hljs-title function_ invoke__">open</span>(dir: &amp;Path, sketch_ram_mb: <span class="hljs-type">u64</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;Store, <span class="hljs-type">String</span>&gt;
@@ -188,9 +188,19 @@ with <code>NxdbClient::new</code> refuses other addresses before it connects.</p
 <td><code>nxdb body fork</code></td>
 </tr>
 <tr>
+<td><code>Body::skill_compile_with</code>, <code>body_demo::compile_to_skill</code></td>
+<td>Make a skill; <code>Typing</code> says what to do with typed text</td>
+<td><code>nxdb body skill compile</code> for the first</td>
+</tr>
+<tr>
 <td><code>Body::skill_resume</code></td>
 <td>Goes on with a skill run that a restart cut. A step that cannot be undone is not given out twice</td>
-<td>the agent tool <code>skill_resume</code></td>
+<td>agent tool <code>skill_resume</code></td>
+</tr>
+<tr>
+<td><code>Body::skill_step_done</code></td>
+<td>A person says that the waiting step was done</td>
+<td><code>nxdb body skill step-done</code></td>
 </tr>
 <tr>
 <td><code>NxdbClient::report_gap</code>, <code>gaps</code>, <code>replay_intent</code>, <code>gap_board</code></td>
@@ -490,7 +500,7 @@ blocks.</p>
 </tr>
 <tr>
 <td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/families.rs" rel="noopener noreferrer" class="src-link">families</a>*</td>
-<td>Stored states, packed weights and adapters for special model kinds, also larger than 1 MiB</td>
+<td>Stored states, packed weights and adapters for special model kinds</td>
 </tr>
 <tr>
 <td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/imagegen.rs" rel="noopener noreferrer" class="src-link">imagegen</a>*</td>
@@ -711,7 +721,7 @@ blocks.</p>
 </tr>
 <tr>
 <td>Starred modules</td>
-<td>The same. They have tests of their own, but no command uses them, so they have been used least</td>
+<td>The same. They have tests of their own, but no command uses them</td>
 </tr>
 </tbody>
 </table></div>

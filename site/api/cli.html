@@ -195,8 +195,9 @@ JSON. When the program ends it also returns a number, the <em>exit code</em>, wh
 usage:
   nxdb store stats &lt;store-dir&gt;
   (all commands: nxdb help)</code></pre></div>
-<p>Only the lines of that command follow. The whole help text comes when <code>nxdb</code> cannot tell which command you mean. The options
-are checked before anything is read or written, so a mistyped one does not get lost in silence:</p>
+<p>Only the lines of that command follow. A line that stops in the middle, such as <code>nxdb store tiers</code>, shows all commands that
+begin so. The whole help text comes when <code>nxdb</code> does not know the first word. The options are checked before anything is
+read or written, so a mistyped one does not get lost in silence:</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -423,7 +424,8 @@ second form that needs less reading; <code>nxdb store slice-check</code> compare
 nxdb store slice-check &lt;store-dir&gt; &lt;queries.jsonl&gt; [--limit-queries N]</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <h2 id="move-old-parts-to-slower-drives">Move old parts to slower drives</h2>
 <p>A store can keep its busy files on a fast drive and move quiet ones to a slower one. See the
-<a href="../learn/storage-physics.html">storage guide</a>.</p>
+<a href="../learn/storage-physics.html">storage guide</a>. <code>nxdb tiers verify-seals</code> is only for an older kind of tier folder, with a
+<code>tiers.json</code> in it.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store tiers &lt;store-dir&gt; init --warm DIR --archive DIR
            [--warm-after N (2000)] [--archive-after N (20000)] [--promote-uses N (3)] [--hot-max-bytes N (0 = no cap)]
 nxdb store tiers &lt;store-dir&gt; policy
@@ -450,7 +452,7 @@ nxdb notebook pick-role &lt;dir&gt; &lt;text&gt;   (the older role table; new ro
 nxdb roles pick &lt;store-dir&gt; &lt;task | -&gt; [--mode search|tree] [--k 1..50]
 nxdb roles eval &lt;store-dir&gt; &lt;tasks.jsonl&gt; [--mode search|tree] [--k 1..50]</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <h2 id="lessons-from-errors">Lessons from errors</h2>
-<p>This keeps errors and the fixes that helped, so that the next person or agent finds them by the error text. See the
+<p>Errors and the fixes that helped, found again by the error text. See the
 <a href="../learn/experience-memory.html">experience memory guide</a>. The explanation of <code>--sliced MODE</code> at the end belongs to
 the store commands above.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb lessons record-failure &lt;store-dir&gt; &lt;tool&gt; &lt;error&gt; [--context TEXT]
@@ -474,8 +476,8 @@ nxdb branch diff &lt;repo&gt; &lt;base&gt; &lt;head&gt; | log &lt;repo&gt; &lt;b
 nxdb branch merge &lt;repo&gt; &lt;from&gt; &lt;into&gt; [--strategy fail|ours|theirs] [-m MSG]
 nxdb branch apply &lt;repo&gt; &lt;branch|commit&gt; &lt;store&gt; [--from STORE ...] [--dry-run]</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <h2 id="a-catalog-of-many-files">A catalog of many files</h2>
-<p><code>nxdb db</code> keeps a list of files with their hashes, one numbered version after the other, so you can say which files
-belonged together.</p>
+<p><code>nxdb db</code> keeps numbered lists of files with their hashes, the <em>generations</em>, so you can say which files belonged
+together. <code>show</code> and <code>verify</code> refuse a <code>--generation</code> that does not exist and name the current one.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb db init &lt;new-db-dir&gt; --name NAME
 nxdb db commit &lt;db-dir&gt; [--add NAME=RELATIVE-PATH ...] [--remove NAME ...]
 nxdb db verify &lt;db-dir&gt; [--generation N] [--full]
@@ -551,7 +553,8 @@ nxdb body task list|checklist &lt;body-dir&gt;
 nxdb body done register &lt;body-dir&gt; &lt;spec.json&gt;
 nxdb body done list &lt;body-dir&gt;
 nxdb body done check &lt;body-dir&gt; &lt;task-type&gt; &lt;proof.json&gt;</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
-<p>Skills (steps that worked before), gaps (things no skill covers) and a record of how often each kind of work succeeds:</p>
+<p>Skills (steps that worked before), gaps (things no skill covers) and a record of how often each kind of work succeeds.
+With <code>skill step-done</code> a person says that the step at which a cut run waits was done.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body skill list &lt;body-dir&gt; [--app APP] [--intent WORD]
 nxdb body skill compile &lt;body-dir&gt; &lt;name&gt; --from ID --goal ID [--min-successes 1..1000] [--intent WORD]
      [--typing include|skip]

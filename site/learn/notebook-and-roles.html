@@ -138,9 +138,10 @@ a real model makes such a mistake.
 One task in three went to the wrong division, so treat a pick as a suggestion.</p>
 <aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
-<li>If a damaged or archived file may hold a part of your sources, there is no answer at all (NIST SI-7, CWE-345). With
-<code>--doc</code>, a damaged file in a topic without any part of the document is left out. The answer then counts it under
-<code>partitions_unreadable</code> and says that parts may be missing.</li>
+<li>If a damaged or archived file may hold a part of your sources, there is no answer at all (NIST SI-7, CWE-345). The
+message begins with <code>source_unreadable</code> and names the commands that show which file it is. With <code>--doc</code>, a damaged file
+in a topic without any part of the document is left out. The answer then counts it under <code>partitions_unreadable</code> and
+says that parts may be missing.</li>
 <li>The marks of chat programs inside passages are broken up. The check, not the model, decides about sources.</li>
 <li>A role file can ask for tools. Such requests are counted and never granted. Phrases from a short list, such as
 &quot;ignore previous instructions&quot;, are only reported, under <code>flagged</code>.</li>

@@ -115,8 +115,9 @@ usage:
   (all commands: nxdb help)
 ```
 
-Only the lines of that command follow. The whole help text comes when `nxdb` cannot tell which command you mean. The options
-are checked before anything is read or written, so a mistyped one does not get lost in silence:
+Only the lines of that command follow. A line that stops in the middle, such as `nxdb store tiers`, shows all commands that
+begin so. The whole help text comes when `nxdb` does not know the first word. The options are checked before anything is
+read or written, so a mistyped one does not get lost in silence:
 
 | Mistake | What `nxdb` says |
 |---|---|
@@ -227,7 +228,8 @@ second form that needs less reading; `nxdb store slice-check` compares both form
 ## Move old parts to slower drives
 
 A store can keep its busy files on a fast drive and move quiet ones to a slower one. See the
-[storage guide](../learn/storage-physics.html).
+[storage guide](../learn/storage-physics.html). `nxdb tiers verify-seals` is only for an older kind of tier folder, with a
+`tiers.json` in it.
 
 ```gen cli prefix="nxdb store tiers,nxdb tiers"
 ```
@@ -246,7 +248,7 @@ assistant, picked by your task. See the [guide](../learn/notebook-and-roles.html
 
 ## Lessons from errors
 
-This keeps errors and the fixes that helped, so that the next person or agent finds them by the error text. See the
+Errors and the fixes that helped, found again by the error text. See the
 [experience memory guide](../learn/experience-memory.html). The explanation of `--sliced MODE` at the end belongs to
 the store commands above.
 
@@ -263,8 +265,8 @@ A *branch* is a second version of a store's list of documents that you can chang
 
 ## A catalog of many files
 
-`nxdb db` keeps a list of files with their hashes, one numbered version after the other, so you can say which files
-belonged together.
+`nxdb db` keeps numbered lists of files with their hashes, the *generations*, so you can say which files belonged
+together. `show` and `verify` refuse a `--generation` that does not exist and name the current one.
 
 ```gen cli prefix="nxdb db"
 ```
@@ -317,7 +319,8 @@ Tasks with an order, a time limit and proof that they are done:
 ```gen cli prefix="nxdb body task,nxdb body done"
 ```
 
-Skills (steps that worked before), gaps (things no skill covers) and a record of how often each kind of work succeeds:
+Skills (steps that worked before), gaps (things no skill covers) and a record of how often each kind of work succeeds.
+With `skill step-done` a person says that the step at which a cut run waits was done.
 
 ```gen cli prefix="nxdb body skill,nxdb body gap,nxdb body competence"
 ```

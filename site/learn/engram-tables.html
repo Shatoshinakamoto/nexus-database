@@ -128,7 +128,8 @@ two for the texts and one for the index.</li>
 <li>The index at the end has one entry of 56 bytes for each record, sorted by number: the number, the place, the length and
 a SHA-256 hash.</li>
 <li><code>get</code> reads the header and halves the index until it finds the number. That takes at most 20 looks, also with a
-million entries. Then it reads the one record and compares its hash before it shows anything.</li>
+million entries. Then it reads the one record and compares its hash before it shows anything. If the number is not
+there, it first checks the records on both sides of the place where the number would be, and only then says so.</li>
 <li><code>put</code> reads and checks the whole table, writes a new file beside it and gives it the old name. If the computer stops in
 the middle, the old table is still there.</li>
 </ol>
@@ -137,10 +138,13 @@ the middle, the old table is still there.</li>
 <p>We changed one letter of the first text inside the file and asked again:</p>
 <div class="code" data-lang="text" data-title="answer to get 16, exit code 1"><div class="code-title">answer to get 16, exit code 1</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: engram payload failed SHA-256 verification on disk (CWE-345)</code></pre></div>
 <p>Number 17 could still be read. <code>put</code> refused the whole table with <code>engram record SHA-256 mismatch on load (CWE-345)</code> and
-changed nothing.</p>
+changed nothing. Then we asked for number 5, which was never stored. Its place is beside the damaged record, so the
+program does not say &quot;not found&quot;. The number in the index could be the damaged part:</p>
+<div class="code" data-lang="text" data-title="answer to get 5, exit code 1"><div class="code-title">answer to get 5, exit code 1</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: the key was not found beside a damaged record, so it may be there: engram payload failed SHA-256 verification on disk (CWE-345)</code></pre></div>
 <aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
-<li>A record is shown only when its hash fits (CWE-345, NIST SI-7).</li>
+<li>A record is shown only when its hash fits (CWE-345, NIST SI-7). The hash covers the number too, so a changed number in
+the index gives an error and not a wrong &quot;not found&quot;.</li>
 <li>Sizes, counts and places are compared with the limits and with the length of the file before memory is taken (CWE-125,
 CWE-400).</li>
 <li><code>put</code> refuses a table whose records overlap or whose numbers do not rise (CWE-770).</li>
@@ -157,9 +161,10 @@ no program of this project reads such a table while a model runs.</li>
 <li><code>put</code> writes the whole table again each time, and these writes are not counted in the
 <a href="wear-budgets.html">write ledger</a>. For many records, add them in a Rust program and save once.</li>
 <li>There is no command that removes a record.</li>
-<li><code>inspect</code> and <code>get</code> do not check the whole table. <code>inspect</code> looks at the header only. <code>get</code> checks the header and the
-one record that it finds, not the index around it. <code>put</code> is the only command that checks every record and the order of
-the index.</li>
+<li><code>inspect</code> and <code>get</code> do not check the whole table. <code>inspect</code> looks at the header only, so its <code>header_sha256_hex</code> can be
+the same for two tables with different texts. <code>get</code> checks the header and the one record that it finds, or the two
+records beside the place when it finds none. <code>put</code> is the only command that checks every record and the order of the
+index.</li>
 <li>The hashes find damage. They do not show who made the file, and nothing in it is encrypted.</li>
 <li>A text that you type in the command can be seen by other users of the computer while it runs (CWE-214). Use <code>@file</code> for
 anything private.</li>

@@ -61,7 +61,8 @@ nxdb body journal approve my-agent 3 --root files
 
 An approval sends nothing. The agent repeats the call with `"approval": 3`, is told to go ahead, and only then sends the
 mail with its own mail tool. The approval is good for that one step, with exactly those words, and only once. If you make
-a [copy of the body](embodied-faculties.html) before it was used, the copy has to ask you again.
+a [copy of the body](embodied-faculties.html) before it was used, the copy has to ask you again. A
+[skill](agent-tasks-and-skills.html) that was cut at such a step also waits for you.
 
 You do not like the result? This takes back all file changes of list number 1, the one that `journal_begin` opened:
 
@@ -138,17 +139,18 @@ nxdb body vault list my-agent --key-dir keys
 ```
 
 `list` prints the name, where it may be used and how often a day, and never the value. **Name the
-same key folder for this body every time.** A value can only be opened with the key it was stored with. A folder without
-a key is refused with `no_key`, and one whose key opens no value of this body with `wrong_key`. Nothing is stored then:
+same key folder for this body every time.** A value can only be opened with the key it was stored with. `put` refuses a
+damaged key file (`bad_key`). Once a value is stored, it also refuses a folder without a key (`no_key`) and one whose key
+opens no value of this body (`wrong_key`). Nothing is stored then:
 
-```text title="answer when the key folder belongs to another body, shortened"
+```text title="answer of put when the key folder belongs to another body, shortened"
 nxdb: wrong_key: the vault key in the key folder (or credential) opens none of this body's fields;
 pass the folder that holds this body's key.
 ```
 
-One key folder can serve several bodies. If the key is lost, the values are lost too: remove them with
-`nxdb body vault forget` and store them again. This command does not work with an empty key folder (`no_key`), but it
-takes the key of any other body. If you have none, make a new body and store some value in it with a new key folder.
+One key folder can serve several bodies. If the key is lost, the values are lost too. `list` and `forget` open no value, so
+they also work without the right key: with an empty folder, the key of another body or a damaged one. `list` then prints a
+warning and the names. Remove each one with `nxdb body vault forget`, and store the values again with a new key folder.
 
 An agent whose server was started with `--vault-key-dir keys` can ask whether a text with a placeholder could be filled
 in:
@@ -188,8 +190,9 @@ Space on the drive | 4.21 to 4.22 MB, against 1.25 to 1.47 MB in the older progr
 - The file journal works in one folder. Paths that lead out of it, links and the body itself are refused (CWE-22,
   CWE-59).
 - No MCP tool can approve a step. A model that writes "the person said yes" into a saga is refused.
-- Secrets are encrypted with AES-256-GCM, and each value is tied to its name, so two cannot be swapped (CWE-311). The key
-  of another body is refused, so one body does not get values under two keys (NIST SC-12).
+- Secrets are encrypted with AES-256-GCM, and each value is tied to its name, so two cannot be swapped (CWE-311). A
+  key that opens none of the stored values is not used for new ones, so one body does not get values under two keys (NIST
+  SC-12).
 - The key file is kept outside the body and is made readable for its owner alone (CWE-732). On Linux and macOS a key
   file that others can read or change is not used: the command stops with `key_not_private` and says what to do.
 - No command, MCP tool or error message shows a stored value (CWE-532).

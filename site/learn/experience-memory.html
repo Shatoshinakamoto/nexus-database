@@ -165,10 +165,12 @@ matches, but they are only hints.</li>
 <li>Error texts can hold names of folders and people. Only secrets are cut out, and one example stays in the summary.</li>
 <li><code>verify</code> and <code>delete</code> have to change the summary in the store. If that part of the store is in an
 <a href="storage-physics.html">archive</a>, or on a drive that is not connected, the step is not done. The command says
-<code>store_part_away</code> and names the command that brings the part back.</li>
+<code>store_part_away</code> and how to bring the part back.</li>
 <li><code>lookup</code>, <code>record-failure</code> and <code>record-fix</code> go on working then. But when a proven fix fails in that time, the summary in
-the store still says &quot;verified&quot;, without a warning, until the next <code>record-failure</code> or <code>verify</code> after the part is back.
-The <code>status</code> in the answer of <code>lookup</code> is right at once.</li>
+the store still calls it &quot;verified&quot;. <code>record-failure</code> says so with a warning and <code>&quot;summary_not_updated&quot;: &quot;store_part_away&quot;</code>.
+The failure is recorded and the exit code is 0, so do not record it again. Bring the part back: the next
+<code>record-failure</code> or <code>verify</code> of this lesson corrects the summary. Until then <code>nxdb compose</code> can show the old text.
+<code>lookup</code> and <code>list</code> show the right one at once.</li>
 <li>After <code>nxdb lessons delete</code> a copy can remain in older parts of the files. <code>nxdb lessons fold</code> and
 <code>nxdb store compact</code> write them new without it. If the store has an <a href="storage-physics.html">archive folder</a>, a warning
 names the sealed archives that may still hold the summary, with the steps to remove it.</li>

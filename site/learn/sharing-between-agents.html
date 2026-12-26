@@ -55,8 +55,8 @@ there are, which click leads where, and which routes worked.</p>
 </div></aside>
 <h2 id="make-a-pack-and-read-it-in">Make a pack and read it in</h2>
 <p>You need a <a href="embodied-faculties.html">body folder</a> in which an agent has learned something about an app, here <code>notes</code>.
-The example in <a href="agent-tasks-and-skills.html">Tasks and skills</a> makes such a folder. First make a key. With it you
-sign your packs, and it stays in its own folder:</p>
+The example in <a href="agent-tasks-and-skills.html">Tasks and skills</a> makes such a folder. First make a key. It signs
+your packs and stays in its own folder:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body pack key my-agent --key-dir pack-keys
 nxdb body pack <span class="hljs-built_in">export</span> my-agent --key-dir pack-keys --app notes --out notes.pack.json</code></pre></div>
 <div class="code" data-lang="json" data-title="answer to the second command, shortened"><div class="code-title">answer to the second command, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
@@ -68,7 +68,7 @@ nxdb body pack <span class="hljs-built_in">export</span> my-agent --key-dir pack
   <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;written&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;notes.pack.json&quot;</span>
 <span class="hljs-punctuation">}</span></code></pre></div>
-<p>On the other computer, make the body that will learn from the pack. Trust comes first. Without it nothing is read in:</p>
+<p>On the other computer, make the body that will learn from the pack. Without trust nothing is read in:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body init other-agent
 nxdb body pack verify other-agent --file notes.pack.json</code></pre></div>
 <div class="code" data-lang="text" data-title="answer to the second command"><div class="code-title">answer to the second command</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: untrusted_publisher</code></pre></div>
@@ -121,18 +121,19 @@ nxdb body pack verify other-agent --file notes.pack.json</code></pre></div>
 </tr>
 <tr>
 <td>Your public key and the time the pack was made</td>
-<td>Steps in the map on buttons such as Send, Pay or Delete</td>
+<td>Steps in the map on buttons such as Send, Pay or Delete, or into apps you did not choose</td>
 </tr>
 </tbody>
 </table></div>
-<p>Button names can tell something. If an agent clicked an entry with a person's name in it, that name is in the step.
-A pack is a readable text file, so look through it before you give it away.</p>
+<p>An import skips a skill that also uses another app (<code>unknown_state</code>), unless the pack holds both apps.
+Button names can tell something. If an agent clicked an entry with a person's name, that name is in the step.
+A pack is a readable text file, so read it before you give it away.</p>
 <h2 id="how-others-experience-is-treated">How others' experience is treated</h2>
 <ol>
-<li>The program checks the signatures, whether you trust the key, and the hash of every part. A single changed letter
+<li>The program checks the signatures, whether you trust the key, and the hash of every part. One changed letter
 gives <code>bad_pack</code>.</li>
 <li>For a step from outside, at most three successes and three failures are counted. So a plan may use it, but it does
-not look like long experience. It is no proof either: <code>nxdb body skill compile</code> answers <code>not_proven</code> until your own
+not look like long experience. It is no proof: <code>nxdb body skill compile</code> answers <code>not_proven</code> until your own
 agent has walked the route often enough.</li>
 <li>The first time your own agent takes that step, its own result replaces the numbers from outside.</li>
 <li>An imported skill starts at zero runs, and each step is compared with the real screen when it runs.</li>
@@ -140,7 +141,7 @@ agent has walked the route often enough.</li>
 <code>irreversible_step</code>. Such a step in the map of screens is left out too, and <code>edges_refused</code> in the answer counts
 them. A server refuses the whole pack if a skill or the map holds such a step.</li>
 <li>A name for a screen that came with a pack is marked as borrowed. <code>--labels</code> does not pass it on until you name the
-screen yourself with <code>nxdb body label</code>. The command says how many names it left out (<code>names_left_out</code>).</li>
+screen yourself with <code>nxdb body label</code>. The answer counts such names (<code>names_left_out</code>).</li>
 </ol>
 <h2 id="a-server-that-collects-packs">A server that collects packs</h2>
 <p><code>nxdb serve</code> can hold packs for a group. This is off until you add <code>--packs</code>:</p>
@@ -193,15 +194,15 @@ refused or not fetched. Votes and reports are not copied.</p>
 </table></div>
 <p>A <strong>vote</strong> is a signed count such as &quot;five times fine, never failed, on version 1.0&quot;. The library has the code that
 signs and sends it; there is no command for it. For each version, a newer vote from the same key replaces the older
-one. The key that signed a pack cannot vote on it or report on its skills (see below).</p>
+one. The key that signed a pack cannot vote on it or report on its skills.</p>
 <p>In the score, one key is one voice, however many versions it votes on. If the pack worked on one version and failed on
 another, that is half a voice. A key can hold votes on 32 versions of a pack; one more replaces its own oldest vote.
 <code>more_versions</code> counts the versions that the answer leaves out.</p>
 <p>A <strong>warning</strong> appears when at least five keys voted on a version and the pack failed for at least half of them, while it
 worked on another version. If this holds for several versions, the warning names the newest one, and 10.0 counts as newer
-than 9.0. A vote with as many failures as successes counts as a failure. In a trial for this page, three keys reported
-success on 1.0 and five reported failure on 2.0. The score fell from 0.438 to 0.137, and the warning came with the fifth
-report. <code>--warn-k</code> changes the number five; three is the smallest. The same number holds for the consensus and for the two
+than 9.0. A vote with as many failures as successes counts as a failure. In a trial, three keys reported
+success on 1.0 and five failure on 2.0. The score fell from 0.438 to 0.137, and the warning came with the fifth
+report. <code>--warn-k</code> changes the number five; three is the smallest. It also holds for the consensus and the two
 lists below.</p>
 <p>With <code>--embodied</code>, the server also keeps a list of computers that offer to do work, and a <strong>reputation</strong> for each. It
 rises with each finished task that has a receipt in a public log and no complaint. A new computer starts at 0. Only the

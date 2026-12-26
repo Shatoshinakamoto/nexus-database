@@ -127,6 +127,9 @@ If the power fails in the middle of a line, `torn_tail` is true. The next write 
 lines stay. That is the only repair of the journal the program makes. If a finished line or the checkpoint was
 changed, `verify` stops with a message such as `journal record 1 does not match its hash`, and a part that needs the
 damaged piece refuses to answer. Then you need a copy. Any backup tool can copy the folder while nothing writes to it.
+Damage in an old line is less bad when a checkpoint already holds what it said. Tasks, skills and the other parts go on
+working. Commands that read the history, such as `nxdb body log`, stop at the damage, and `verify` reports it until
+`nxdb body trim` drops the old lines.
 
 If the newest lines are cut off and no summary holds them yet, the journal just looks shorter. To notice that as well,
 note the `head`, the hash of the newest line, on another computer. Later, give it to the check:
@@ -141,12 +144,13 @@ ends with exit code 1. Your own `head` looks different from ours, because the ti
 Use the same or a newer `nxdb` for a body that a newer one has written. A body names the features that a program must
 know to read it. A program that lacks one says `body_needs` and the name, and does not call the body damaged. So far
 there is one such name, `peer_labels`: the body holds a screen name that came in a
-[pack](sharing-between-agents.html) from another computer. An `nxdb` from before 24 December 2026 does not read this
-list. It calls such a healthy body damaged.
+[pack](sharing-between-agents.html) from another computer, or a name whose origin is lost because an older `nxdb`
+trimmed the body. An `nxdb` from before 24 December 2026 does not read this list and calls such a healthy body damaged. In
+the second case, `verify` of a program built from 24 to 26 December does so, too.
 
-In the other direction it works: this `nxdb` opens and checks the bodies of older ones. If `verify` also prints
-`values_rounded`, that many stored values hold a fraction that an `nxdb` from before 26 December 2026 wrote slightly
-wrong, in its very last digits. The body is sound.
+In the other direction it works: this `nxdb` opens and checks the bodies of older ones. If you may go back to the older
+program, keep a copy of the folder from before. If `verify` also prints `values_rounded`, that many stored values hold a
+fraction that an `nxdb` from before 26 December 2026 wrote slightly wrong, in its very last digits. The body is sound.
 
 ## A copy from an earlier moment
 

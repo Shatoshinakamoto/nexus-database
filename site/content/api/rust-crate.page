@@ -49,8 +49,8 @@ built that way, but a library follows the settings of the program that uses it. 
 
 ## The functions most programs need
 
-Nearly every function gives back a `Result`: either the answer or a reason in plain words. None of them is `async`. A
-call returns when the work is done, so an `async` program should call them on a thread of their own.
+Nearly every function gives back a `Result`: either the answer or a reason in plain words. None is `async`: a call
+returns when the work is done, so an `async` program should call them on a thread of their own.
 
 ### Open a store and ask
 
@@ -141,7 +141,9 @@ with `NxdbClient::new` refuses other addresses before it connects.
 | `lineage::kinship_folders` | Says if a merge takes two models, and if not, why | `nxdb lineage kinship` |
 | `lineage::attach_results` | Keeps test results with a merged or grown model. It checks no signature | `nxdb lineage evidence` |
 | `Body::fork_at` | Makes a new body as it was at a moment, and reports what it copied | `nxdb body fork` |
-| `Body::skill_resume` | Goes on with a skill run that a restart cut. A step that cannot be undone is not given out twice | the agent tool `skill_resume` |
+| `Body::skill_compile_with`, `body_demo::compile_to_skill` | Make a skill; `Typing` says what to do with typed text | `nxdb body skill compile` for the first |
+| `Body::skill_resume` | Goes on with a skill run that a restart cut. A step that cannot be undone is not given out twice | agent tool `skill_resume` |
+| `Body::skill_step_done` | A person says that the waiting step was done | `nxdb body skill step-done` |
 | `NxdbClient::report_gap`, `gaps`, `replay_intent`, `gap_board` | Send signed reports on gaps and single skills to `nxdb serve`, and read the lists | none |
 
 The guides on [lineage](../learn/lineage.html) and [skills](../learn/agent-tasks-and-skills.html) say what each does not
@@ -234,7 +236,7 @@ blocks.
 | [lookup](repo:crates/nxdb/src/lookup.rs)\* | Read rows and experts of a model by key |
 | [hetero](repo:crates/nxdb/src/hetero.rs)\* | Note the kind of each model part; many models in one folder |
 | [bundle](repo:crates/nxdb/src/bundle.rs)\* | A simpler form of the same idea |
-| [families](repo:crates/nxdb/src/families.rs)\* | Stored states, packed weights and adapters for special model kinds, also larger than 1 MiB |
+| [families](repo:crates/nxdb/src/families.rs)\* | Stored states, packed weights and adapters for special model kinds |
 | [imagegen](repo:crates/nxdb/src/imagegen.rs)\* | Caches and adapters for models that make images |
 | [vision](repo:crates/nxdb/src/vision.rs)\* | Store images by their hash and find similar ones |
 | [selftrain](repo:crates/nxdb/src/selftrain.rs)\* | Training examples and signed steps you can undo; it trains nothing itself |
@@ -313,7 +315,7 @@ Open `target/doc/nxdb/index.html` afterwards. Warnings about links do no harm.
 | File formats | Sealed files and the router file of a store carry the name of their format, such as `nxdb-partition-v1`. A file with an unknown name is refused, not guessed at |
 | Functions and types | Nothing is promised. At 0.1.0 a name or a parameter can change at any time, so fix the commit |
 | Texts of errors | They can change, so do not make your program depend on the wording |
-| Starred modules | The same. They have tests of their own, but no command uses them, so they have been used least |
+| Starred modules | The same. They have tests of their own, but no command uses them |
 
 The [change log](doc:docs/CHANGELOG.md) lists what was changed.
 

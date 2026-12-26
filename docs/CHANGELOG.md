@@ -2,6 +2,19 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — Public site: pages and labs follow the database code of 26 December
+
+### Added
+- A guide for engram tables (`site/content/learn/engram-tables.page`): what they are for, the commands, and what is checked when.
+
+### Changed
+- 35 guides, tutorials, examples and library pages and 12 labs of the public site were compared with the entries of 26 December
+  below and corrected. Examples: typed text in skills, runs that were cut, older copies in the warm folder, the vault without its key,
+  damaged records, snapshots of stores with tiers, waiting for a busy server, and the answers to replay reports. A second reader
+  tried the changed commands with a program built from main.
+- The roadmap page shows plan rows that are a library without a caller as "Built, not used yet". It reads the code to check this,
+  and does not count unit tests as callers ([features/site-home-and-roadmap.md](features/site-home-and-roadmap.md)).
+
 ## 2026-12-26 — Data of any size is kept, damage is always named, and a body keeps to its own names, keys and approvals
 
 ### Fixed

@@ -33,7 +33,7 @@ The agent program starts the server, not you. Most of them read a JSON file with
 ```
 
 It reads messages from standard input and answers on standard output, one on each line. It opens no network port. It
-ends when its input ends. The same by hand, with messages from a file:
+ends when its input ends. By hand, with messages from a file:
 
 ```sh
 nxdb mcp --store notes=notes < talk.jsonl
@@ -84,13 +84,13 @@ memory, lessons and files, `--allow-store-write` for your stores.
 | `--code-root DIR` | a folder with source code | off | Switches on the code tools |
 | `--code-index FILE` | the file for the index | the index is kept in memory | Keeps the index of the code in this file, made if missing. A file here that is no code index stops the start, untouched. Needs `--code-root` |
 | `--stores LIST` | names with commas between them, or `all` | none | More parts of the memory, see below. Needs `--body` |
-| `--vault-key-dir DIR` | a folder for the key | off | Lists names of stored form values, never the values. Without stored values a key is made there; with some, a missing key (`no_key`) or one that fits none of them (`wrong_key`) stops the start. Needs `--body` |
+| `--vault-key-dir DIR` | a folder for the key | off | Lists names of stored form values, never the values. Without stored values a key is made there; with some, a missing key (`no_key`), a damaged one (`bad_key`) or one that fits none of them (`wrong_key`) stops the start. Needs `--body` |
 | `--journal-root DIR` | a folder | off | File changes in this folder that can be undone, for files up to 16 MiB. Needs `--body` |
 | `--doctwin-root DIR` | a folder | off | Reads and changes single cells, keys or sections of documents in this folder. Needs `--body` |
 | `--pack-inbox DIR` | an existing folder | off | Switches on the method `nxdb/pack_import`. Needs `--body` and `--allow-write`. With `NEXUS_REQUIRE_PQ=1` in its environment the server refuses packs that carry only the older kind of signature |
 
 If a folder is missing or a value is not allowed, the server does not start and says why on the error channel. It
-names the wrong `--store` or `--lessons`:
+names the wrong `--store`, `--lessons`, `--code-root`, `--journal-root` or `--doctwin-root`:
 
 ```text title="error for a folder that is no store"
 nxdb: --store notes=missing: no nxdb store there: the folder is missing or holds no router.nxdbp
@@ -126,7 +126,7 @@ What the agent program sends:
 {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nxdb_teach","arguments":{"store":"notes","topic":"work/server","text":"x"}}}
 ```
 
-What it gets back, complete, from the `notes` store of the [first tutorial](../tutorials/quickstart-store.html), just
+What it gets back from the `notes` store of the [first tutorial](../tutorials/quickstart-store.html), just
 after it was built:
 
 ```json title="answers"
@@ -219,7 +219,8 @@ There are {{tools.body}} of them, in parts. The values that each one takes stand
 ```gen mcp set=body faculty=skills,competence
 ```
 
-`skill_resume` goes on with a run that a restart cut. The [task guide](../learn/agent-tasks-and-skills.html) shows how.
+`skill_resume` goes on with a run that a restart cut. `skill_compile` answers `typing_left_out` when text was typed on the
+way, and then needs `typing`: `include` or `skip`. The [task guide](../learn/agent-tasks-and-skills.html) explains both.
 
 **Trails**, what was used together:
 
@@ -308,10 +309,11 @@ The lesson tools have these codes of their own:
 | `lessons_unavailable` | The lessons cannot be read or written |
 
 The memory tools say what is wrong in the same way: `not_ready` for a task that is taken or waits, `proof_required`,
-`criteria_unmet`, `not_proven`, `unknown_run`, `irreversible_step`, `needs_approval` and more. `body_busy`: another
-program was writing in the memory folder for more than 5 seconds, so call again. `not_configured`: this part was not
-switched on. `refused`, `internal` and `io` stand for a fault inside, whose details go to nobody. When
-`nxdb/pack_import` refuses a pack, the result is `{"error": ...}` with a code.
+`criteria_unmet`, `not_proven`, `typing_left_out`, `unknown_run`, `skill_changed`, `irreversible_step`,
+`needs_approval` and more. `run_moved`: another server went on with this skill run. `body_busy`: another program wrote in
+the memory folder for more than 5 seconds; call again. `not_configured`: this part was not switched on. `refused`,
+`internal` and `io` stand for a fault inside, whose details go to nobody. When `nxdb/pack_import` refuses a pack, the
+result is `{"error": ...}` with a code.
 
 ## Sizes and limits
 
@@ -325,7 +327,7 @@ switched on. `refused`, `internal` and `io` stand for a fault inside, whose deta
 ## The log
 
 Refused calls, changes to stores, and packs that were taken or refused are written as JSON lines to the error channel
-(*standard error*), one line for each. The text that was taught is not in it:
+(*standard error*). The text that was taught is not in it:
 
 ```json title="two log lines"
 {"code":"unknown_tool","event":"nxdb_mcp_tool_refused","tool":"nxdb_teach","ts_ms":1797955539633}
@@ -346,12 +348,12 @@ Refused calls, changes to stores, and packs that were taken or refused are writt
   what you can read.
 - It cannot tell whether a taught text is true, or whether it was written to mislead a model. The tool descriptions say
   that texts are data and not instructions; whether a model keeps to that is up to the model.
-- It does not ask a person before a change. Many agent programs can do that before each use of a tool.
+- It does not ask a person before a change. Many agent programs can.
 - Only one program at a time can write in a memory folder. The server holds it only while a tool runs, so you can use
   the `nxdb body` commands beside it.
 - It speaks over standard input and output only. For other computers there is [`nxdb serve`](http.html), which is not
   MCP.
-- It offers tools only. The other parts of MCP, *resources* and *prompts*, are missing.
+- It offers tools only, no *resources* and no *prompts*.
 :::
 
 :::code Where this lives in the code

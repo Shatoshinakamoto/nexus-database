@@ -166,19 +166,22 @@ is missing from answers until you bring the files back. If `nxdb store query` pi
 nxdb store tiers notes move --to hot --all --wear-ledger wear.json
 ```
 
-`nxdb store tiers notes verify` checks the copies in both folders and ends with exit code 1 when one is damaged.
+`nxdb store tiers notes verify` checks the copies in both folders. It ends with exit code 1 when one is damaged, and also
+when a file in the store folder is damaged while a warm copy of it still exists.
 
 If a file could not be moved, for example because its copy is damaged, the command ends with exit code 1. Do not delete
 an archive before it ends without an error.
 :::
 
-**Forgetting a text.** `nxdb store forget` also deletes the older copy of the file in the warm folder. If it cannot, the
-answer names `warm` under `text_may_remain_in`. A sealed archive that was made while the text was still there keeps it.
-The answer then names the archive, and the program prints the steps that remove the text. While the file that holds the
-text lies in the archive itself, `forget` refuses and prints the command that brings the file back first.
+**Forgetting a text.** `nxdb store forget` also deletes the older copy of the file in the warm folder. If it cannot, or if
+this store did not put the copy there, the answer names `warm` under `text_may_remain_in`. A sealed archive that was made
+while the text was still there keeps it. The answer then names the archive, and the program prints the steps that remove
+the text. While the file that holds the text lies in the archive itself, `forget` refuses and prints the command that
+brings the file back first.
 
 **Adding a text.** `nxdb store teach`, `import` and `research-remember` refuse in the same way when the file of that topic is
-in the archive. `nxdb store compact` needs all files in the store folder, so it refuses as long as one is warm or archived.
+in the archive. `nxdb store compact` and `nxdb snapshot create` need all files in the store folder, so they refuse as long as
+one is warm or archived.
 
 **Copying or moving a store.** The warm and the archive folder belong to one store. A plain copy of the store folder
 can read them but never changes or deletes anything there. If you moved the store itself to another folder, or if an
@@ -189,10 +192,29 @@ Until then nothing is moved to the two folders, and older copies in them stay, a
 nxdb store tiers notes claim
 ```
 
-`verify` lists older copies in the warm folder: under `outdated_warm` those that the store still knows, and under
-`unlisted_warm` those that it had lost track of. `claim` lists the second kind, too. The next `apply` deletes each one
-whose file is in the store folder. If you moved a store with an `nxdb` from before 26 December 2026 and then forgot a
-text, run `claim`, `apply` and `verify` once: such a copy could stay there without a word.
+**Older copies in the warm folder.** `verify` lists them under `outdated_warm`: copies that this store made itself and no
+longer needs. The next `apply` deletes each one, but only after the file in the store folder passed a full check. If that
+file is damaged, the copy stays, `apply` lists it under `kept_copies` and ends with exit code 1. Then compare the two files
+with `nxdb ls`. If both show the same `root`, put the copy into the `parts` folder. If not, the copy is older than your last
+change, and the store does not open with it in `parts`. Take the file from a backup instead.
+
+**Files that the store does not use.** `verify`, `claim`, `apply` and `move` list them under `unlisted_warm`. Nothing deletes
+them by itself, because only you know which of these two cases it is:
+
+- You put back an older backup of the store. Then these files are newer than the store and may be the only copy. Keep
+  them, and put back the state of the store that belongs to them. So back up all three folders together.
+- You moved the store with an `nxdb` from before 26 December 2026. Then they are old copies and can hold a text that you
+  have forgotten since. Run `claim`, look at the list, remove the files, and check once more:
+
+```sh
+nxdb store tiers notes apply --dry-run --remove-unlisted
+nxdb store tiers notes apply --remove-unlisted --wear-ledger wear.json
+nxdb store tiers notes verify
+```
+
+What was deleted stands under `removed_unlisted`, except a file that the same run replaced with a new copy. A file stays
+when its partition is not whole in the store folder; if that one lies in an archive, bring it back first. `verify` also
+lists archives of another state of the store, under `unlisted_archives`. The program never changes or deletes those.
 
 ```gen measured head="Moving 60 files of a store|Result"
 Files moved from hot to warm | 37 of 60, so the fast drive held 62 % fewer bytes || 37 of 60 ;; -62 % || docs/research/nxdb56-tiers.md
@@ -208,8 +230,9 @@ not the speed of a slower drive.
 - `nxdb probe-write` only creates a new file, never writes over one, and removes it also after an error (CWE-59).
 - A move copies the file, checks every block and the hash over all of them, and only then removes the old one. A copy
   that does not fit its hash is refused.
-- A store changes or deletes files in a warm or archive folder only if the note in that folder names it as the owner
-  (CWE-459).
+- A store changes or deletes files in a warm or archive folder only if the note in that folder names it as the owner. A
+  warm file that this store did not put there is deleted only with `--remove-unlisted` (CWE-459).
+- `apply` and `move` delete a warm copy only after the file in the store folder passed a full check (CWE-354).
 :::
 
 :::honest What it does not do
@@ -224,7 +247,7 @@ not the speed of a slower drive.
   writes the rest when its input ends; only when it is killed, up to 63 questions are lost.
 - On Windows, moving files worked and the answers stayed the same. Hot and warm were equally fast there, because the
   files were still in memory. A test with empty memory is open. Forgetting a text with these folders, copying or
-  moving such a store, and `--count-uses` were tried on Linux only for this page.
+  moving such a store, putting back a backup, `--remove-unlisted` and `--count-uses` were tried on Linux only for this page.
 :::
 
 :::code Where this lives in the code

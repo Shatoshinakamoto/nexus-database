@@ -196,9 +196,9 @@ All of this ran on a Linux computer with 4 cores and the files already in memory
   log can hide an edit completely. Keep a copy of the log on another machine if that matters to you.
 - *Forget* changes the live file of this store and deletes an older copy in the store's own
   [warm folder](storage-physics.html). A sealed archive is never changed. The answer lists under `text_may_remain_in`
-  each archive, and a warm copy that could not be deleted, and the program prints what to do about them. Backups, other
-  stores, snapshots and copies are not reached and not listed. A drive may also keep old blocks for a while. The log
-  keeps the hash and the topic of the forgotten text.
+  each archive, and `warm` when a copy there could not be deleted or was not put there by this store. The program prints
+  what to do about them. Backups, other stores, snapshots and copies are not reached and not listed. A drive may also
+  keep old blocks for a while. The log keeps the hash and the topic of the forgotten text.
 - `nxdb store history` gives numbers, not old texts. Texts that were in the store when it was built are not counted as
   learned.
 - `nxdb serve` and `nxdb mcp` see an edit by another program at the next question. A Rust program of your own that keeps a

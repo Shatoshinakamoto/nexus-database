@@ -185,7 +185,7 @@ nxdb snapshot query http://127.0.0.1:8457 cache "shop server" --trust PUBLIC-KEY
 
 After the two index files it fetched one of the four files with notes, the one it needed. What it has fetched stays in
 the folder `cache` for the next question. If a server is busy, `query` and `pull` say so on the screen, wait and ask
-again. They stop with an error if one request would have to wait more than 75 seconds in all.
+again. For one request they do this for at most 75 seconds, then they stop with an error.
 
 Stop this server with Ctrl+C, too. It asks for no token, so every program on this computer could read the copy. The
 [list of web addresses](../api/http.html) shows how to give each reader a token.

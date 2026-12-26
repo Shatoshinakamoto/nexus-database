@@ -135,7 +135,7 @@ again:</p>
   <span class="hljs-attr">&quot;query&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;matches&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;snippet&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span> <span class="hljs-punctuation">}</span> <span class="hljs-punctuation">]</span> <span class="hljs-punctuation">}</span> <span class="hljs-punctuation">}</span></code></pre></div>
 <p>After the two index files it fetched one of the four files with notes, the one it needed. What it has fetched stays in
 the folder <code>cache</code> for the next question. If a server is busy, <code>query</code> and <code>pull</code> say so on the screen, wait and ask
-again. They stop with an error if one request would have to wait more than 75 seconds in all.</p>
+again. For one request they do this for at most 75 seconds, then they stop with an error.</p>
 <p>Stop this server with Ctrl+C, too. It asks for no token, so every program on this computer could read the copy. The
 <a href="../api/http.html">list of web addresses</a> shows how to give each reader a token.</p>
 </div></section>

@@ -24,8 +24,8 @@ grep -rhE '^\s*#\[ignore' crates/nxdb | wc -l
 ```
 
 ```text title="answer on 26 December 2026"
-634
-227
+643
+235
 3
 ```
 
