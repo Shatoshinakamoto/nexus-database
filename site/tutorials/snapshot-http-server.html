@@ -40,7 +40,7 @@
 <p class="crumbs"><a href="../tutorials/index.html">Tutorials</a><span class="sep">/</span><span>Serve a store over HTTP</span></p>
 <article class="content prose">
 <h1 id="serve-a-store-over-http">Serve a store over HTTP</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Every command was run on one Linux computer in this order with the answers shown, the part with a certificate too. A run between two computers or on Windows is not recorded.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-serve-snapshot.html">See it move: NXDB-57 · Read-Only Snapshot Server &amp; Byte-Range Client</a><a class="pill" href="../reference/features/network-server.html">Full document: NXDB network server</a><a class="pill" href="../reference/features/snapshot-sharing.html">Full document: Snapshot sharing: read-only stores, remote range mirrors, pulls</a><a class="pill" href="../reference/commands/nxdb-snapshot.html">Full document: nxdb snapshot</a></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Every command was run on one Linux computer in this order with the answers shown, the part with a certificate too. A run between two computers or on Windows is not recorded.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-serve-snapshot.html">See it move: Reading a shared store piece by piece, with checks</a><a class="pill" href="../reference/features/network-server.html">Full document: NXDB network server</a><a class="pill" href="../reference/features/snapshot-sharing.html">Full document: Snapshot sharing: read-only stores, remote range mirrors, pulls</a><a class="pill" href="../reference/commands/nxdb-snapshot.html">Full document: nxdb snapshot</a></p></div>
 
 <p>There are two ways to share a store. You keep it and answer questions, or you hand out a copy. Here you do both on one
 computer. You need the <code>nxdb</code> program; the <a href="index.html">tutorials page</a> shows how to build it. You also need <code>curl</code> and
@@ -60,10 +60,10 @@ is turned away. It works like a key that fits only this door, so keep it like on
 nxdb store build corpus.jsonl notes
 openssl rand -hex 32 &gt; token.txt
 <span class="hljs-built_in">printf</span> <span class="hljs-string">&#x27;Authorization: Bearer %s\n&#x27;</span> <span class="hljs-string">&quot;<span class="hljs-subst">$(cat token.txt)</span>&quot;</span> &gt; header.txt</code></pre></div>
-<p><code>umask 077</code> means that only you can read the files you make in this window. <code>openssl rand</code> takes the token from the random
-source of your computer; do not think one up yourself. <code>header.txt</code> holds the line that goes with each question. Neither
-file belongs in a mail or in a repository. Without <code>openssl</code>, <code>nxdb snapshot new-token</code> prints a token that is just as
-random.</p>
+<p><code>umask 077</code> means that only you can read the files you make in this window. <code>openssl rand</code> takes the token from the
+random source of your computer; do not think one up yourself. <code>header.txt</code> holds the line that goes with each question.
+Neither file belongs in a mail or in a repository. Without <code>openssl</code>, <code>nxdb snapshot new-token</code> prints a token that is
+just as random.</p>
 </div></section>
 <section class="step" id="step-2" data-step="2"><h3 class="step-title"><span class="step-num">2</span>Start the server<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">NXDB_SERVE_TOKEN=<span class="hljs-string">&quot;<span class="hljs-subst">$(cat token.txt)</span>&quot;</span> nxdb serve notes</code></pre></div>
@@ -106,7 +106,8 @@ token and the result, but not the question. <code>/health</code> is not written 
 nxdb snapshot create notes shared --label notes-2026-12 --key-dir keys</code></pre></div>
 <div class="code" data-lang="json" data-title="answer of the first command, shortened"><div class="code-title">answer of the first command, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;created&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;public_key&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;d8e27d8a...&quot;</span> <span class="hljs-punctuation">}</span></code></pre></div>
 <p>The folder <code>keys</code> holds your private key and stays with you. The <em>public key</em> is the long word in the answer. Everyone
-may see it; it lets others check your signature. The folder <code>shared</code> is what you give away. The server's log is not in it.</p>
+may see it; it lets others check your signature. The folder <code>shared</code> is what you give away. The server's log is not in
+it.</p>
 </div></section>
 <section class="step" id="step-6" data-step="6"><h3 class="step-title"><span class="step-num">6</span>Take the copy over and check it<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
 <p>Now you are the receiver. Put the whole public key in place of <code>PUBLIC-KEY-HERE</code>:</p>
@@ -145,7 +146,8 @@ NXDB_SERVE_TOKEN=<span class="hljs-string">&quot;<span class="hljs-subst">$(cat 
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl --cacert cert.pem -H @header.txt <span class="hljs-string">&quot;https://127.0.0.1:18932/v1/snapshot/query?q=shop+server&quot;</span></code></pre></div>
 <p>The answer is the same as before. For a real second computer three things change. In the certificate stands the name or
 address under which the others reach yours. After <code>--addr</code> stands your address in the network. And the others get
-<code>cert.pem</code>, but never <code>key.pem</code>. Stop the server with Ctrl+C when you are done.</p>
+<code>cert.pem</code>, but never <code>key.pem</code>. On such an address the server also insists on a token of at least 16 characters; the one
+from step 1 is long enough. Stop the server with Ctrl+C when you are done.</p>
 </div></section>
 <aside class="callout honest"><p class="callout-title">What this tutorial leaves out</p><div class="callout-body">
 <ul>
@@ -177,8 +179,8 @@ yourself.</li>
     <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
-    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

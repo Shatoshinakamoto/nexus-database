@@ -32,7 +32,8 @@ the download.
 ## Help
 
 `nxdb help` prints every command. `--help` or `-h` anywhere on a line does the same and nothing else: the command on
-that line is not run.
+that line is not run. After a mistake in the options you see only the lines of the command you typed, as shown under
+[errors](#errors-and-exit-codes).
 
 ```gen cli prefix="nxdb help"
 ```
@@ -55,7 +56,7 @@ How to read a line of the help:
 
 Almost every command prints JSON on *standard output*, the normal text channel of a program. JSON is text
 with names and values that nearly every language can read. This example uses the store called `notes` from the
-[first tutorial](../tutorials/quickstart-store.html):
+[first tutorial](../tutorials/quickstart-store.html), just after it was built:
 
 ```sh
 nxdb store stats notes
@@ -94,7 +95,7 @@ JSON. When the program ends it also returns a number, the *exit code*, which scr
 |---|---|---|
 | 0 | Done | The answer above |
 | 1 | The command was understood but could not be done, or a check failed | `nxdb store stats nope`, a folder that does not exist |
-| 2 | The line was not understood, for example an unknown command or a missing value | `nxdb store stats`, without a folder |
+| 2 | The line was not understood, for example an unknown command, an unknown option or a missing value | `nxdb store stats`, without a folder |
 
 ```sh
 nxdb store stats nope
@@ -112,20 +113,46 @@ nxdb store stats
 nxdb: store stats needs a store folder
 ```
 
-After most errors of the second kind the whole help text follows. Some checks print their full report first and then end
-with exit code 1 when the report is bad: `nxdb store log`, `nxdb db verify`, `nxdb snapshot verify` and
-`nxdb serve-audit verify` do that.
+Here the whole help text follows. For a mistake in the options only the lines of that command follow. `nxdb` compares the
+line with the options of the command before it reads or writes anything, so a mistyped option does not get lost in
+silence. Only `nxdb body fork` does not have this check yet. An example:
+
+```sh
+nxdb store stats notes --k 3
+```
+
+```text title="answer on standard error, exit code 2"
+nxdb: this command has no option --k
+usage:
+  nxdb store stats <store-dir>
+  (all commands: nxdb help)
+```
+
+| Mistake | What `nxdb` says |
+|---|---|
+| An option without its value | `--k needs a value` |
+| The same option twice, where only one can count | `--k can be given only once` |
+| `--k=1` | `write --k and its value as two words, with a space instead of the =` |
+| A word too many | `word 4 after nxdb is one too many: files, folders and texts come before the options, and a text with spaces needs quotes` |
+| An option that does nothing alone | `--enforce-wear does nothing without --wear-ledger` |
+
+Some commands print their full report first and then end with exit code 1 when the report is bad: `nxdb store log` and
+`history`, `nxdb db verify` and `log`, `nxdb snapshot verify`, `nxdb serve-audit verify`, `nxdb branch merge` when both
+sides changed the same thing, and `nxdb store tiers` with `move` when a move was refused. A check that leaves something
+out says so in its answer, in a list called `not_checked`. For example, `nxdb verify` without `--sig` names there who
+made the file.
 
 ## Options that many commands share
 
 | Option | What it does | Commands |
 |---|---|---|
-| `--wear-ledger FILE` | Notes in this file how many bytes the job writes, so you can see what a drive gets each day. See the [wear guide](../learn/wear-budgets.html) | `nxdb pack`, import and export of `nxdb gguf`, `nxdb convert` and `nxdb model`, `nxdb store build`, `nxdb store slice`, `nxdb probe-write`. For now leave it away with commands that change an existing store |
+| `--wear-ledger FILE` | Notes in this file how many bytes the job writes, so you can see what a drive gets each day. See the [wear guide](../learn/wear-budgets.html) | `nxdb pack`, import and export of `nxdb gguf`, `nxdb convert` and `nxdb model`, `nxdb store build`, `nxdb store slice`, `nxdb probe-write`. For now leave it away with `nxdb store teach`, `forget`, `import`, `compact` and `research-remember`: they stop when they get it |
 | `--enforce-wear` | Together with `--wear-ledger`: refuses the job when it would go over the daily budget | The same commands |
 | `--wear-ledger FILE` for storage tiers | The same file. A move over the daily budget is always refused | `nxdb store tiers` with `apply` or `move` (needed, unless you use `--dry-run`) and `attach` |
 | `--sketch-ram-mb N` | The most memory the router's [sketches](#make-the-routers-sketches-faster) may take, in MiB | Commands that search a store |
 | `--cache-mb N` | Memory in MiB for files that were already read and checked. Useful when many questions follow each other | `nxdb store query`, `nxdb store batch`, `nxdb store concurrency`, `nxdb mcp` |
-| `--trust HEX`, `--trust-file FILE` | The public keys you accept, on the line or one per line in a file | Commands that check a signature. `nxdb snapshot` takes only `--trust` |
+| `--trust HEX`, `--trust-file FILE` | The public keys you accept, on the line or one per line in a file | Commands that check a signature. `nxdb verify` takes them only together with `--sig` |
+| `--trust HEX`, `--pin-root HEX` | The public keys you accept, or the exact fingerprint of the one copy you want | `nxdb snapshot` with `verify`, `pull` or `query` |
 
 `--sliced MODE` chooses how the router reads its sketches, if you made the faster form with `nxdb store slice`:
 
@@ -143,11 +170,11 @@ not stand in the command line, where other users of the computer could read them
 
 | Name | Read by | Meaning |
 |---|---|---|
-| `NXDB_SERVE_TOKEN` | `nxdb serve`, `nxdb serve-tenants check` | The secret word a client must send. Without a token `nxdb serve` does not start |
+| `NXDB_SERVE_TOKEN` | `nxdb serve`, `nxdb serve-tenants check` | The secret word a client must send. Without a token `nxdb serve` does not start. On an address that other computers can reach, this token and the next one need at least 16 characters |
 | `NXDB_SERVE_READER_TOKEN` | `nxdb serve`, `nxdb serve-tenants check` | Optional second token that may only read. It must differ from the first |
 | `NXDB_SNAPSHOT_TOKEN` | `nxdb snapshot pull`, `nxdb snapshot query` | The token for a snapshot server that asks for one |
 | `NXDB_PULL_TOKEN` | `nxdb replica pull-packs` | The token of the server that packs are copied from |
-| `NEXUS_REQUIRE_PQ` | `nxdb body pack verify`, `nxdb body pack import`, `nxdb serve`, `nxdb replica pull-packs` | Any value except empty, `0`, `false`, `no` or `off`: refuse packs that carry only the older kind of signature |
+| `NEXUS_REQUIRE_PQ` | `nxdb body pack verify`, `nxdb body pack import`, `nxdb serve`, `nxdb replica pull-packs`, `nxdb mcp` with `--pack-inbox` | Any value except empty, `0`, `false`, `no` or `off`: refuse packs that carry only the older kind of signature |
 | `NEXUS_DOCCONV_BIN` | `nxdb store import` | Full path of the document converter `nexus-docconv`. Without it the program looks next to `nxdb` |
 | `CREDENTIALS_DIRECTORY` | `nxdb body vault`, `nxdb mcp` with `--vault-key-dir` | Set by systemd on Linux. The vault key is looked for there first |
 | `SystemRoot` | `nxdb store import` on Windows | Set by Windows and handed on to the converter |
@@ -269,8 +296,11 @@ The [model guide](../learn/model-schema.html) and the [tutorial](../tutorials/im
 ```gen cli prefix="nxdb convert,nxdb nxm"
 ```
 
-`nxdb lineage` makes a new model by mixing or stacking existing ones and writes down where each part came from. See the
-[lineage guide](../learn/lineage.html).
+`nxdb lineage` makes a new model by mixing or stacking existing ones and writes down where each part came from.
+`merge --recipe-only` keeps only the recipe of a mix, a small file without weights. While it works, it needs room for the
+whole mix. `materialize` works the mix out again from the same sources and refuses when the result is another one.
+`kinship` measures how close two models are before you mix them. See the [lineage guide](../learn/lineage.html) for
+examples.
 
 ```gen cli prefix="nxdb lineage"
 ```
@@ -316,6 +346,15 @@ See why a task went as it did, and what the body knew at an earlier time:
 ```gen cli prefix="nxdb body explain,nxdb body history,nxdb body log"
 ```
 
+One command is missing in the help text. It makes a new body that holds only what was written up to a moment:
+
+```text
+nxdb body fork <body-dir> <new-body-dir> --at MOMENT
+```
+
+It prints the time, the new folder and its status. The new folder must be empty or not exist, and a body that was
+shortened with `nxdb body trim` cannot be copied this way. The [guide](../learn/embodied-faculties.html) has an example.
+
 ## An index of source code
 
 The index lists functions and where they are used, so that an agent reads or replaces one function instead of a whole
@@ -347,19 +386,13 @@ changed partition files or packs from one folder or server to another. See the
 
 `nxdb guards` checks and tries a file of rules, `nxdb topic-guard` keeps simple word lists, and `nxdb safeguards` looks
 for signs that a model's safety training was removed. The [guard guide](../learn/safety-guards.html) and the
-[report guide](../learn/safeguard-reports.html) say what each can and cannot see. The last line of the second block is
-about the option `--wear-ledger`, explained above.
+[report guide](../learn/safeguard-reports.html) say what each can and cannot see. The last three lines of the second
+block belong to no single command: they are about `--wear-ledger`, explained above, and about refused options.
 
 ```gen cli prefix="nxdb guards"
 ```
 
-```gen cli prefix="nxdb topic-guard define,nxdb topic-guard eval,nxdb topic-guard list"
-```
-
-A word list can also be switched off, for good or for some hours, and on again:
-
-```text
-nxdb topic-guard toggle <guards.json> <topic-id> (--enable | --disable [--for-hours N])
+```gen cli prefix="nxdb topic-guard"
 ```
 
 ```gen cli prefix="nxdb safeguards"
@@ -392,8 +425,8 @@ How much you write to a drive, and how much you allow per day:
 
 ## Measure
 
-These commands produce some of the figures on the [benchmarks page](../benchmarks/index.html). `nxdb store edit-bench` changes
-the store, so give it a copy.
+These commands produce some of the figures on the [benchmarks page](../benchmarks/index.html). `nxdb store edit-bench`
+changes the store, so give it a copy.
 
 ```gen cli prefix="nxdb compose-bench,nxdb route-bench,nxdb route-calib,nxdb store concurrency,nxdb store edit-bench"
 ```
@@ -407,11 +440,12 @@ in the form of the older category database of NEXUS Engine, and searches such a 
 ```
 
 :::honest What to know before you rely on it
-- The help text is one long list. There is no help for a single command yet; this page and the guides fill that gap.
+- The help text is one long list. `--help` after a command prints all of it, not only that command; this page and the
+  guides fill that gap.
 - A command in this list exists and runs. It does not mean that it was measured or tried on every system. Each guide
   says what was tested, and the [tests page](../test-history/index.html) says how.
 - Read the JSON, not only the exit code. `"blocked": true` from `nxdb topic-guard eval` is a normal answer with exit code
-  0, and `nxdb store tiers` with `verify` lists damaged files under `errors`.
-- Check the spelling of options. Most commands say nothing about an option they do not know.
+  0. `nxdb store tiers` ends with 0 as well when `verify` lists damaged files under `errors`, and when `apply` counts
+  moves under `refused`.
 - There is no version command.
 :::

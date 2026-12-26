@@ -122,6 +122,40 @@ lines stay. That is the only repair of the journal the program makes. If a finis
 changed, `verify` stops with a message such as `journal record 1 does not match its hash`, and a part that needs the
 damaged piece refuses to answer. Then you need a copy. Any backup tool can copy the folder while nothing writes to it.
 
+Use the same or a newer `nxdb` for a body that a newer one has written. An older program does not open what it does not
+know, and it may call a healthy body damaged. A body can carry a list of the features a program must know. `nxdb` reads
+this list when it opens the body and names the first feature that it lacks. So far no command writes an entry into it.
+
+There is one known false alarm in the other direction. If an `nxdb` from before 24 December 2026 imported a
+[pack](sharing-between-agents.html) with screen names and folded the body, today's `verify` says
+`the body checkpoint does not equal a replay of the journal`, although nothing is damaged. The body still opens and
+works, and the older program still verifies it.
+
+## A copy from an earlier moment
+
+Say you turn a chat with the agent back by ten minutes. The body would still say that the later tasks are done. `fork`
+makes a new body that holds only what was written up to a moment:
+
+```sh
+nxdb body log my-agent
+nxdb body fork my-agent earlier --at MOMENT
+nxdb body task checklist earlier
+```
+
+`log` lists the lines of the journal with their time `t`, the oldest first. It stops after 100 lines; `--limit` and
+`--from` show others. For `MOMENT` we took the `t` of the second line, so the copy knows two of the three tasks. A time
+in UTC such as `2026-12-26T13:04:41Z` works too.
+
+```text title="answer to the last command"
+○ Send the monthly bill
+  ○ Write the bill as a PDF
+```
+
+From then on the two folders go their own ways, and the first one stays as it was. The copy takes the lines of the
+journal up to that moment, also sealed secrets, which open with the same key. The files with earlier versions of what
+the agent changed stay behind. So take back a change to a file with the first body and not with the copy. The new folder
+must be empty or not exist, and after `nxdb body trim` a fork is not possible. There is no MCP tool for it.
+
 ## Give it to an agent
 
 ```sh

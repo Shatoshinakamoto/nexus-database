@@ -186,6 +186,8 @@ question, so there is nothing to give to a model.
 - No model took part here, and none in the recorded studies.
 - The check knows words, not truth. A source is no proof that a number or a "not" is right.
 - A true sentence in very different words is marked as not found.
+- The search for passages also finds other forms of an English word: a question about "filters" finds "filter". The check
+  of an answer does not do that. It wants the word in the form that the passage has.
 - If the handbook is wrong, the cited answer is wrong too.
 - `nxdb mcp` and `nxdb serve`, the ways in for agents and other programs, do not offer the notebook.
 :::

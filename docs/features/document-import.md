@@ -36,7 +36,7 @@ flowchart LR
 * **One edit**: every part goes through `teach_many`; each changed partition is written once, the log synced once
   and the edits file committed once. The result equals teaching the parts one by one.
 * **Re-import fast path** (`imports.nxdbp`, layout in
-  [files/nxdb-store-edits.md](../files/nxdb-store-edits.md#importsnxdbp)): after a committed import the record
+  [files/nxdb-store-edits.md](../files/nxdb-store-edits.md#importsnxdbp-nxdb-imports-v1-nxdb-38b)): after a committed import the record
   `key -> (topic, name, ids, added ids, parts, truncated)` is saved, bound to the router root, at most 10,000
   records (oldest dropped). The key is SHA-256 over length-prefixed fields: topic, citation name, part size, format
   label, converter identity (`text` for files read directly; else the converter's path, size and modification

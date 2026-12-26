@@ -77,10 +77,14 @@ nxdb <span class="hljs-built_in">cat</span> recipes.nxdbp notes/bread --offset 4
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify recipes.nxdbp</code></pre></div>
 <div class="code" data-lang="json" data-title="answer, root shortened"><div class="code-title">answer, root shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
   <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">200071</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;not_checked&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span> <span class="hljs-string">&quot;who made it: pass --sig FILE --trust HEX&quot;</span> <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;ok&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;f503c864...&quot;</span><span class="hljs-punctuation">,</span>
-  <span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span>
+  <span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;signature_checked&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span>
 <span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>ok</code> means that every block fits its hash. The two other lines say what that does not tell: who made the file. For that
+you need <a href="integrity-and-signatures.html">a signature</a>.</p>
 <p>We changed one character of the text inside the file and asked again. Both <code>nxdb verify</code> and <code>nxdb cat</code> refused:</p>
 <div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: integrity check failed: segment chunk 0 does not match its hash</code></pre></div>
 <h2 id="what-is-in-the-file">What is in the file</h2>
@@ -149,12 +153,17 @@ faster drive.</p>
 <tr>
 <td>Cache of parsed files, for word search</td>
 <td>off</td>
-<td><code>--cache-mb</code> with <code>nxdb store query</code>, <code>nxdb store batch</code> and <code>nxdb mcp</code></td>
+<td><code>--cache-mb</code> with <code>nxdb store query</code>, <code>nxdb store batch</code>, <code>nxdb store concurrency</code> and <code>nxdb mcp</code></td>
 </tr>
 <tr>
 <td>Reading through a memory map</td>
 <td>library code, no command</td>
 <td><code>VerifiedMap</code> in Rust</td>
+</tr>
+<tr>
+<td>Reading single rows of a number table</td>
+<td>for model folders</td>
+<td><code>nxdb model row</code>, see <a href="model-schema.html">A model as records</a></td>
 </tr>
 </tbody>
 </table></div>
@@ -170,7 +179,7 @@ faster drive.</p>
 <aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
 <ul>
 <li>A hash shows that content changed. It does not show who made the file, and a person who changes a file can also compute
-new hashes. For that you need <a href="integrity-and-signatures.html">a signature</a>.</li>
+new hashes. <code>nxdb verify</code> says so in its answer.</li>
 <li>The check covers the list and every block. The empty space between segments is never read and not checked.</li>
 <li><code>nxdb cat</code> checks block by block. If a later block is damaged, it ends with an error, but the good ones before it were
 already written. With <code>--out</code>, delete that unfinished file.</li>
@@ -202,8 +211,8 @@ already written. With <code>--out</code>, delete that unfinished file.</li>
     <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
-    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

@@ -84,8 +84,10 @@ no page was swapped on the way. The first is <code>nxdb serve</code>, the second
 </tbody>
 </table></div>
 <h2 id="the-help-desk-nxdb-serve">The help desk: nxdb serve</h2>
-<p>The server does not start without a token, a long secret word that every request must show. Make a long random one. It is
-read from the environment, so other users of the computer do not see it in the list of programs. <code>corpus.jsonl</code> is the
+<p>The server does not start without a token, a long secret word that every request must show. Make a long random one, for
+example with <code>openssl rand -hex 32</code>. As soon as other computers can reach the server, a token of fewer than 16 characters
+is refused; on your own computer it only gives a warning. The token is read from the environment, so other users of the
+computer do not see it in the list of programs. <code>corpus.jsonl</code> is the
 file from the <a href="../tutorials/quickstart-store.html">first tutorial</a>; start in a new folder:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build corpus.jsonl notes
 <span class="hljs-built_in">export</span> NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
@@ -115,9 +117,9 @@ every group's folder must lie outside the store of the server. Check the file be
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve-tenants check tenants.json notes
 nxdb serve notes --tenants tenants.json</code></pre></div>
 <p>A tenant's token opens only its own folder, whatever the request says.</p>
-<p><strong>Who asked when.</strong> Every request with a token, and every one refused for a missing or wrong token, gets a line in
-<code>audit.jsonl</code> in the store folder: time, path, role and result, but not the question. The lines form a chain
-of hashes:</p>
+<p><strong>Who asked when.</strong> Every request with a token, and every one that was refused, gets a line in <code>audit.jsonl</code> in the store
+folder: time, path, role and result, but not the question. That includes broken or too large requests, and connections
+turned away because the server was full (counted, one line per 10 seconds at most). The lines form a chain of hashes:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve-audit verify notes/audit.jsonl</code></pre></div>
 <div class="code" data-lang="json" data-title="answer after one question, shortened"><div class="code-title">answer after one question, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;lines&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;head&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;64b13420...&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;broken_at&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span></code></pre></div>
 <div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs#L67"><code>DEFAULT_MAX_CONNS</code></a></td><td><code>64</code></td><td>Default cap on connections handled at once (each has its own thread).</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs#L69"><code>MAX_CONNS_CEILING</code></a></td><td><code>4096</code></td><td>Hard ceiling for <code>max_conns</code> (operator flag), so a typo cannot ask for unbounded threads (CWE-400).</td></tr></tbody></table></div>
@@ -132,7 +134,9 @@ like. It is signed, not encrypted: everyone who gets the folder can read it. The
 public key in place of the last word:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot pull shared copy --trust PUBLIC-KEY-HERE
 nxdb compose copy <span class="hljs-string">&quot;How long do I bake the bread?&quot;</span> --budget 200 --render</code></pre></div>
-<p><code>pull</code> checks the signature and every file, and then you ask <code>copy</code> like any other store. To teach or forget in it, run
+<p><code>pull</code> checks the signature and every file, and then you ask <code>copy</code> like any other store. To check a copy without taking it
+over, use <code>nxdb snapshot verify shared --trust PUBLIC-KEY-HERE</code>. Without the key it still compares every file, and says
+under <code>not_checked</code> that nobody looked at who made it. To teach or forget in it, run
 <code>nxdb store index-ids copy</code> once. After such a change it no longer matches the signed list. In another copy we changed
 one character and pulled again:</p>
 <div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: parts/p000001.nxdbp: bytes differ from the snapshot manifest; refused</code></pre></div>
@@ -151,7 +155,8 @@ nxdb store build corpus.jsonl home/stores/notes
 nxdb db commit home --add notes=stores/notes
 nxdb db verify home --full</code></pre></div>
 <p><code>verify</code> names files that are missing, changed or not on the list. Keep <code>--full</code>: it reads all contents. Without it the
-check is faster, but a damaged byte inside a file can stay unseen. After a wanted change, commit again. <code>nxdb db log home</code>
+check is faster, but a damaged byte inside a file can stay unseen. The answer then says under <code>not_checked</code> how many
+files were not read. After a wanted change, commit again. <code>nxdb db log home</code>
 shows the chain of lists. Old lists stay, old files do not: this is a check, not a backup.</p>
 <p><code>nxdb replica catalog</code> and <code>nxdb replica sync</code> copy the partition files that lie directly in one folder to another one. A
 store keeps its texts in a sub-folder, so for a store use <code>nxdb snapshot</code>.</p>
@@ -162,6 +167,9 @@ store keeps its texts in a sub-folder, so for a store use <code>nxdb snapshot</c
 <li><code>nxdb snapshot pull</code> and <code>query</code> refuse to run without a key you trust or an exact hash (<code>--pin-root</code>) (CWE-347).</li>
 <li><code>nxdb serve</code> has limits for connections, request size and time (CWE-400). A tenant's folder comes from its token, never
 from the request (CWE-639).</li>
+<li>On Linux and macOS a tenants file or a <code>--users</code> file that other accounts can change is refused. <code>nxdb serve</code> warns when
+every account can read the key of the certificate (CWE-732).</li>
+<li>A mistyped option stops the command, so <code>--tenant</code> in place of <code>--tenants</code> cannot start a server without tenants.</li>
 </ul>
 </div></aside>
 <aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
@@ -172,6 +180,8 @@ can read the copy. With <code>--public</code> it does not start without that fil
 <li><code>nxdb serve</code> cannot teach or forget. You do that on the computer with the store.</li>
 <li>The log of <code>nxdb serve</code> does not show by itself that its last line was changed or that lines were cut off its end. Note
 the <code>head</code> value somewhere else and compare.</li>
+<li>That log gets a line for every request, also a refused one, and nothing shortens it. Watch its size, and move it away
+while the server is stopped. It does not hold the address of the caller.</li>
 <li>Tokens are read when the server starts. To change one, start it again.</li>
 <li>The servers were not tried between two computers yet, and web pages cannot call <code>nxdb serve</code> directly.</li>
 </ul>
@@ -201,8 +211,8 @@ log: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crate
     <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
-    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

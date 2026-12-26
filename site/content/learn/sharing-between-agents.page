@@ -64,7 +64,8 @@ nxdb body pack import other-agent --file notes.pack.json --trust-file trusted-ke
     "states_added": 2,
     "edges_added": 1,
     "edges_kept_local": 0,
-    "labels_added": 0
+    "labels_added": 0,
+    "edges_refused": 0
   },
   "skills_added": [
     "open-menu"
@@ -84,7 +85,7 @@ nxdb body pack import other-agent --file notes.pack.json --trust-file trusted-ke
 | The steps, with the names of the buttons that were clicked | Secrets from the vault |
 | How often each step worked | Anything this agent got from someone else's pack |
 | Skills with their names, and your names for screens if you add `--labels` | Your private key |
-| Your public key and the time the pack was made | |
+| Your public key and the time the pack was made | Steps in the map on buttons such as Send, Pay or Delete |
 
 Button names can tell something. If an agent clicked an entry with a person's name in it, that name is in the step.
 A pack is a readable text file, so look through it before you give it away.
@@ -94,11 +95,15 @@ A pack is a readable text file, so look through it before you give it away.
 1. The program checks the signatures, whether you trust the key, and the hash of every part. A single changed letter
    gives `bad_pack`.
 2. For a step from outside, at most three successes and three failures are counted. So a plan may use it, but it does
-   not look like long experience.
+   not look like long experience. It is no proof either: `nxdb body skill compile` answers `not_proven` until your own
+   agent has walked the route often enough.
 3. The first time your own agent takes that step, its own result replaces the numbers from outside.
 4. An imported skill starts at zero runs, and each step is compared with the real screen when it runs.
 5. A skill with a step on a button called Send, Pay, Delete or the like is left out, with the note
-   `irreversible_step`. A server refuses the whole pack that holds such a skill.
+   `irreversible_step`. Such a step in the map of screens is left out too, and `edges_refused` in the answer counts
+   them. A server refuses the whole pack that holds such a skill.
+6. A name for a screen that came with a pack is marked as borrowed. `--labels` does not pass it on until you name the
+   screen yourself with `nxdb body label`.
 
 ## A server that collects packs
 
@@ -133,8 +138,10 @@ curl -s -H "Authorization: Bearer $NXDB_SERVE_TOKEN" http://127.0.0.1:8787/v1/pa
 ```
 
 `GET /v1/packs/` followed by the full `sha256` gives the file back. Set `NXDB_SERVE_READER_TOKEN` to a second token
-for people who may read and vote, but not publish. The server checks that a pack is whole and signed. Whether to trust
-its maker is up to each reader.
+for people who may read and vote, but not publish. The server checks that a pack is whole and signed. It
+refuses a pack with a skill that sends or pays, and a pack from another program that holds a voice sample without the
+speaker's signed consent. The answer names the reason in one word. The map of screens is checked by the program of each
+reader, which leaves out steps on buttons such as Send. Whether to trust the maker is also up to each reader.
 
 | Question to the server | What it answers |
 |---|---|
@@ -155,6 +162,43 @@ With `--embodied`, the server also keeps a list of computers that offer to do wo
 rises with each finished task that has a receipt in a public log and no complaint. A new computer starts at 0. Only the
 administrator can add results.
 
+If a computer is stolen, its key has to go. Start the server with `--revocations-key` and the public key of the person
+who runs the group. It then takes lists of withdrawn keys that this person signed, and hides these computers from the
+next request on. A list that is not newer than the one it holds is refused, and so is a list dated more than two minutes
+ahead of the server's clock. No `nxdb` command writes such a list.
+
+### What nobody can do yet
+
+An agent also learns what it could not do. `nxdb body gap list my-agent` shows such *gaps*. With `--embodied`, the
+server collects them, so that a group sees which skill is missing most. Start it with `nxdb serve notes --embodied` and
+report one:
+
+```sh
+KEY=$(openssl rand -hex 32)
+curl -s -H "Authorization: Bearer $NXDB_SERVE_TOKEN" http://127.0.0.1:8787/v1/embodied/gaps \
+  --data '{"kind":"cannot_do","app":"notes","intent":"print","reporter_key":"'$KEY'","count":2}'
+curl -s -H "Authorization: Bearer $NXDB_SERVE_TOKEN" http://127.0.0.1:8787/v1/embodied/gaps
+```
+
+```json title="both answers"
+{"accepted":true,"reporters":1}
+{"gaps":[]}
+```
+
+The second answer is empty on purpose. A gap is listed only when at least three different reporters sent it, so one
+person's work does not show. After two more reports, with other keys and the counts 4 and 6, the list is:
+
+```json title="answer after three reporters"
+{"gaps":[{"app":"notes","intent":"print","kind":"cannot_do","median_count":4,"reporters":3}]}
+```
+
+`median_count` is the middle one of the counts, so one huge number does not move it much. A newer report from the same
+key replaces the older one, and a key can send 50 reports a day. `intent` is a word from a fixed list, such as `print`,
+`read` or `create_file`; a text of your own is refused.
+
+No `nxdb` command sends these reports. `nxdb body gap reports` prints some, but in the form of another server; this one
+answers `bad_gap` to them.
+
 ```gen measured head="Test on a Linux server|Result"
 Sign and write a pack with 3,000 screens and 50 skills | 22.4 to 25.1 thousandths of a second || 22.4 / 31.8 ;; 25.1 / 33.3 || docs/research/nxdb58-packs.md
 Read such a pack in | 125 to 153 thousandths of a second || NXDB 125-153 ms || docs/research/nxdb58-packs.md
@@ -169,8 +213,8 @@ agents. A collection from many real people does not exist yet.
 - `nxdb body pack export` puts two signatures on each pack, unless you add `--no-pq`: Ed25519, and ML-DSA-65, which is
   made to hold against quantum computers (CWE-347).
 - No publisher is trusted until you list the key (NIST AC-3).
-- The key folder may not be inside the body, and new key files are made readable for their owner
-  alone (CWE-732).
+- The key folder may not be inside the body, also not through a link. New key files are made readable for their owner
+  alone. On Linux and macOS, a key that others on the computer can read is refused with `key_not_private` (CWE-732).
 - No MCP tool exports or reads in a pack, so a model cannot do it with its tools. Only if you start the
   [MCP server](../api/mcp.html) with `--pack-inbox` can the program that runs the model hand in packs. It takes them from
   that one folder, and names the trusted keys itself.
@@ -179,7 +223,7 @@ agents. A collection from many real people does not exist yet.
 
 :::honest What it does not do
 - A signature shows who made a pack and that it is unchanged. It does not show that the routes are good.
-- One person can make many keys. Votes, consensus and reputation are hints, not proof.
+- One person can make many keys. Votes, consensus, reputation and the list of gaps are hints, not proof.
 - The check for buttons such as Send knows English words only and looks at names, so an icon without a name passes.
 - An app update can make a pack useless, because its screens no longer match.
 :::
@@ -190,6 +234,7 @@ agents. A collection from many real people does not exist yet.
   [serve_votes.rs](repo:crates/nxdb/src/serve_votes.rs)
 - Consensus and reputation: [serve_consensus.rs](repo:crates/nxdb/src/serve_consensus.rs),
   [body_reputation.rs](repo:crates/nxdb/src/body_reputation.rs)
+- Gaps and the list of computers: [serve_embodied.rs](repo:crates/nxdb/src/serve_embodied.rs)
 - The study: [network records, measured](doc:docs/research/nxdb58-network-records.md)
 :::
 

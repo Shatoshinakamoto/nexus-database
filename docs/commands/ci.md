@@ -112,7 +112,10 @@ Runs on a `v*` tag (or by hand). For each of the four targets it:
    - `RUSTFLAGS=--remap-path-prefix=<workspace>=/build --remap-path-prefix=<cargo home>=/cargo`;
    - `SOURCE_DATE_EPOCH` = the tagged commit's time;
    - `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`, `CARGO_INCREMENTAL=0`;
-2. writes a CycloneDX 1.5 SBOM of that binary's dependency graph with `cargo-cyclonedx` 0.5.10
+2. on Linux, stops when the binary needs a glibc newer than 2.39. It is built on `ubuntu-24.04` for that reason: it
+   starts on Ubuntu 24.04, Debian 13, Fedora 40 and newer. `ubuntu-latest` is Ubuntu 26.04 since autumn 2026 and
+   would raise that to glibc 2.43. Raise the promise only together with the runner, and say so in the release notes;
+3. writes a CycloneDX 1.5 SBOM of that binary's dependency graph with `cargo-cyclonedx` 0.5.10
    (`--describe binaries --target <triple>`).
 
 The upload job then:

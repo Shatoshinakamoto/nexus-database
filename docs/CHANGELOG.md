@@ -131,6 +131,48 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - `GET /v1/snapshot/query` has the new field `partitions_unreadable`. `nxdb_store_list` shows `error` for a store that does
   not open.
 
+## 2026-12-26 — The next Linux release starts on systems from 2024 on
+
+### Fixed
+- `release.yml` builds the Linux binary on Ubuntu 24.04 and stops when it needs a glibc newer than 2.39. It used
+  `ubuntu-latest`, which GitHub moved to Ubuntu 26.04, so the next release could have asked for glibc 2.43 and refused to
+  start on most installed systems. Published releases are unchanged ([commands/ci.md](commands/ci.md)).
+
+## 2026-12-26 — Public site: every Visual Lab follows the code
+
+### Changed
+- The last 25 labs that were drawn by the two old engines are written new: each has a small model that follows named
+  functions and constants of this repository, worked examples that the site check runs, links to the files, and a mark that
+  says whether the part is on, off until it is switched on, or an experiment. All 54 labs have this form now. A second
+  reader compared every lab with the source. List: [files/site-lab-specs.md](files/site-lab-specs.md).
+- The lab list is in seven groups named in plain words, and says what a lab shows and what it does not.
+- The site check fails for a lab that has no spec (`LAB_STRICT` in `site/tools/check.mjs`), and the build stops when the
+  lab list and the specs do not name the same labs.
+
+### Removed
+- The two old lab engines, whose numbers were made up (`_claude_studio.js`, `_gemini_studio.js`).
+- The lab about a disk cache for prompt starts: that part belongs to the NEXUS engine, not to this repository. Its old
+  address leads to the lab list ([configuration/site-vercel.md](configuration/site-vercel.md)).
+
+## 2026-12-26 — Public site: the pages follow the changes of 22 to 25 December, and old addresses work again
+
+### Added
+- Guides: merge recipes, closeness of two models and test results on the record (lineage); a copy of a body from an earlier
+  moment; the list of skills that agents lack; notes for an interrupted skill run; word forms in the notebook; what
+  rows with few bits cost to read; and what a study says about answers to reworded questions.
+- Command line page: what `nxdb` answers to a mistyped option, and `nxdb body fork`, which the help text does not list.
+- HTTP page: `GET` and `POST /v1/embodied/gaps`, and the shortest token for an address that other computers can reach.
+
+### Changed
+- All 52 guides, tutorials, examples and API pages were compared with the program of 25 December. Commands whose answer
+  had changed were run again, and a second reader checked every page against the code.
+- `site/tools/serve.mjs` does the slash step before the redirects, as the public host does
+  ([configuration/site-vercel.md](configuration/site-vercel.md)).
+
+### Fixed
+- Old addresses without `.html`, such as `/architecture` or `/wiki`, and folders under `/site/` ended at "not found".
+  They lead to the new pages again. A test follows every old address in `site/vercel.json` to a page.
+
 ## 2026-12-22 — NXDB-49 is measured on the PC in full
 
 ### Added

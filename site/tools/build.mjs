@@ -103,57 +103,19 @@ function callout(kind, title, bodyHtml) {
   return `<aside class="callout ${escAttr(kind)}"><p class="callout-title">${esc(title)}</p><div class="callout-body">${bodyHtml}</div></aside>`;
 }
 
-// Group all 56 Visual Labs into 7 clear domain categories (zero duplicates!)
-function classifyLab(l) {
-  const s = l.slug;
-  if (/physics|windisk|probe|tier-planner|batched-reads|wear-ledger|partition-cache|fast-open/.test(s)) {
-    return 'Storage Physics, Tiers & Wear';
-  }
-  if (/router|sketch|temperature|escalation|lookup-bench/.test(s)) {
-    return 'Branch Routing, Sketches & Escalation';
-  }
-  if (/merkle|ed25519|catalog|commit-journal|teach-forget|compaction|lazy-|flat-remember|research-cache/.test(s)) {
-    return 'Partitions, Merkle Integrity & Commit Journal';
-  }
-  if (/composer|chat-hook|plain-questions|long-doc|dbpedia|oneshot|code-graph/.test(s)) {
-    return 'Focal Composer, Retrieval & Benchmarks';
-  }
-  if (/child-safety|guard|safeguard/.test(s)) {
-    return 'Locked Child-Safety & Trainable Guards';
-  }
-  if (/model-schema|twil|moe-expert|polyglot|triangle|snapshot-server|mcp-server|runtime-http/.test(s)) {
-    return 'Model Schema (NXDB-60), TwIL-8B, MCP & HTTP';
-  }
-  return 'Embodied AI Faculties (NXDB-58.*)';
+// labs.json holds the order of the labs and the group each one is listed under. Every word of a lab comes from its spec.
+const LAB_GROUP_ORDER = [...new Set(LABS.map((l) => l.group))];
+// SECURITY: a lab without a spec, or a spec without a row, stops the build (CWE-754): a lab that follows no code must not
+// reach a reader, and a finished lab must not be missing from the list unseen.
+const labsWithoutSpec = LABS.filter((l) => !LAB_SPECS.has(l.slug)).map((l) => l.slug);
+const specsWithoutRow = [...LAB_SPECS.keys()].filter((id) => !LABS.some((l) => l.slug === id));
+if (labsWithoutSpec.length || specsWithoutRow.length || new Set(LABS.map((l) => l.slug)).size !== LABS.length) {
+  throw new Error(`site/tools/labs.json and site/assets/lab/specs do not name the same labs. No spec: ${labsWithoutSpec.join(', ') || 'none'}. No row: ${specsWithoutRow.join(', ') || 'none'}. Run node site/tools/check-labs.mjs`);
 }
-
-const LAB_GROUP_ORDER = [
-  'Storage Physics, Tiers & Wear',
-  'Branch Routing, Sketches & Escalation',
-  'Partitions, Merkle Integrity & Commit Journal',
-  'Focal Composer, Retrieval & Benchmarks',
-  'Locked Child-Safety & Trainable Guards',
-  'Model Schema (NXDB-60), TwIL-8B, MCP & HTTP',
-  'Embodied AI Faculties (NXDB-58.*)',
-];
-
-// Deduplicate LABS defensively by slug while preserving order
-const seenLabSlugs = new Set();
-const UNIQUE_LABS = [];
-// A lab that has a spec takes its title, summary and formula from the spec; labs.json only keeps the order.
-const labEntry = (l) => {
-  const page = LAB_SPECS.get(l.slug) || null;
-  return { ...l, ...(page ? { title: page.title, desc: page.summary, formula: page.formula } : {}), page, group: classifyLab(l) };
-};
-for (const l of LABS) {
-  if (seenLabSlugs.has(l.slug)) continue;
-  seenLabSlugs.add(l.slug);
-  UNIQUE_LABS.push(labEntry(l));
-}
-// A spec with no row in labs.json is a new lab: it is listed after the others.
-for (const slug of LAB_SPECS.keys()) {
-  if (!seenLabSlugs.has(slug)) { seenLabSlugs.add(slug); UNIQUE_LABS.push(labEntry({ slug })); }
-}
+const UNIQUE_LABS = LABS.map((l) => {
+  const page = LAB_SPECS.get(l.slug);
+  return { slug: l.slug, group: l.group, page, title: page.title, desc: page.summary, formula: page.formula };
+});
 
 // Every Markdown document of the repository and the address of its page (lib/pages.mjs).
 const DOC_URL_MAP = documentMap(REPO_DIR);
@@ -397,7 +359,7 @@ ALL_PAGES.push({
 });
 
 /* ============================================================================
- * 5. VISUAL LAB SECTION (Index grouped into 7 sections + 56 unique 3D Lab pages)
+ * 5. VISUAL LAB SECTION (index by group, and one page per lab)
  * ========================================================================== */
 const groupedLabSectionsHtml = LAB_GROUP_ORDER.map((grp) => {
   const items = UNIQUE_LABS.filter((l) => l.group === grp);
@@ -409,9 +371,10 @@ const groupedLabSectionsHtml = LAB_GROUP_ORDER.map((grp) => {
 }).join('\n\n');
 
 const labIndexBody = `
-<h1>Visual Lab (${UNIQUE_LABS.length} Interactive 3D Simulations)</h1>
-<p>Every scene below runs live in your browser using Three.js and includes a <strong>Visualizer Switcher</strong> so you can compare the <strong>Claude Structural 3D</strong> view against the <strong>Gemini Mathematical 3D</strong> manifold across 8 distinct 3D architectural archetypes (stepped storage tiers, radial router trees, QUIC peer meshes, tensor slab grids, hash-chain journals, rotating torus guard shields, spectral wave arrays, and fork-join DAGs).</p>
-${callout('plain', 'Controls in every 3D scene', '<p>Drag to orbit, scroll to zoom, switch between <strong>Normal</strong> and <strong>Pressure / Fault</strong> modes, drag the live numeric sliders, or step frame-by-frame while reading the live SVG telemetry meter, subsystem table, invariant formula, and event log.</p>')}
+<h1>Visual Lab: ${UNIQUE_LABS.length} parts of NEXUS Database you can try</h1>
+<p class="lead">Each lab shows one part of the program as a small moving model. Move a slider, pick a case, and see what the rule in the code does with it.</p>
+${callout('plain', 'What you see', '<p>Every lab has two views. The <strong>Claude view</strong> walks through the steps one at a time. The <strong>Gemini view</strong> draws the main number across the whole range of the first slider. Drag to turn the picture, scroll to zoom, and use the buttons to play, pause or go step by step.</p>')}
+${callout('honest', 'What a lab shows, and what it does not', '<p>No lab shows a measurement. Every number is worked out in your browser from a rule taken from the functions and constants its page names, and the site check fails if one of them is missing. Each lab also says whether the part is on by default, off until you switch it on, or an experiment. Results that were measured are on the <a href="../benchmarks/index.html">Benchmarks</a> page.</p>')}
 ${groupedLabSectionsHtml}
 `;
 const labIdxEnriched = enrichHandHtml(labIndexBody);
@@ -445,14 +408,7 @@ ${sources}
 }
 
 const labScenePages = UNIQUE_LABS.map((l) => {
-  const body = l.page ? specLabBody(l) : `
-<h1>${esc(l.title)}</h1>
-<p class="lead">${esc(l.desc)}</p>
-<div class="lab-embed" data-lab-scene="${escAttr(l.slug)}"></div>
-${callout('plain', 'What this 3D simulation shows', `<p>${esc(l.desc)} Use the <strong>Visualizer</strong> toggle in the top bar of the stage to switch between <strong>Claude (Structural 3D)</strong> and <strong>Gemini (3D Math Simulation)</strong>, or switch the mode selector to trigger stress, skew, or tamper conditions.</p>`)}
-<h2>Core Invariant &amp; Formula</h2>
-${codeBlock(l.formula, 'text', 'Mathematical Invariant')}
-`;
+  const body = specLabBody(l);
   const { html, toc } = enrichHandHtml(body);
   return {
     url: `lab/${l.slug}.html`,
@@ -472,7 +428,7 @@ ${codeBlock(l.formula, 'text', 'Mathematical Invariant')}
 linkPrevNext(labScenePages);
 
 SIDEBARS.lab = [
-  { title: `All Visual Labs (${UNIQUE_LABS.length})`, url: 'lab/index.html' },
+  { title: `All labs (${UNIQUE_LABS.length})`, url: 'lab/index.html' },
   ...LAB_GROUP_ORDER.map((grp) => ({
     title: grp,
     open: false,
@@ -483,8 +439,8 @@ SIDEBARS.lab = [
 ALL_PAGES.push(
   {
     url: 'lab/index.html',
-    title: `Visual Lab (${UNIQUE_LABS.length} Interactive 3D Scenes)`,
-    description: `${UNIQUE_LABS.length} dual-engine Three.js 3D simulations covering every NEXUS Database subsystem.`,
+    title: `Visual Lab (${UNIQUE_LABS.length} labs)`,
+    description: `${UNIQUE_LABS.length} small models you can try in the browser, each taken from the code of NEXUS Database. No lab shows a measurement.`,
     section: 'lab',
     layout: 'doc',
     crumbs: [{ title: 'Visual Lab' }],

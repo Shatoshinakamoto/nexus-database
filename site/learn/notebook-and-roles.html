@@ -45,7 +45,7 @@
 <p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Answers with checked citations</span></p>
 <article class="content prose">
 <h1 id="answers-with-checked-citations">Answers with checked citations</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">The commands work, have tests and were run on Linux. This program calls no model, and no real model took part in the studies.</span></p><p class="meta-links"><a class="pill" href="../tutorials/notebook-citations.html">Follow along: Ask questions with checked citations</a><a class="pill" href="../reference/features/notebook-and-roles.html">Full document: Notebook and specialist roles</a><a class="pill" href="../reference/commands/nxdb-notebook.html">Full document: nxdb notebook</a><a class="pill" href="../reference/commands/nxdb-roles.html">Full document: nxdb roles</a></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">The commands work, have tests and were run on Linux; the study on word forms ran on Windows. This program calls no model, and no real model took part in the studies.</span></p><p class="meta-links"><a class="pill" href="../tutorials/notebook-citations.html">Follow along: Ask questions with checked citations</a><a class="pill" href="../reference/features/notebook-and-roles.html">Full document: Notebook and specialist roles</a><a class="pill" href="../reference/commands/nxdb-notebook.html">Full document: nxdb notebook</a><a class="pill" href="../reference/commands/nxdb-roles.html">Full document: nxdb roles</a></p></div>
 
 <aside class="callout plain"><p class="callout-title">The idea</p><div class="callout-body">
 <p>A pupil hands in an essay with footnotes. A careful teacher takes the book, looks up each sentence and strikes out
@@ -81,6 +81,17 @@ least 60 % of the other telling words must be there. Words of your question do n
 <p>The model sees only passages of the sources that you named: the six that share the most words with the question. A long
 one is shortened to 1,000 characters around the best sentence. If nothing fits, <code>refused</code> is <code>true</code> and you need no
 model.</p>
+<p>Common English endings do not stand in the way: a question about <em>backups</em> also finds a passage that says <em>backup</em>, and
+<em>importer</em> finds <em>import</em>. The exact word counts more. Try it with a note of the store:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb notebook prompt notes <span class="hljs-string">&quot;When are the backups made?&quot;</span> --topic work/server/backup</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;refused&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;shown&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;label&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;S1&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;topic&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;work/server/backup&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;The backup of the shop server runs at 02:30 ...&quot;</span> <span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>This holds for choosing the passages only. In step 3 above a word still has to stand in the passage as it is in the
+sentence.</p>
 <ul>
 <li><code>--overview</code> in place of the question asks for a short overview.</li>
 <li><code>--expect</code> with the <code>shown_digest</code> from step 1 refuses the check when the shown text has changed.</li>
@@ -88,7 +99,8 @@ model.</p>
 </ul>
 <h2 id="roles-who-should-do-this">Roles: who should do this?</h2>
 <p>A <em>role</em> is a text file that describes a specialist. A folder with such files, sorted into sub-folders called
-divisions, is a <em>roster</em>. It needs at least two roles. File and folder names use small letters, digits and hyphens only.
+divisions, is a <em>roster</em>. It needs at least two roles; with only one, <code>roles pick</code> refuses. File and folder names use
+small letters, digits and hyphens only.
 Save these two files:</p>
 <div class="code" data-lang="md" data-title="roster/garden/tree-surgeon.md"><div class="code-title">roster/garden/tree-surgeon.md</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">---
 name: Tree surgeon
@@ -106,10 +118,10 @@ nxdb roles pick rolestore <span class="hljs-string">&quot;When should I prune th
 vote for their division; a better match counts more. <code>--mode tree</code> walks from division to role instead, and names a role
 even when nothing fits. The program only names a role.</p>
 <h2 id="what-was-measured">What was measured</h2>
-<div class="table-wrap"><table><thead><tr><th>Test</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Can a model read the asked fact in the passages shown? 88 questions</td><td>yes for 86; before a change it was 73</td><td><a href="../reference/research/nxdb91-notebook-retrieval.html">research/nxdb91-notebook-retrieval</a></td></tr><tr><td>Copied sentences that got their source, in 263 questions</td><td>261</td><td><a href="../reference/research/nxdb91-notebook-retrieval.html">research/nxdb91-notebook-retrieval</a></td></tr><tr><td>The same made-up sentence added to each answer: times it got a source</td><td>0</td><td><a href="../reference/research/nxdb91-notebook-retrieval.html">research/nxdb91-notebook-retrieval</a></td></tr><tr><td>Tasks for which the right division was picked, 283 roles</td><td>123 of 184</td><td><a href="../reference/research/nxdb54-notebook-roles.html">research/nxdb54-notebook-roles</a></td></tr><tr><td>The same with <code>--mode tree</code></td><td>88 of 184</td><td><a href="../reference/research/nxdb54-notebook-roles.html">research/nxdb54-notebook-roles</a></td></tr></tbody></table></div>
-<p>The sentences came from a script. The made-up one was always about giraffes on the moon, so this was an easy test; true
-sentences with one wrong word were not tried. One task in three went to the wrong division, so treat a pick as a
-suggestion.</p>
+<div class="table-wrap"><table><thead><tr><th>Test</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Can a model read the asked fact in the passages shown? 88 questions</td><td>yes for 86; before a change it was 73</td><td><a href="../reference/research/nxdb91-notebook-retrieval.html">research/nxdb91-notebook-retrieval</a></td></tr><tr><td>The same 88 questions with and without word forms: the right passage stood first</td><td>57 with, 55 without</td><td><a href="../reference/research/nxdb97-notebook-inflections.html">research/nxdb97-notebook-inflections</a></td></tr><tr><td>12 new questions, written before the change: the right passage stood first</td><td>8 with, 8 without</td><td><a href="../reference/research/nxdb97-notebook-inflections.html">research/nxdb97-notebook-inflections</a></td></tr><tr><td>Copied sentences that got their source, in 263 questions</td><td>261</td><td><a href="../reference/research/nxdb91-notebook-retrieval.html">research/nxdb91-notebook-retrieval</a></td></tr><tr><td>The same made-up sentence added to each answer: times it got a source</td><td>0</td><td><a href="../reference/research/nxdb91-notebook-retrieval.html">research/nxdb91-notebook-retrieval</a></td></tr><tr><td>Tasks for which the right division was picked, 283 roles</td><td>123 of 184</td><td><a href="../reference/research/nxdb54-notebook-roles.html">research/nxdb54-notebook-roles</a></td></tr><tr><td>The same with <code>--mode tree</code></td><td>88 of 184</td><td><a href="../reference/research/nxdb54-notebook-roles.html">research/nxdb54-notebook-roles</a></td></tr></tbody></table></div>
+<p>Word forms help a little, and no fact that could be read before was lost. The sentences came from a script. The made-up
+one was always about giraffes on the moon, so this was an easy test; true sentences with one wrong word were not tried.
+One task in three went to the wrong division, so treat a pick as a suggestion.</p>
 <aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
 <li>If a file that it has to read is damaged, there is no answer at all (NIST SI-7, CWE-345). With <code>--doc</code> that is every
@@ -127,6 +139,8 @@ file of the store.</li>
 <li>A true sentence in very different words, or about a part that was not shown, is marked &quot;not found&quot;.</li>
 <li>If your document is wrong, the cited answer is wrong too.</li>
 <li>A pick needs shared words. &quot;My bike makes a noise&quot; finds no role above, because the file says &quot;bicycle&quot;.</li>
+<li>When the notebook picks passages, it knows English endings such as -s, -ed, -ing and -er. It does not know words with
+the same meaning, or the endings of other languages.</li>
 <li><code>nxdb mcp</code> and <code>nxdb serve</code> do not offer this; use the command line or the Rust library.</li>
 </ul>
 </div></aside>
@@ -135,7 +149,7 @@ file of the store.</li>
 <li>The notebook: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/notebook.rs" rel="noopener noreferrer" class="src-link">notebook.rs</a></li>
 <li>Roles: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/roles.rs" rel="noopener noreferrer" class="src-link">roles.rs</a></li>
 <li>Studies: <a href="../reference/research/nxdb91-notebook-retrieval.html">what the notebook shows</a>,
-<a href="../reference/research/nxdb54-notebook-roles.html">citations and roles</a></li>
+<a href="../reference/research/nxdb97-notebook-inflections.html">word forms</a>, <a href="../reference/research/nxdb54-notebook-roles.html">citations and roles</a></li>
 </ul>
 </div></aside>
 <h2 id="next">Next</h2>
@@ -153,8 +167,8 @@ file of the store.</li>
     <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
-    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

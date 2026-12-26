@@ -127,7 +127,22 @@ PartitionReader::verify_all(&mut self) -> Result<(usize, u64), PartitionError>
 ### Ask a server
 
 [`NxdbClient`](repo:crates/nxdb/src/serve.rs) in `nxdb::serve` talks to [nxdb serve](http.html). Use
-`NxdbClient::with_tls` for every address except `127.0.0.1`, so that the token is encrypted on its way.
+`NxdbClient::with_tls` for every address except `127.0.0.1`, so that the token is encrypted on its way. A client made
+with `NxdbClient::new` refuses other addresses before it connects.
+
+### Recipes, forks and interrupted runs
+
+| Function | What it does | Command |
+|---|---|---|
+| `lineage::merge_linear_with` | Merges models; with `recipe_only` it keeps only the recipe, but needs room for the whole mix while it works | `nxdb lineage merge --recipe-only` |
+| `lineage::materialize_recipe` | Works such a recipe out from the same sources and refuses another result | `nxdb lineage materialize` |
+| `lineage::kinship_folders` | Measures how close two models are | `nxdb lineage kinship` |
+| `lineage::attach_evidence` | Adds test scores to the record of a merged or grown model. It checks no signature | none; `nxdb lineage show` prints them and marks an output with fewer points than its best source |
+| `Body::fork_at` | Makes a new body as it was at a moment | `nxdb body fork` |
+| `body_saga::save_run_checkpoint`, `resume_run_checkpoint` | The first notes where a skill run stopped. The second says if the screen is still the same, so that the run may go on | none |
+
+The guides on [lineage](../learn/lineage.html) and [skills](../learn/agent-tasks-and-skills.html) say what each does not
+do.
 
 ## Every public module
 
@@ -146,6 +161,7 @@ tool and no web address uses the module.** Only a Rust program can reach it.
 | [sliced](repo:crates/nxdb/src/sliced.rs) | Read the sketches from the drive when they do not fit into memory |
 | [cache](repo:crates/nxdb/src/cache.rs) | Keep files that were already read and checked |
 | [op](repo:crates/nxdb/src/op.rs) | One store operation, asked and answered as JSON |
+| [cli_options](repo:crates/nxdb/src/cli_options.rs) | Which options each command takes; checked before it starts |
 | [knowledge_branch](repo:crates/nxdb/src/knowledge_branch.rs) | Named versions of a list of documents: compare, merge |
 | [branch_apply](repo:crates/nxdb/src/branch_apply.rs) | Bring a store to the state of such a version |
 | [notebook](repo:crates/nxdb/src/notebook.rs) | Answers from chosen documents, with source marks set by the program |
@@ -191,7 +207,7 @@ blocks.
 | [serve_packs](repo:crates/nxdb/src/serve_packs.rs) | Exchange packs of agent skills |
 | [serve_votes](repo:crates/nxdb/src/serve_votes.rs) | Votes on packs: did it work? |
 | [serve_consensus](repo:crates/nxdb/src/serve_consensus.rs) | Steps on which several packs agree |
-| [serve_embodied](repo:crates/nxdb/src/serve_embodied.rs) | A directory of machines and their record |
+| [serve_embodied](repo:crates/nxdb/src/serve_embodied.rs) | A directory of machines and their record; a list of what agents could not do |
 | [serve_witness](repo:crates/nxdb/src/serve_witness.rs) | Heads of receipt logs and lists of withdrawn keys |
 | [mcp](repo:crates/nxdb/src/mcp.rs) | The [tool server for agents](mcp.html) |
 | [mcp_body](repo:crates/nxdb/src/mcp_body.rs), [mcp_lessons](repo:crates/nxdb/src/mcp_lessons.rs) | Its tools for agent memory and for lessons |
@@ -306,7 +322,7 @@ library has such blocks in seven files:
 | [storage.rs](repo:crates/nxdb/src/storage.rs) | A piece of memory with exact borders, for the speed test |
 | [partition_map.rs](repo:crates/nxdb/src/partition_map.rs)\* | The memory map |
 | [growth_caps.rs](repo:crates/nxdb/src/growth_caps.rs) | Ask the system for free space |
-| [body_pack.rs](repo:crates/nxdb/src/body_pack.rs) | Ask the system which user runs the program |
+| [sign.rs](repo:crates/nxdb/src/sign.rs) | Ask the system which user runs the program |
 | [keyseal.rs](repo:crates/nxdb/src/keyseal.rs), [windisk.rs](repo:crates/nxdb/src/windisk.rs), [winacl.rs](repo:crates/nxdb/src/winacl.rs) | Calls to Windows; not built elsewhere |
 
 The libraries for signing, encryption and compression bring their own `unsafe` blocks and C code.
