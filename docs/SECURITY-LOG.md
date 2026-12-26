@@ -1,5 +1,30 @@
 # Security log
 
+## 2026-12-26 — A mirrored vote is checked by the replica, not trusted from the primary (NXDB-105)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-345 (insufficient verification of data authenticity), CWE-347 (improper
+  verification of a cryptographic signature), CWE-294 (authentication bypass by capture-replay), CWE-400 / CWE-835
+  (uncontrolled resource use, infinite loop), CWE-74 (injection into a query string)
+- **Severity:** no CVSS. Before this change a replica held no votes at all, so nothing was wrongly trusted; the risk
+  addressed is the one a naive fix would have created, namely a replica taking a primary's word for a score.
+- **Affected:** `crates/nxdb/src/serve_votes.rs`, `serve_packs.rs`, `serve.rs`, `docs/features/network-server.md`,
+  `docs/commands/nxdb.md`
+- **What changed:** a stored vote keeps its counts and its Ed25519 signature; a read-only export hands votes out as
+  the voter signed them; `replica pull-packs` mirrors them and puts each one through `serve_votes::record`, the path
+  a node's vote takes.
+- **Why it is secure now:** the replica verifies the signature itself (CWE-345, CWE-347) and applies the same
+  replay rule (newer replaces, equal or older refused — CWE-294), the same time window, the same
+  publisher-cannot-vote rule and the same caps, so a primary can neither invent a vote nor inflate a count. An
+  entry whose signature was not kept is never handed on, which fails closed rather than asking a replica to trust
+  it. The walk is bounded by the primary's cursor, 64 pages and a strictly forward cursor (CWE-400, CWE-835), and
+  the cursor is allow-listed before it goes into a query string (CWE-74). Votes stay counts only: no question text,
+  token or path is in an entry, and a voter key is public in a vote by design (NIST IA-3, SC-13, AU-10).
+- **Verification:** `cargo test --offline --locked -p nxdb --tests --examples` (836 passed, 0 failed, 3 ignored),
+  including `a_replica_mirrors_the_signed_votes_and_checks_them_itself` (the exported signature verifies away from
+  the server with the voter's key alone; the mirrored tally equals the primary's; a second pull keeps nothing; a
+  changed count is refused) and `the_export_leaves_out_an_entry_that_kept_no_signature`;
+  `cargo clippy --offline --locked -p nxdb --all-targets -- -D warnings` clean; `gitleaks detect` clean.
+
 ## 2026-12-26 — Skills hold what was shown, and skills that send stay here
 - **Type:** patch
 - **CVE / CWE / advisory:** none; CWE-223, OWASP LLM06, NIST SP 800-53 AC-6
@@ -103,7 +128,6 @@
   programs; gitleaks over the files and the history clean. Nearly every repair has a test of its own that failed before, among them
   `two_servers_never_both_hand_out_the_steps_of_one_run`, `a_damaged_index_key_is_never_answered_as_not_found` and
   `old_damage_does_not_stop_a_body_of_an_older_nxdb`. Not run on Windows yet
-
 ## 2026-12-26 — A pack cannot claim it closed a gap it has no signed skill for
 - **Type:** hardening (a new surface, built with its checks)
 - **CVE / CWE / advisory:** none. CWE-345 (insufficient verification of data authenticity), CWE-290 (spoofing), CWE-294 (replay), CWE-359 (privacy), CWE-770 (allocation without limits).

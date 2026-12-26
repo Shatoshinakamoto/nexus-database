@@ -86,6 +86,7 @@ the version a pack was published for):
 | `POST /v1/packs/<sha256>/votes` | any | body `{pack, app_version, ok, fail, signed_at, voter, signature}` (4 KiB, unknown keys refused; counts 0..1000, not both 0; `signed_at` 30 days back to 5 minutes ahead). One vote per (voter key, pack, version): a newer `signed_at` replaces, an equal or older one is `stale_vote` (409). A key holds votes on at most 32 versions of a pack: a newer vote on one more version takes the place of the same key's oldest vote (`stale_vote` when it is not newer than that one). The pack's publisher key gets `own_pack` (403). 120 votes per token per hour (429). Returns the tally |
 | `GET /v1/packs/<sha256>/votes` | any | `{pack, ok_votes, fail_votes, reporters, score, versions: [[version, ok, fail]], more_versions}`. `reporters` = distinct voter keys. `score` = Wilson lower bound (z 1.96) over the KEYS: each is one voice, worth the share of its versions on which the pack worked. `versions` lists the 32 versions with the most weight (a key's voice is split evenly over its versions); `more_versions` counts the rest |
 | `GET /v1/pack-warnings?app=` | any | `{warnings: [{pack, apps, app_version, reporters, fail_share, worked_on}], min_reporters}`: the newest version where at least k distinct voters reported and half or more failed, while the pack had ok votes on another version |
+| `GET /v1/pack-votes-export?after=&limit=` | any | `{votes: [{pack, app_version, ok, fail, signed_at, voter, signature}], next, max}`: the stored votes as their voters signed them, for a replica to mirror (NXDB-105). Ordered by `pack|voter|version`; `after` is the cursor of the previous page (at most 256 characters, hex and version characters only), `limit` is clamped to 500, and `next` is null on the last page. An entry kept before 2026-12-26 has no signature and is never handed out. |
 
 **Which asked skill a pack answered (NXDB-104).** A report that names one app, app version and intent of a pack goes
 to `/v1/packs/<sha256>/replays` (`serve_intents::sign`, `NxdbClient::replay_intent`); the asked gap rows with the
@@ -103,7 +104,16 @@ one (2.0-beta before 2.0). Versions are free text, so no rule is always right.
 (`serve_packs::pull`); a replica can be stricter (`NEXUS_REQUIRE_PQ=1` skips Ed25519-only packs, counted as
 `refused`). A pack that an older primary stored and that fails a rule added since (the content rules of 2026-12-22,
 for example) is counted as `refused` too. When `refused` is over 0 the command ends with exit 1 after its report, also in a
-replica that is stricter on purpose: a script that keeps such a replica reads the number. Votes are not copied (they are stored without signatures).
+replica that is stricter on purpose: a script that keeps such a replica reads the number.
+
+Since NXDB-105 the same pull also mirrors the votes. The primary hands each vote over exactly as its voter signed it
+(`GET /v1/pack-votes-export`), and the replica puts every one through `serve_votes::record`, the same path a vote
+from a node takes: the signature, the counts, the 30-day window, the "a publisher cannot vote on its own pack" rule
+and every cap are checked on the replica, so a primary cannot invent a vote or a count. The report gains
+`votes_kept` and `votes_skipped`; a second pull skips what is already stored, because an equal or older vote is
+refused (CWE-294). A vote on a pack the replica does not hold is skipped too, so pulling votes never brings in a
+pack. Votes kept before 2026-12-26 have no signature on the primary and stay where they are: the primary cannot
+prove they were signed, so it does not pass them on, and a replica catches up as nodes vote again.
 
 ### Receipt-log witness and revocation mirror (EMB-46 / EMB-47)
 
