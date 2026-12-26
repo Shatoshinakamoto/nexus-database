@@ -2,6 +2,13 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — A release holds the licence texts
+
+### Fixed
+- `release.yml` adds `LICENSE-MIT` and `LICENSE-APACHE` to the files of a release. Until now the programs were published without
+  them. The next release has them; published releases are unchanged ([commands/ci.md](commands/ci.md)). The licences of the
+  packages inside the program are named in its SBOM file (`nxdb-*.cdx.json`), without their full texts.
+
 ## 2026-12-26 — Public site: every page and lab compared with the program after the fixes of the day
 
 ### Changed
