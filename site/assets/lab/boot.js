@@ -2,15 +2,15 @@
  * File: site/assets/lab/boot.js
  * Purpose: Start every Visual Lab scene on a page. Each `.lab-embed[data-lab-scene]`
  *          element names a scene; its module and three.js load only when the
- *          element comes near the viewport. When a scene ships both the original
- *          Claude visualizer (`scenes/<id>.js`, kept untouched) and a Gemini 3D
- *          math/runtime simulation (`scenes-gemini/<id>.js`), this loader renders
- *          a switcher bar so the reader can toggle between both visualizers live.
+ *          element comes near the viewport. Every lab has two views, both made
+ *          from its spec: one walks through the steps (`scenes/<id>.js`, the
+ *          "Claude view") and one charts the main number (`scenes-gemini/<id>.js`,
+ *          the "Gemini view"). A bar above the picture switches between them.
  *
  * Inputs:  data-lab-scene (scene id), data-lab-autoplay (optional flag),
  *          optional `?visualizer=claude|gemini` URL query parameter,
- *          and localStorage key `nexus.lab.visualizer`.
- * Outputs: a switcher bar (when dual-engine) + a LabPlayer per element (see core.js).
+ *          and localStorage key `nxdb.lab.visualizer`.
+ * Outputs: a switcher bar + a LabPlayer per element (see core.js).
  *
  * Security controls:
  *   - Scene ids are validated against an allow-list regex AND explicit scene sets
@@ -26,7 +26,7 @@
 const ID = /^[a-z0-9][a-z0-9-]{0,48}$/;
 const STORAGE_KEY = 'nxdb.lab.visualizer';
 
-/** Original Claude visualizer scenes (preserved byte-for-byte untouched). */
+/** Labs that have the steps view (`scenes/<id>.js`). */
 const CLAUDE_SCENES = new Set([
   'nxdb-physics-bounds',
   'nxdb-detect-windisk',
@@ -64,7 +64,6 @@ const CLAUDE_SCENES = new Set([
   'nxdb-decision-primitives',
   'nxdb-consolidation-loop',
   'nxdb-count-min-sketch',
-  'nxdb-prefix-disk-cache',
   'nxdb-versioned-docs',
   'nxdb-vs-catdb-bench',
   'nxdb-teach-forget',
@@ -85,7 +84,7 @@ const CLAUDE_SCENES = new Set([
   'nxdb-twil-8b-eval',
 ]);
 
-/** Gemini 3D mathematical & runtime simulation scenes (12 dual-engine + 15 extended). */
+/** Labs that have the chart view (`scenes-gemini/<id>.js`). */
 const GEMINI_SCENES = new Set([
   'nxdb-physics-bounds',
   'nxdb-detect-windisk',
@@ -123,7 +122,6 @@ const GEMINI_SCENES = new Set([
   'nxdb-decision-primitives',
   'nxdb-consolidation-loop',
   'nxdb-count-min-sketch',
-  'nxdb-prefix-disk-cache',
   'nxdb-versioned-docs',
   'nxdb-vs-catdb-bench',
   'nxdb-teach-forget',

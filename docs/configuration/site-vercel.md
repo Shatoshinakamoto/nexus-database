@@ -67,6 +67,7 @@ Branch Tracking). While it is still `main`, a deployment of `site-live` is a pre
 | `/example/(.*)` | `/examples/` | `false` | An address of an earlier version of the site. |
 | `/examples/apps/(guards-console\|snapshot-explorer)/(.*)` | `/examples/` | `false` | Two example apps removed on 2026-12-22: they called addresses that `nxdb serve` does not answer from another origin. |
 | `/lab/nxdb-runtime-guards(\.html\|/)?` | `/lab/nxdb-guard-registry.html` | `false` | The lab was removed on 2026-12-22 because the routes it showed are not in this repository. The guard registry lab shows the guards that are. |
+| `/lab/nxdb-prefix-disk-cache(\.html\|/)?` | `/lab/` | `false` | The lab was removed on 2026-12-26: the disk cache for prompt starts it showed is part of the NEXUS engine, not of this repository. |
 
 Vercel does the slash step of `trailingSlash` first: `/wiki` becomes `/wiki/`, and only then the redirects are looked at.
 A pattern must therefore allow the slash at the end, `(\.html|/)?`. Until 2026-12-26 it did not, and every old address

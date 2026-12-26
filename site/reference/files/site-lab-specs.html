@@ -223,7 +223,7 @@ given, each step has exactly that state.</p>
   ],
 };</code></pre></div>
 <h2 id="every-lab-that-has-a-spec">Every lab that has a spec</h2>
-<p>29 lab(s). Each was written for the owner's request of 2026-12-22 to go through every visual lab and
+<p>54 lab(s). Each was written for the owner's request of 2026-12-22 to go through every visual lab and
 replace made-up numbers with models taken from the code (project thread &quot;Update all project sites and visual
 labs&quot;). The cited files are why each lab exists: the lab explains that code.</p>
 <div class="table-wrap"><table>
@@ -259,11 +259,46 @@ labs&quot;). The cited files are why each lab exists: the lab explains that code
 <td>2026-12-22</td>
 </tr>
 <tr>
+<td><code>nxdb-bundle-sweep</code></td>
+<td>Audit receipts: read again only what changed</td>
+<td>experimental</td>
+<td><code>crates/nxdb/src/sweep_slices.rs</code>, <code>docs/features/sweep-slices.md</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
 <td><code>nxdb-card-safeguards</code></td>
 <td>What a model card says about removed refusals</td>
 <td>opt-in</td>
 <td><code>crates/nxdb/src/safeguards.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code></td>
 <td>2026-12-22</td>
+</tr>
+<tr>
+<td><code>nxdb-catdb-bridge</code></td>
+<td>One-file export of a store for catdb, by category</td>
+<td>opt-in</td>
+<td><code>crates/nxdb/src/catdb_bridge.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
+<td><code>nxdb-chat-hook-desktop</code></td>
+<td>Leaving out passages that do not fit a chat question</td>
+<td>opt-in</td>
+<td><code>crates/nxdb/src/compose.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code>, <code>docs/commands/nxdb.md</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
+<td><code>nxdb-commit-journal</code></td>
+<td>Edits are added to the end of a journal file</td>
+<td>on</td>
+<td><code>crates/nxdb/src/store_journal.rs</code>, <code>crates/nxdb/src/store_edit.rs</code>, <code>crates/nxdb/src/store_research_view.rs</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
+<td><code>nxdb-consolidation-loop</code></td>
+<td>Merging confirmed notes within a write budget</td>
+<td>experimental</td>
+<td><code>crates/nxdb/src/knowledge.rs</code></td>
+<td>2026-12-26</td>
 </tr>
 <tr>
 <td><code>nxdb-content-safety</code></td>
@@ -287,11 +322,25 @@ labs&quot;). The cited files are why each lab exists: the lab explains that code
 <td>2026-12-22</td>
 </tr>
 <tr>
+<td><code>nxdb-dedup-deep-topics</code></td>
+<td>The same text is stored only once in a topic</td>
+<td>on</td>
+<td><code>crates/nxdb/src/store_edit.rs</code>, <code>crates/nxdb/src/store.rs</code>, <code>crates/nxdb/src/router.rs</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
 <td><code>nxdb-detect-windisk</code></td>
 <td>Finding the physical disk under a Windows path</td>
 <td>on</td>
 <td><code>crates/nxdb/src/windisk.rs</code>, <code>crates/nxdb/src/storage.rs</code>, <code>crates/nxdb/src/wear.rs</code></td>
 <td>2026-12-22</td>
+</tr>
+<tr>
+<td><code>nxdb-ed25519-sign</code></td>
+<td>Signed partition files: the checks in order</td>
+<td>opt-in</td>
+<td><code>crates/nxdb/src/sign.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code>, <code>crates/nxdb/src/partition.rs</code></td>
+<td>2026-12-26</td>
 </tr>
 <tr>
 <td><code>nxdb-escalation-policy</code></td>
@@ -357,11 +406,53 @@ labs&quot;). The cited files are why each lab exists: the lab explains that code
 <td>2026-12-22</td>
 </tr>
 <tr>
+<td><code>nxdb-mathlib-corpus</code></td>
+<td>Limits when building a store from many theorems</td>
+<td>experimental</td>
+<td><code>crates/nxdb/src/router.rs</code>, <code>crates/nxdb/src/store.rs</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
+<td><code>nxdb-mcp-stdio</code></td>
+<td>What a model may write through the MCP server</td>
+<td>opt-in</td>
+<td><code>crates/nxdb/src/mcp.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
+<td><code>nxdb-memory-layers</code></td>
+<td>A key-and-value table on disk for looked-up model memory</td>
+<td>opt-in</td>
+<td><code>crates/nxdb/src/engram_nvme_table.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
+<td><code>nxdb-merge-grow-train</code></td>
+<td>Building a model from others and writing only what is new</td>
+<td>opt-in</td>
+<td><code>crates/nxdb/src/lineage.rs</code>, <code>crates/nxdb/src/growth_caps.rs</code>, <code>crates/nxdb/src/selftrain.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
 <td><code>nxdb-moe-hit-placement</code></td>
 <td>Placing model experts by how often they are used</td>
 <td>experimental</td>
 <td><code>crates/nxdb/src/placement.rs</code>, <code>crates/nxdb/src/storage.rs</code></td>
 <td>2026-12-22</td>
+</tr>
+<tr>
+<td><code>nxdb-notebook-lessons-tiers</code></td>
+<td>When a sentence of an answer gets a source label</td>
+<td>opt-in</td>
+<td><code>crates/nxdb/src/notebook.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
+<td><code>nxdb-onnx-spatial-audio</code></td>
+<td>One checked file per model tensor or audio frame</td>
+<td>experimental</td>
+<td><code>crates/nxdb/src/families.rs</code>, <code>crates/nxdb/src/partition.rs</code></td>
+<td>2026-12-26</td>
 </tr>
 <tr>
 <td><code>nxdb-partition-sketches</code></td>
@@ -371,11 +462,25 @@ labs&quot;). The cited files are why each lab exists: the lab explains that code
 <td>2026-12-22</td>
 </tr>
 <tr>
+<td><code>nxdb-partition-v1</code></td>
+<td>Partition file: content in chunks, each with its own hash</td>
+<td>on</td>
+<td><code>crates/nxdb/src/partition.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code>, <code>crates/nxdb/src/store.rs</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
 <td><code>nxdb-physics-bounds</code></td>
 <td>Least possible time per token on a given machine</td>
 <td>opt-in</td>
 <td><code>crates/nxdb/src/feasibility.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code></td>
 <td>2026-12-22</td>
+</tr>
+<tr>
+<td><code>nxdb-polyglot-nxm</code></td>
+<td>Packing model folders into one file with no hidden bytes</td>
+<td>opt-in</td>
+<td><code>crates/nxdb/src/nxm_interop.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code></td>
+<td>2026-12-26</td>
 </tr>
 <tr>
 <td><code>nxdb-qwen3guard</code></td>
@@ -385,11 +490,32 @@ labs&quot;). The cited files are why each lab exists: the lab explains that code
 <td>2026-12-22</td>
 </tr>
 <tr>
+<td><code>nxdb-research-import</code></td>
+<td>Learning a document or a web page in parts</td>
+<td>opt-in</td>
+<td><code>crates/nxdb/src/store_import.rs</code>, <code>crates/nxdb/src/store_research.rs</code>, <code>crates/nxdb/src/store_edit.rs</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
 <td><code>nxdb-safeguard-map</code></td>
 <td>Refusal rate per topic for the guard layer</td>
 <td>experimental</td>
 <td><code>crates/nxdb/src/guards.rs</code></td>
 <td>2026-12-22</td>
+</tr>
+<tr>
+<td><code>nxdb-serve-snapshot</code></td>
+<td>Reading a shared store piece by piece, with checks</td>
+<td>opt-in</td>
+<td><code>crates/nxdb/src/snapshot.rs</code>, <code>crates/nxdb/src/snapshot_server.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
+<td><code>nxdb-shared-lru-cache</code></td>
+<td>Keeping busy partitions in memory under a size cap</td>
+<td>opt-in</td>
+<td><code>crates/nxdb/src/cache.rs</code>, <code>crates/nxdb/src/store.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code></td>
+<td>2026-12-26</td>
 </tr>
 <tr>
 <td><code>nxdb-sliced-sketches</code></td>
@@ -406,11 +532,39 @@ labs&quot;). The cited files are why each lab exists: the lab explains that code
 <td>2026-12-22</td>
 </tr>
 <tr>
+<td><code>nxdb-sparse-ffn</code></td>
+<td>Picking the active rows of a model layer</td>
+<td>experimental</td>
+<td><code>crates/nxdb/src/tiers.rs</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
+<td><code>nxdb-ssm-snapshots</code></td>
+<td>Saved model state: one file per session and step</td>
+<td>experimental</td>
+<td><code>crates/nxdb/src/families.rs</code>, <code>crates/nxdb/src/partition.rs</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
 <td><code>nxdb-steering-toggles</code></td>
 <td>Per-request guard toggles with child safety locked</td>
 <td>experimental</td>
 <td><code>crates/nxdb/src/self_train.rs</code></td>
 <td>2026-12-22</td>
+</tr>
+<tr>
+<td><code>nxdb-teach-forget</code></td>
+<td>Add one text to a store, and take it out exactly</td>
+<td>opt-in</td>
+<td><code>crates/nxdb/src/store_edit.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code>, <code>crates/nxdb/src/mcp.rs</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
+<td><code>nxdb-ternary-extents</code></td>
+<td>Three-value weights packed four to a byte</td>
+<td>experimental</td>
+<td><code>crates/nxdb/src/families.rs</code>, <code>crates/nxdb/src/partition.rs</code></td>
+<td>2026-12-26</td>
 </tr>
 <tr>
 <td><code>nxdb-tier-planner</code></td>
@@ -425,6 +579,27 @@ labs&quot;). The cited files are why each lab exists: the lab explains that code
 <td>opt-in</td>
 <td><code>crates/nxdb/src/tools.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code></td>
 <td>2026-12-22</td>
+</tr>
+<tr>
+<td><code>nxdb-twil-8b-eval</code></td>
+<td>Turning a language model file into database files</td>
+<td>opt-in</td>
+<td><code>crates/nxdb/src/model.rs</code>, <code>crates/nxdb/src/gguf.rs</code>, <code>crates/nxdb/src/partition.rs</code>, <code>crates/nxdb/src/bin/nxdb.rs</code>, <code>docs/research/twil-8b.md</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
+<td><code>nxdb-versioned-docs</code></td>
+<td>Library documentation kept apart per version</td>
+<td>experimental</td>
+<td><code>crates/nxdb/src/knowledge.rs</code>, <code>crates/nxdb/src/partition.rs</code></td>
+<td>2026-12-26</td>
+</tr>
+<tr>
+<td><code>nxdb-vs-catdb-bench</code></td>
+<td>Scoring two databases on the same search questions</td>
+<td>experimental</td>
+<td><code>scripts/bench/nxdb34_score.py</code>, <code>scripts/bench/prepare_dbpedia.py</code></td>
+<td>2026-12-26</td>
 </tr>
 <tr>
 <td><code>nxdb-wear-budget</code></td>
@@ -445,7 +620,7 @@ labs&quot;). The cited files are why each lab exists: the lab explains that code
 <p><code>site/tools/fixtures/example-lab.js</code> is a copy of one spec used only by the tests. It is not a lab of this site.</p>
 <h2 id="how-to-change-it">How to change it</h2>
 <ul>
-<li>Add or convert a lab: follow <a href="../features/site-visual-lab.html#4-how-to-use-it">features/site-visual-lab.md</a>, then
+<li>Add a lab: follow <a href="../features/site-visual-lab.html#4-how-to-use-it">features/site-visual-lab.md</a>, then
 add its row to the table above.</li>
 <li>Change a model: read the cited source again, change the model, work the examples in <code>checks</code> again by hand, and
 run <code>node site/tools/check-labs.mjs --write --only &lt;id&gt;</code>.</li>
@@ -475,7 +650,7 @@ the obvious ways out, and review has to catch the rest.</li>
     <div class="foot-col"><p class="foot-brand"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../../roadmap/index.html#build">Build details</a>.</p></div>
-    <div class="foot-col"><p class="foot-h">Learn</p><a href="../../learn/index.html">Architecture guides</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Example apps</a><a href="../../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../../learn/index.html">Architecture guides</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Example apps</a><a href="../../lab/index.html">Visual Lab (54)</a></div>
     <div class="foot-col"><p class="foot-h">Reference</p><a href="../../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../../reference/index.html">Repository docs (231)</a><a href="../../reference/files/nxdb-partition-format.html">Partition format</a><a href="../../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory archive</a><a href="../../roadmap/index.html">Roadmap &amp; status</a><a href="../../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>

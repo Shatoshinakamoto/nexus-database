@@ -8,6 +8,21 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - `release.yml` builds the Linux binary on Ubuntu 24.04 and stops when it needs a glibc newer than 2.39. It used
   `ubuntu-latest`, which GitHub moved to Ubuntu 26.04, so the next release could have asked for glibc 2.43 and refused to
   start on most installed systems. Published releases are unchanged ([commands/ci.md](commands/ci.md)).
+## 2026-12-26 — Public site: every Visual Lab follows the code
+
+### Changed
+- The last 25 labs that were drawn by the two old engines are written new: each has a small model that follows named
+  functions and constants of this repository, worked examples that the site check runs, links to the files, and a mark that
+  says whether the part is on, off until it is switched on, or an experiment. All 54 labs have this form now. A second
+  reader compared every lab with the source. List: [files/site-lab-specs.md](files/site-lab-specs.md).
+- The lab list is in seven groups named in plain words, and says what a lab shows and what it does not.
+- The site check fails for a lab that has no spec (`LAB_STRICT` in `site/tools/check.mjs`), and the build stops when the
+  lab list and the specs do not name the same labs.
+
+### Removed
+- The two old lab engines, whose numbers were made up (`_claude_studio.js`, `_gemini_studio.js`).
+- The lab about a disk cache for prompt starts: that part belongs to the NEXUS engine, not to this repository. Its old
+  address leads to the lab list ([configuration/site-vercel.md](configuration/site-vercel.md)).
 
 ## 2026-12-26 — Public site: the pages follow the changes of 22 to 25 December, and old addresses work again
 
