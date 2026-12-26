@@ -31,3 +31,8 @@ second at best); routed retrieval over terabytes is. See [physics bounds](docs/r
 
 MIT OR Apache-2.0, same as nexus-engine. Model weights are never stored in this repository; converted models keep
 their own licences (TwIL-8B: webAI Non-Commercial License 1.0).
+
+
+## Optional NEXUS workflow storage evaluation
+
+NXDB is not currently integrated into NEXUS Engine. The evaluation requirements for an optional artifact/event storage adapter are documented in [NEXUS Workflow Storage Adapter](docs/integration/nexus-workflow-storage-adapter.md). Transactional state and authorization remain in the established trusted store unless parity, isolation, and failure-mode tests prove otherwise.

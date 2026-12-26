@@ -490,3 +490,52 @@ fn enw34_resolve_vectors() {
         (v["taken"].as_u64().unwrap(), v["wrong"].as_u64().unwrap())
     );
 }
+
+/// NXDB-71: harder executor items (moved control, split step, missing control, missing skill).
+#[test]
+fn nxdb71_hard_executor_vectors() {
+    use nxdb::body_resolve::{resolve, Resolution};
+    let v: serde_json::Value = serde_json::from_str(include_str!("data/nxdb71-hard-executor-vectors.json")).unwrap();
+    let cases = v["cases"].as_array().unwrap();
+    assert!(cases.len() >= 7);
+    for c in cases {
+        let id = c["id"].as_str().unwrap();
+        let kind = c["kind"].as_str().unwrap();
+        let missing = c["missing"].as_str().unwrap();
+        let vis: Vec<String> = c["visible"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap().to_string())
+            .collect();
+        let got = resolve(kind, missing, &vis).unwrap();
+        match c["expected_resolution"].as_str().unwrap() {
+            "matched" => match got {
+                Resolution::Matched { ref target, .. } => {
+                    assert_eq!(target, c["expected_target"].as_str().unwrap(), "{id}");
+                }
+                other => panic!("{id}: expected matched, got {other:?}"),
+            },
+            "ask_model" => match got {
+                Resolution::AskModel { ref reason, .. } => {
+                    assert_eq!(reason, c["expected_reason"].as_str().unwrap(), "{id}");
+                }
+                other => panic!("{id}: expected ask_model, got {other:?}"),
+            },
+            "stop" => match got {
+                Resolution::Stop { ref reason } => {
+                    assert_eq!(reason, c["expected_reason"].as_str().unwrap(), "{id}");
+                }
+                other => panic!("{id}: expected stop, got {other:?}"),
+            },
+            other => panic!("unexpected expected_resolution {other} in {id}"),
+        }
+    }
+    // Missing skill fails closed at begin time cleanly.
+    let (_t, mut b) = new_body("nxdb71-missing-skill");
+    let ids = app(&mut b, 1);
+    assert_eq!(
+        b.skill_begin("missing-skill", &ids[0], BTreeMap::new()).unwrap_err(),
+        "unknown_skill"
+    );
+}

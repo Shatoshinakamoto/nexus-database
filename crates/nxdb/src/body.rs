@@ -2596,11 +2596,32 @@ fn open_plain(p: &Path, write: bool) -> Result<(File, u64), String> {
 }
 
 /// Reads a checkpoint partition: its attributes now, each faculty on first use (every chunk checked when read).
+/// NXDB-93: Features this reader understands in a body's `body_needs` manifest attribute.
+pub const SUPPORTED_NEEDS: &[&str] = &["peer_labels"];
+
+/// Checks a comma-separated `body_needs` attribute; returns an error naming the first missing feature.
+pub fn check_needs(raw: Option<&str>) -> Result<Vec<String>, String> {
+    let Some(s) = raw else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for item in s.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+        if !SUPPORTED_NEEDS.contains(&item) {
+            return Err(format!(
+                "body_needs_missing: this body requires feature '{item}' which this reader lacks"
+            ));
+        }
+        out.push(item.to_string());
+    }
+    Ok(out)
+}
+
 fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
     let (f, _) = open_plain(path, false)?;
     let r = PartitionReader::from_file(f).map_err(|_| "the body checkpoint does not open".to_string())?;
     let a = &r.manifest().attrs;
     let get = |k: &str| a.get(k).map(String::as_str);
+    check_needs(get("body_needs"))?;
     // Format version, 1-based (FORMATS lists every format this code reads).
     let version = get("body_format")
         .and_then(|f| FORMATS.iter().position(|x| *x == f))
@@ -3012,6 +3033,37 @@ impl Body {
         sync_dir(dir)?;
         drop(_l);
         Body::open_rw(dir)
+    }
+
+    /// NXDB-87: Forks `src` at timestamp `at` into a brand-new body folder `new_dir` with an intact hash chain.
+    pub fn fork_at(src: &Path, new_dir: &Path, at: u64) -> Result<Body, String> {
+        let (src_ckpt, _, _) = base_state(src)?;
+        let snap = Body::history_at(src, at)?;
+        let forked = Body::create(new_dir)?;
+        drop(forked);
+        let _l = lock(new_dir)?;
+        let jf = open_journal(src, &src_ckpt)?;
+        let mut src_bytes = vec![0u8; snap.journal_len as usize];
+        use std::io::Read;
+        std::io::BufReader::new(jf)
+            .read_exact(&mut src_bytes)
+            .map_err(|_| "cannot read source journal".to_string())?;
+        let jpath = new_dir.join(journal_name(0));
+        std::fs::write(&jpath, &src_bytes).map_err(|_| "cannot write forked journal".to_string())?;
+        let c = Ckpt {
+            seq: snap.seq,
+            head: snap.head.clone(),
+            t: snap.last_t,
+            journal_len: src_bytes.len() as u64,
+            base_seq: src_ckpt.base_seq,
+            base_head: src_ckpt.base_head,
+            base_t: src_ckpt.base_t,
+            root: String::new(),
+        };
+        write_checkpoint(&new_dir.join(CHECKPOINT_FILE), &c, &snap.fac.0.segments(false)?)?;
+        sync_dir(new_dir)?;
+        drop(_l);
+        Body::open_rw(new_dir)
     }
 
     /// Opens a body read-only (no lock; sees every record whole at the moment it is read).
@@ -8673,5 +8725,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn nxdb87_body_fork_at_moment() {
+        let src = tmp("nxdb87-src");
+        let dst = tmp("nxdb87-dst");
+        let mut b = Body::create(&src).unwrap();
+        let _t1 = b.task_add(None, "First", None, 1).unwrap();
+        let moment_after_first = b.last_t;
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let _t2 = b.task_add(None, "Second", None, 2).unwrap();
+        drop(b);
+
+        let forked = Body::fork_at(&src, &dst, moment_after_first).expect("fork_at");
+        let st = forked.status().expect("status");
+        assert_eq!(st.tasks.pending, 1);
+        let ledger = forked.ledger().expect("ledger");
+        assert!(ledger.render_checklist().contains("First"));
+        assert!(!ledger.render_checklist().contains("Second"));
+        drop(forked);
+        Body::verify(&dst).expect("forked body hash chain verifies");
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(&dst);
+    }
+
+    #[test]
+    fn nxdb93_needs_list_reports_missing_feature_by_name() {
+        assert!(check_needs(None).unwrap().is_empty());
+        assert_eq!(check_needs(Some("peer_labels")).unwrap(), vec!["peer_labels"]);
+        let err = check_needs(Some("peer_labels, future_quantum_sync")).unwrap_err();
+        assert!(err.contains("future_quantum_sync"), "{err}");
     }
 }

@@ -234,6 +234,7 @@ pub struct A11yMeasured {
 
 /// An action an agent took or plans to take on a screen.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Action {
     /// One of [`ACTION_KINDS`].
     pub kind: String,
@@ -326,6 +327,9 @@ pub struct StateRec {
     /// `[controls, unlabeled, unreachable, reach_reported]`; absent for picture states and older records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub a11y: Option<[u32; 4]>,
+    /// NXDB-99: True when the state's label came from a peer pack; `export_peer --labels` omits it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub peer_label: bool,
 }
 
 /// One stored edge (checkpoint form). `peer` marks counts that came from a peer pack (EMB-14/15): the first local
@@ -1045,6 +1049,7 @@ impl Atlas {
                 first_ms: t,
                 last_ms: t,
                 a11y,
+                peer_label: false,
             },
         )
     }
@@ -1124,7 +1129,16 @@ impl Atlas {
         if let Some(old) = s.label.replace(label.to_string()) {
             self.labels.remove(&(s.app.clone(), old));
         }
+        s.peer_label = false;
         self.labels.insert((s.app.clone(), label.to_string()), id.to_string());
+        Ok(())
+    }
+
+    pub(crate) fn apply_peer_label(&mut self, id: &str, label: &str) -> Result<(), String> {
+        self.apply_label(id, label)?;
+        if let Some(s) = self.states.get_mut(id) {
+            s.peer_label = true;
+        }
         Ok(())
     }
 
@@ -1540,7 +1554,11 @@ impl Atlas {
                     // The same 64 bits nexus-embodb keeps as a signed SQLite integer.
                     dhash: st.dhash.map(|h| h as i64),
                     nodes: st.nodes as i64,
-                    label: if include_labels { st.label.clone() } else { None },
+                    label: if include_labels && !st.peer_label {
+                        st.label.clone()
+                    } else {
+                        None
+                    },
                 });
             }
             let mut es: Vec<&EdgeRec> = self
@@ -1676,6 +1694,7 @@ impl Atlas {
                     first_ms: t,
                     last_ms: t,
                     a11y: None,
+                    peer_label: false,
                 },
             )?;
         }
@@ -1683,7 +1702,7 @@ impl Atlas {
             let Some(l) = s.label.as_deref() else { continue };
             let has = self.states.get(&s.id).is_some_and(|x| x.label.is_some());
             if !has && !self.labels.contains_key(&(s.app.clone(), l.to_string())) {
-                self.apply_label(&s.id, l)?;
+                self.apply_peer_label(&s.id, l)?;
             }
         }
         for e in edges {
@@ -2312,5 +2331,48 @@ mod tests {
         let mut forged = a.checkpoint();
         forged.states.get_mut(&id).unwrap().source = "pixels".into();
         assert!(Atlas::from_checkpoint(forged).is_err());
+    }
+
+    #[test]
+    fn nxdb99_peer_label_on_own_screen_is_excluded_from_export_labels() {
+        let mut local = Atlas::default();
+        let s_id = "aa".repeat(16);
+        local
+            .apply_state(
+                &s_id,
+                "notepad",
+                "tree",
+                Sighting {
+                    dhash: None,
+                    nodes: 1,
+                    a11y: None,
+                },
+                100,
+            )
+            .unwrap();
+
+        let peer_seg = PeerSegment {
+            states: vec![PeerState {
+                id: s_id.clone(),
+                app: "notepad".into(),
+                source: "tree".into(),
+                dhash: None,
+                nodes: 1,
+                label: Some("PeerWord".into()),
+            }],
+            edges: vec![],
+        };
+        local.apply_peer(&peer_seg.states, &peer_seg.edges, 200).unwrap();
+        assert_eq!(local.info(&s_id, false).unwrap().label.as_deref(), Some("PeerWord"));
+
+        // Even with include_labels = true, the peer-supplied label must NOT be exported under this body's key.
+        let exported = local.export_peer(&["notepad".into()], true).unwrap();
+        assert_eq!(exported.states.len(), 1);
+        assert_eq!(exported.states[0].label, None);
+
+        // Once the person sets their own label on that screen, it IS exported when include_labels = true.
+        local.apply_label(&s_id, "MyOwnWord").unwrap();
+        let exported2 = local.export_peer(&["notepad".into()], true).unwrap();
+        assert_eq!(exported2.states[0].label.as_deref(), Some("MyOwnWord"));
     }
 }

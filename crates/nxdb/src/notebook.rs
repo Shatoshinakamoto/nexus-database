@@ -558,8 +558,13 @@ fn rank_words(text: &str) -> Vec<String> {
     out
 }
 
+/// Weight applied to an inflected word match (when the exact query word is absent) in BM25 ranking (NXDB-97).
+/// Strictly below 1.0 / (k1 + 1) (= 0.4545) so no number of inflected hits can outscore an exact match.
+const VARIANT_FACTOR: f64 = 0.3;
+
 /// BM25 ranking of candidate passages for a query (k1 1.2, b 0.75; catdb's settings; catdb NTI-114: words on a
-/// Markdown heading line count 3 times; NXDB-91 / catdb NTI-148: words are [`rank_words`]). Ties keep candidate
+/// Markdown heading line count 3 times; NXDB-91 / catdb NTI-148: words are [`rank_words`]; NXDB-97: common
+/// English inflections from `store_variants::inflections` fallback when exact word is absent). Ties keep candidate
 /// order.
 fn bm25_top(cands: &[Candidate], query: &str, k: usize) -> Vec<usize> {
     let tfs: Vec<HashMap<String, usize>> = cands
@@ -585,18 +590,40 @@ fn bm25_top(cands: &[Candidate], query: &str, k: usize) -> Vec<usize> {
             *df.entry(w.as_str()).or_insert(0) += 1;
         }
     }
-    let q: Vec<String> = rank_words(query);
+    let q_words: Vec<String> = rank_words(query);
+    let q_set: HashSet<&str> = q_words.iter().map(String::as_str).collect();
+    let q: Vec<(String, Vec<String>)> = q_words
+        .iter()
+        .map(|w| {
+            let forms = crate::store::variants::inflections(w)
+                .into_iter()
+                .filter(|f| !q_set.contains(f.as_str()))
+                .collect();
+            (w.clone(), forms)
+        })
+        .collect();
+    let score_term = |w: &str, tf: &HashMap<String, usize>, len: f64| -> Option<f64> {
+        let f = *tf.get(w)? as f64;
+        let c = *df.get(w)? as f64;
+        let idf = (1.0 + (n - c + 0.5) / (c + 0.5)).ln();
+        Some(idf * f * 2.2 / (f + 1.2 * (0.25 + 0.75 * len / avg.max(1.0))))
+    };
     let mut scored: Vec<(f64, usize)> = tfs
         .iter()
         .enumerate()
         .map(|(i, tf)| {
             let s: f64 = q
                 .iter()
-                .filter_map(|w| {
-                    let f = *tf.get(w)? as f64;
-                    let c = *df.get(w.as_str())? as f64;
-                    let idf = (1.0 + (n - c + 0.5) / (c + 0.5)).ln();
-                    Some(idf * f * 2.2 / (f + 1.2 * (0.25 + 0.75 * lens[i] / avg.max(1.0))))
+                .filter_map(|(w, forms)| {
+                    if let Some(exact) = score_term(w, tf, lens[i]) {
+                        Some(exact)
+                    } else {
+                        forms
+                            .iter()
+                            .filter_map(|v| score_term(v, tf, lens[i]))
+                            .reduce(f64::max)
+                            .map(|best_var| best_var * VARIANT_FACTOR)
+                    }
                 })
                 .sum();
             (s, i)
@@ -893,10 +920,21 @@ pub fn window(text: &str, query: &str, max: usize) -> String {
     }
     // One score per segment, computed once. A question word counts more the fewer body segments hold it (a word in
     // one sentence points at that sentence; a word in every sentence points nowhere), and double when it has a
-    // digit. Label lines score nothing.
+    // digit. Exact word matches count 3x inflected fallback matches so exact phrasing always wins. Label lines
+    // score nothing.
     let labels = label_len(text);
     let q: BTreeSet<String> = rank_words(query).into_iter().collect();
-    let held: Vec<Vec<&String>> = segs
+    let q_forms: Vec<(String, Vec<String>)> = q
+        .iter()
+        .map(|x| {
+            let fs = crate::store::variants::inflections(x)
+                .into_iter()
+                .filter(|f| !q.contains(f))
+                .collect();
+            (x.clone(), fs)
+        })
+        .collect();
+    let held: Vec<Vec<(usize, bool)>> = segs
         .iter()
         .zip(&starts)
         .map(|(seg, &at)| {
@@ -904,18 +942,36 @@ pub fn window(text: &str, query: &str, max: usize) -> String {
                 return Vec::new();
             }
             let w: HashSet<String> = rank_words(seg).into_iter().collect();
-            q.iter().filter(|x| w.contains(*x)).collect()
+            q_forms
+                .iter()
+                .enumerate()
+                .filter_map(|(qi, (x, fs))| {
+                    if w.contains(x) {
+                        Some((qi, true))
+                    } else if fs.iter().any(|f| w.contains(f)) {
+                        Some((qi, false))
+                    } else {
+                        None
+                    }
+                })
+                .collect()
         })
         .collect();
-    let mut spread: HashMap<&String, usize> = HashMap::new();
-    for x in held.iter().flatten() {
-        *spread.entry(*x).or_insert(0) += 1;
+    let mut spread: HashMap<usize, usize> = HashMap::new();
+    for &(qi, _) in held.iter().flatten() {
+        *spread.entry(qi).or_insert(0) += 1;
     }
     let scores: Vec<usize> = held
         .iter()
         .map(|xs| {
             xs.iter()
-                .map(|x| (RARITY_SCALE / spread[*x]).max(1) * if x.chars().any(|c| c.is_ascii_digit()) { 2 } else { 1 })
+                .map(|&(qi, exact)| {
+                    let word = &q_forms[qi].0;
+                    let rarity = (RARITY_SCALE / spread[&qi]).max(1);
+                    let kind = if exact { 3 } else { 1 };
+                    let digit = if word.chars().any(|c| c.is_ascii_digit()) { 2 } else { 1 };
+                    rarity * kind * digit
+                })
                 .sum()
         })
         .collect();
@@ -1895,5 +1951,43 @@ mod tests {
         // check must use the same question).
         let other = prepare_ask(&st, &src, "What general background is there about the tool?", "m").unwrap();
         assert_ne!(other.shown_digest, p.shown_digest);
+    }
+
+    /// NXDB-97: inflections ("importer" -> "import", "polls" -> "poll") raise missing inflected passages without
+    /// ever moving wrong / variant-only passages above exact matches or widening strict citation attribution.
+    #[test]
+    fn nxdb97_inflections_help_miss_without_promoting_wrong_passages_above_exact() {
+        let cand = |id: u64, src: &str, text: &str| Candidate {
+            id,
+            topic: "docs".into(),
+            source: src.into(),
+            partition_root: String::new(),
+            text: text.into(),
+        };
+        let cands = vec![
+            cand(1, "other.md", "Unrelated cache and memory notes."),
+            cand(2, "roster.md", "Import: 5,000 files, 256 KiB per file in one folder."),
+        ];
+        let top = bm25_top(&cands, "How large is one file the importer reads?", 2);
+        assert_eq!(top, vec![1]);
+
+        // Exact match always beats repeated inflections / false stems ("folder" exact vs "fold" repeated).
+        let exact_vs_var = vec![
+            cand(1, "wrong.md", "A fold fold fold fold of the body journal."),
+            cand(2, "exact.md", "One folder in the layout holds snapshots."),
+        ];
+        let ranked = bm25_top(&exact_vs_var, "Where does one folder hold snapshots?", 2);
+        assert_eq!(ranked[0], 1);
+
+        // Long window picks exact sentence first, inflected sentence over none.
+        let filler = "Neutral padding words about unrelated things. ".repeat(35);
+        let text = format!("{filler}The poll runs once per second. {filler}");
+        let w = window(&text, "How often does the view polls?", 1000);
+        assert!(w.contains("poll runs"), "{w}");
+
+        // Attribution remains strictly un-stemmed so inflections never widen citation checks.
+        let shown = shown_from(&cands, &top, "How large is one file the importer reads?");
+        let marked = attribute("The importer limits size.", &shown, "What is the limit?");
+        assert!(marked.iter().all(|s| s.cite.is_none()));
     }
 }

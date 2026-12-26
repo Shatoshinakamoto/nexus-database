@@ -1,0 +1,3198 @@
+{
+ "format": "nxdb91-notebook-retrieval-v1",
+ "sets": {
+  "65": {
+   "before": {
+    "set": "65",
+    "passages": 80,
+    "in_scope": 20,
+    "answerable": 20,
+    "picked": 19,
+    "readable": 19,
+    "readable_first": 8,
+    "mean_reciprocal_rank": 0.6158,
+    "out_of_scope": 4,
+    "out_of_scope_nothing_shown": 0,
+    "prompt_ms_p50": 23.8,
+    "rows": [
+     {
+      "q": "What is the largest text the remember tool accepts?",
+      "in_scope": true,
+      "file": "agent-memory.md",
+      "answerable": true,
+      "picked_rank": 5,
+      "readable_rank": 5,
+      "shown": [
+       "agent-memory.md",
+       "document-conversion.md#part-21",
+       "agent-memory.md#part-8",
+       "agent-memory.md#part-2",
+       "agent-memory.md#part-3",
+       "agent-memory.md#part-4"
+      ]
+     },
+     {
+      "q": "Which server flag must be set before remember and rollback are offered?",
+      "in_scope": true,
+      "file": "agent-memory.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "agent-memory.md",
+       "agent-memory.md#part-4",
+       "agent-memory.md#part-2",
+       "document-conversion.md#part-39",
+       "agent-memory.md#part-8",
+       "agent-memory.md#part-3"
+      ]
+     },
+     {
+      "q": "What happens when the memory store reaches 50,000 versions?",
+      "in_scope": true,
+      "file": "agent-memory.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "agent-memory.md#part-4",
+       "agent-memory.md#part-8",
+       "agent-memory.md",
+       "agent-memory.md#part-2",
+       "agent-memory.md#part-3",
+       "agent-memory.md#part-7"
+      ]
+     },
+     {
+      "q": "Which error is returned when both to_version and to_tag are given to rollback?",
+      "in_scope": true,
+      "file": "agent-memory.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "agent-memory.md#part-8",
+       "agent-memory.md#part-3",
+       "agent-memory.md#part-2",
+       "agent-memory.md#part-4",
+       "agent-transcripts.md#part-8",
+       "agent-memory.md#part-6"
+      ]
+     },
+     {
+      "q": "What is the default number of results for recall?",
+      "in_scope": true,
+      "file": "agent-memory.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 2,
+      "shown": [
+       "agent-memory.md#part-4",
+       "agent-memory.md#part-3",
+       "agent-memory.md#part-2",
+       "document-conversion.md#part-12",
+       "agent-memory.md#part-5",
+       "document-conversion.md#part-2"
+      ]
+     },
+     {
+      "q": "Where does NEXUS look for Codex sessions?",
+      "in_scope": true,
+      "file": "agent-transcripts.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "agent-transcripts.md#part-2",
+       "agent-transcripts.md#part-7",
+       "agent-transcripts.md#part-9",
+       "agent-transcripts.md",
+       "agent-transcripts.md#part-10",
+       "nexus-pack.md#part-12"
+      ]
+     },
+     {
+      "q": "Are transcript sources on or off by default?",
+      "in_scope": true,
+      "file": "agent-transcripts.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "agent-transcripts.md#part-4",
+       "agent-transcripts.md#part-6",
+       "nexus-pack.md#part-8",
+       "agent-transcripts.md",
+       "document-conversion.md#part-29",
+       "document-conversion.md#part-37"
+      ]
+     },
+     {
+      "q": "What is the size cap per transcript file?",
+      "in_scope": true,
+      "file": "agent-transcripts.md",
+      "answerable": true,
+      "picked_rank": 3,
+      "readable_rank": 3,
+      "shown": [
+       "nexus-pack.md#part-12",
+       "agent-transcripts.md#part-3",
+       "agent-transcripts.md#part-9",
+       "document-conversion.md#part-23",
+       "nexus-pack.md#part-3",
+       "nexus-pack.md#part-13"
+      ]
+     },
+     {
+      "q": "How many files can one transcript import read at most?",
+      "in_scope": true,
+      "file": "agent-transcripts.md",
+      "answerable": true,
+      "picked_rank": 3,
+      "readable_rank": 3,
+      "shown": [
+       "agent-transcripts.md#part-3",
+       "agent-transcripts.md#part-4",
+       "agent-transcripts.md#part-5",
+       "nexus-pack.md#part-4",
+       "agent-transcripts.md#part-2",
+       "nexus-pack.md#part-8"
+      ]
+     },
+     {
+      "q": "Which agents' transcripts can be imported?",
+      "in_scope": true,
+      "file": "agent-transcripts.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "agent-transcripts.md#part-5",
+       "agent-transcripts.md",
+       "agent-transcripts.md#part-7",
+       "agent-transcripts.md#part-8",
+       "agent-memory.md#part-6",
+       "agent-transcripts.md#part-6"
+      ]
+     },
+     {
+      "q": "Which crate does nexus-docconv use to convert documents?",
+      "in_scope": true,
+      "file": "document-conversion.md",
+      "answerable": true,
+      "picked_rank": 5,
+      "readable_rank": 5,
+      "shown": [
+       "document-conversion.md#part-7",
+       "document-conversion.md#part-35",
+       "document-conversion.md#part-16",
+       "document-conversion.md#part-13",
+       "document-conversion.md#part-25",
+       "document-conversion.md#part-3"
+      ]
+     },
+     {
+      "q": "What is the input size cap of the document conversion helper?",
+      "in_scope": true,
+      "file": "document-conversion.md",
+      "answerable": true,
+      "picked_rank": null,
+      "readable_rank": null,
+      "shown": [
+       "document-conversion.md#part-13",
+       "nexus-pack.md#part-12",
+       "document-conversion.md#part-2",
+       "document-conversion.md",
+       "document-conversion.md#part-5",
+       "document-conversion.md#part-23"
+      ]
+     },
+     {
+      "q": "What filter does the conversion helper install before parsing?",
+      "in_scope": true,
+      "file": "document-conversion.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "document-conversion.md#part-10",
+       "document-conversion.md#part-5",
+       "document-conversion.md#part-27",
+       "document-conversion.md#part-2",
+       "document-conversion.md#part-25",
+       "document-conversion.md#part-9"
+      ]
+     },
+     {
+      "q": "What happens to an answer from a helper that could still open files?",
+      "in_scope": true,
+      "file": "document-conversion.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "document-conversion.md#part-5",
+       "document-conversion.md#part-23",
+       "document-conversion.md#part-24",
+       "document-conversion.md#part-11",
+       "document-conversion.md#part-3",
+       "document-conversion.md#part-9"
+      ]
+     },
+     {
+      "q": "What converter id is recorded in the document notes?",
+      "in_scope": true,
+      "file": "document-conversion.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "document-conversion.md#part-38",
+       "document-conversion.md#part-3",
+       "document-conversion.md#part-16",
+       "document-conversion.md#part-13",
+       "document-conversion.md#part-20",
+       "agent-transcripts.md#part-5"
+      ]
+     },
+     {
+      "q": "Which tool gave the idea for nexus pack?",
+      "in_scope": true,
+      "file": "nexus-pack.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "nexus-pack.md",
+       "document-conversion.md#part-27",
+       "agent-transcripts.md#part-10",
+       "agent-transcripts.md",
+       "agent-transcripts.md#part-2",
+       "nexus-pack.md#part-10"
+      ]
+     },
+     {
+      "q": "Which nexus pack flag shrinks code files to their declarations?",
+      "in_scope": true,
+      "file": "nexus-pack.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "nexus-pack.md#part-2",
+       "nexus-pack.md#part-18",
+       "nexus-pack.md#part-8",
+       "nexus-pack.md#part-17",
+       "nexus-pack.md#part-7",
+       "nexus-pack.md#part-15"
+      ]
+     },
+     {
+      "q": "Which nexus pack flag gives exact token counts for one model?",
+      "in_scope": true,
+      "file": "nexus-pack.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "nexus-pack.md#part-16",
+       "nexus-pack.md#part-17",
+       "nexus-pack.md#part-2",
+       "nexus-pack.md",
+       "nexus-pack.md#part-18",
+       "nexus-pack.md#part-11"
+      ]
+     },
+     {
+      "q": "Which configuration file from another tool does nexus pack read?",
+      "in_scope": true,
+      "file": "nexus-pack.md",
+      "answerable": true,
+      "picked_rank": 4,
+      "readable_rank": 4,
+      "shown": [
+       "nexus-pack.md#part-11",
+       "agent-transcripts.md#part-7",
+       "agent-transcripts.md",
+       "nexus-pack.md#part-8",
+       "agent-transcripts.md#part-2",
+       "agent-transcripts.md#part-4"
+      ]
+     },
+     {
+      "q": "Does nexus pack read files whose names look secret?",
+      "in_scope": true,
+      "file": "nexus-pack.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "nexus-pack.md#part-2",
+       "nexus-pack.md#part-3",
+       "nexus-pack.md#part-5",
+       "agent-transcripts.md#part-4",
+       "nexus-pack.md#part-11",
+       "nexus-pack.md#part-13"
+      ]
+     },
+     {
+      "q": "What GPU does nexus pack need?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "How much does the Agency memory service cost per month?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "Who is the chief executive of Firecrawl?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "Which Windows registry key stores the transcript switch?",
+      "in_scope": false,
+      "nothing_shown": false
+     }
+    ]
+   },
+   "after": {
+    "set": "65",
+    "passages": 80,
+    "in_scope": 20,
+    "answerable": 20,
+    "picked": 19,
+    "readable": 19,
+    "readable_first": 9,
+    "mean_reciprocal_rank": 0.6467,
+    "out_of_scope": 4,
+    "out_of_scope_nothing_shown": 0,
+    "prompt_ms_p50": 23.9,
+    "rows": [
+     {
+      "q": "What is the largest text the remember tool accepts?",
+      "in_scope": true,
+      "file": "agent-memory.md",
+      "answerable": true,
+      "picked_rank": 5,
+      "readable_rank": 5,
+      "shown": [
+       "agent-memory.md",
+       "document-conversion.md#part-21",
+       "agent-memory.md#part-8",
+       "agent-memory.md#part-2",
+       "agent-memory.md#part-3",
+       "agent-transcripts.md#part-3"
+      ]
+     },
+     {
+      "q": "Which server flag must be set before remember and rollback are offered?",
+      "in_scope": true,
+      "file": "agent-memory.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "agent-memory.md",
+       "agent-memory.md#part-4",
+       "agent-memory.md#part-2",
+       "document-conversion.md#part-39",
+       "agent-memory.md#part-8",
+       "agent-memory.md#part-3"
+      ]
+     },
+     {
+      "q": "What happens when the memory store reaches 50,000 versions?",
+      "in_scope": true,
+      "file": "agent-memory.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "agent-memory.md#part-4",
+       "agent-memory.md#part-8",
+       "agent-memory.md",
+       "agent-memory.md#part-3",
+       "agent-memory.md#part-2",
+       "agent-memory.md#part-7"
+      ]
+     },
+     {
+      "q": "Which error is returned when both to_version and to_tag are given to rollback?",
+      "in_scope": true,
+      "file": "agent-memory.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "agent-memory.md#part-8",
+       "agent-memory.md#part-3",
+       "agent-memory.md#part-2",
+       "agent-memory.md#part-4",
+       "agent-transcripts.md#part-8",
+       "agent-memory.md"
+      ]
+     },
+     {
+      "q": "What is the default number of results for recall?",
+      "in_scope": true,
+      "file": "agent-memory.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 2,
+      "shown": [
+       "agent-memory.md#part-4",
+       "agent-memory.md#part-3",
+       "agent-memory.md#part-2",
+       "document-conversion.md#part-12",
+       "agent-memory.md#part-5",
+       "document-conversion.md#part-2"
+      ]
+     },
+     {
+      "q": "Where does NEXUS look for Codex sessions?",
+      "in_scope": true,
+      "file": "agent-transcripts.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "agent-transcripts.md#part-2",
+       "agent-transcripts.md#part-7",
+       "agent-transcripts.md#part-9",
+       "agent-transcripts.md",
+       "agent-transcripts.md#part-10",
+       "nexus-pack.md#part-12"
+      ]
+     },
+     {
+      "q": "Are transcript sources on or off by default?",
+      "in_scope": true,
+      "file": "agent-transcripts.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "agent-transcripts.md#part-4",
+       "agent-transcripts.md#part-6",
+       "nexus-pack.md#part-8",
+       "agent-transcripts.md",
+       "agent-transcripts.md#part-10",
+       "document-conversion.md#part-29"
+      ]
+     },
+     {
+      "q": "What is the size cap per transcript file?",
+      "in_scope": true,
+      "file": "agent-transcripts.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "nexus-pack.md#part-12",
+       "agent-transcripts.md#part-9",
+       "nexus-pack.md#part-3",
+       "agent-transcripts.md#part-3",
+       "document-conversion.md#part-23",
+       "nexus-pack.md#part-13"
+      ]
+     },
+     {
+      "q": "How many files can one transcript import read at most?",
+      "in_scope": true,
+      "file": "agent-transcripts.md",
+      "answerable": true,
+      "picked_rank": 3,
+      "readable_rank": 3,
+      "shown": [
+       "agent-transcripts.md#part-3",
+       "agent-transcripts.md#part-4",
+       "agent-transcripts.md#part-5",
+       "nexus-pack.md#part-4",
+       "agent-transcripts.md#part-2",
+       "nexus-pack.md#part-8"
+      ]
+     },
+     {
+      "q": "Which agents' transcripts can be imported?",
+      "in_scope": true,
+      "file": "agent-transcripts.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "agent-transcripts.md#part-5",
+       "agent-transcripts.md",
+       "agent-transcripts.md#part-7",
+       "agent-transcripts.md#part-6",
+       "agent-transcripts.md#part-8",
+       "agent-memory.md#part-6"
+      ]
+     },
+     {
+      "q": "Which crate does nexus-docconv use to convert documents?",
+      "in_scope": true,
+      "file": "document-conversion.md",
+      "answerable": true,
+      "picked_rank": 5,
+      "readable_rank": 5,
+      "shown": [
+       "document-conversion.md#part-7",
+       "document-conversion.md#part-35",
+       "document-conversion.md#part-16",
+       "document-conversion.md#part-13",
+       "document-conversion.md#part-2",
+       "document-conversion.md#part-3"
+      ]
+     },
+     {
+      "q": "What is the input size cap of the document conversion helper?",
+      "in_scope": true,
+      "file": "document-conversion.md",
+      "answerable": true,
+      "picked_rank": null,
+      "readable_rank": null,
+      "shown": [
+       "document-conversion.md#part-13",
+       "nexus-pack.md#part-12",
+       "document-conversion.md#part-2",
+       "document-conversion.md",
+       "document-conversion.md#part-5",
+       "document-conversion.md#part-23"
+      ]
+     },
+     {
+      "q": "What filter does the conversion helper install before parsing?",
+      "in_scope": true,
+      "file": "document-conversion.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "document-conversion.md#part-10",
+       "document-conversion.md#part-5",
+       "document-conversion.md#part-27",
+       "document-conversion.md#part-9",
+       "document-conversion.md#part-2",
+       "document-conversion.md#part-25"
+      ]
+     },
+     {
+      "q": "What happens to an answer from a helper that could still open files?",
+      "in_scope": true,
+      "file": "document-conversion.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "document-conversion.md#part-5",
+       "document-conversion.md#part-23",
+       "document-conversion.md#part-24",
+       "document-conversion.md#part-11",
+       "document-conversion.md#part-3",
+       "document-conversion.md#part-9"
+      ]
+     },
+     {
+      "q": "What converter id is recorded in the document notes?",
+      "in_scope": true,
+      "file": "document-conversion.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "document-conversion.md#part-3",
+       "document-conversion.md#part-38",
+       "document-conversion.md#part-16",
+       "document-conversion.md#part-13",
+       "document-conversion.md#part-20",
+       "agent-transcripts.md#part-5"
+      ]
+     },
+     {
+      "q": "Which tool gave the idea for nexus pack?",
+      "in_scope": true,
+      "file": "nexus-pack.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "nexus-pack.md",
+       "document-conversion.md#part-27",
+       "agent-transcripts.md#part-10",
+       "agent-transcripts.md",
+       "agent-transcripts.md#part-2",
+       "nexus-pack.md#part-10"
+      ]
+     },
+     {
+      "q": "Which nexus pack flag shrinks code files to their declarations?",
+      "in_scope": true,
+      "file": "nexus-pack.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "nexus-pack.md#part-2",
+       "nexus-pack.md#part-18",
+       "nexus-pack.md#part-8",
+       "nexus-pack.md#part-4",
+       "nexus-pack.md#part-17",
+       "nexus-pack.md#part-7"
+      ]
+     },
+     {
+      "q": "Which nexus pack flag gives exact token counts for one model?",
+      "in_scope": true,
+      "file": "nexus-pack.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "nexus-pack.md#part-16",
+       "nexus-pack.md#part-17",
+       "nexus-pack.md#part-2",
+       "nexus-pack.md",
+       "nexus-pack.md#part-11",
+       "nexus-pack.md#part-18"
+      ]
+     },
+     {
+      "q": "Which configuration file from another tool does nexus pack read?",
+      "in_scope": true,
+      "file": "nexus-pack.md",
+      "answerable": true,
+      "picked_rank": 5,
+      "readable_rank": 5,
+      "shown": [
+       "nexus-pack.md#part-11",
+       "agent-transcripts.md#part-2",
+       "agent-transcripts.md#part-7",
+       "agent-transcripts.md",
+       "nexus-pack.md#part-8",
+       "agent-transcripts.md#part-4"
+      ]
+     },
+     {
+      "q": "Does nexus pack read files whose names look secret?",
+      "in_scope": true,
+      "file": "nexus-pack.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "nexus-pack.md#part-2",
+       "nexus-pack.md#part-3",
+       "nexus-pack.md#part-5",
+       "nexus-pack.md#part-11",
+       "agent-transcripts.md#part-4",
+       "nexus-pack.md#part-12"
+      ]
+     },
+     {
+      "q": "What GPU does nexus pack need?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "How much does the Agency memory service cost per month?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "Who is the chief executive of Firecrawl?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "Which Windows registry key stores the transcript switch?",
+      "in_scope": false,
+      "nothing_shown": false
+     }
+    ]
+   }
+  },
+  "114": {
+   "before": {
+    "set": "114",
+    "passages": 52,
+    "in_scope": 20,
+    "answerable": 20,
+    "picked": 19,
+    "readable": 19,
+    "readable_first": 11,
+    "mean_reciprocal_rank": 0.71,
+    "out_of_scope": 4,
+    "out_of_scope_nothing_shown": 0,
+    "prompt_ms_p50": 21.0,
+    "rows": [
+     {
+      "q": "How many specialist agent definitions does the imported agent roster hold?",
+      "in_scope": true,
+      "file": "agent-roster.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "agent-roster.md",
+       "agent-roster.md#part-2",
+       "agent-roster.md#part-8",
+       "agent-roster.md#part-11",
+       "agent-roster.md#part-3",
+       "agent-roster.md#part-7"
+      ]
+     },
+     {
+      "q": "What is the largest size of one file the roster importer reads?",
+      "in_scope": true,
+      "file": "agent-roster.md",
+      "answerable": true,
+      "picked_rank": null,
+      "readable_rank": null,
+      "shown": [
+       "agent-roster.md#part-2",
+       "agent-roster.md#part-11",
+       "agent-roster.md#part-7",
+       "agent-roster.md#part-5",
+       "agent-roster.md#part-3",
+       "agent-roster.md#part-12"
+      ]
+     },
+     {
+      "q": "What file mode is the roster JSON created with when --out is used?",
+      "in_scope": true,
+      "file": "agent-roster.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "agent-roster.md#part-6",
+       "agent-roster.md#part-7",
+       "agent-roster.md#part-12",
+       "agent-roster.md",
+       "hybrid-signatures.md#part-5",
+       "agent-roster.md#part-2"
+      ]
+     },
+     {
+      "q": "How is the division of the suggested roles chosen?",
+      "in_scope": true,
+      "file": "agent-roster.md",
+      "answerable": true,
+      "picked_rank": 5,
+      "readable_rank": 5,
+      "shown": [
+       "agent-roster.md#part-3",
+       "agent-roster.md#part-9",
+       "agent-roster.md#part-11",
+       "agent-roster.md#part-8",
+       "agent-roster.md#part-4",
+       "agent-roster.md#part-2"
+      ]
+     },
+     {
+      "q": "What top-1 division accuracy did the routing gate demand?",
+      "in_scope": true,
+      "file": "agent-roster.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "agent-roster.md#part-13",
+       "agent-roster.md",
+       "agent-roster.md#part-11",
+       "agent-roster.md#part-14",
+       "agent-roster.md#part-4",
+       "agent-roster.md#part-3"
+      ]
+     },
+     {
+      "q": "How often does the Activity view poll for held tool calls?",
+      "in_scope": true,
+      "file": "held-tool-calls.md",
+      "answerable": true,
+      "picked_rank": 3,
+      "readable_rank": 3,
+      "shown": [
+       "held-tool-calls.md#part-11",
+       "held-tool-calls.md#part-2",
+       "held-tool-calls.md#part-4",
+       "held-tool-calls.md",
+       "held-tool-calls.md#part-3",
+       "held-tool-calls.md#part-9"
+      ]
+     },
+     {
+      "q": "How long is the second approver token the supervisor makes?",
+      "in_scope": true,
+      "file": "held-tool-calls.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "held-tool-calls.md#part-3",
+       "held-tool-calls.md#part-6",
+       "held-tool-calls.md#part-7",
+       "held-tool-calls.md#part-5",
+       "held-tool-calls.md#part-11",
+       "held-tool-calls.md#part-4"
+      ]
+     },
+     {
+      "q": "How many held calls does the gateway list at most?",
+      "in_scope": true,
+      "file": "held-tool-calls.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "held-tool-calls.md#part-11",
+       "held-tool-calls.md#part-4",
+       "held-tool-calls.md",
+       "held-tool-calls.md#part-3",
+       "held-tool-calls.md#part-14",
+       "held-tool-calls.md#part-7"
+      ]
+     },
+     {
+      "q": "Which environment variable carries the tools that need approval to the gateway?",
+      "in_scope": true,
+      "file": "held-tool-calls.md",
+      "answerable": true,
+      "picked_rank": 3,
+      "readable_rank": 3,
+      "shown": [
+       "held-tool-calls.md#part-6",
+       "held-tool-calls.md",
+       "held-tool-calls.md#part-11",
+       "held-tool-calls.md#part-2",
+       "held-tool-calls.md#part-3",
+       "held-tool-calls.md#part-7"
+      ]
+     },
+     {
+      "q": "Which button in the native dialog approves a held call?",
+      "in_scope": true,
+      "file": "held-tool-calls.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "held-tool-calls.md#part-5",
+       "held-tool-calls.md#part-6",
+       "held-tool-calls.md#part-2",
+       "held-tool-calls.md#part-9",
+       "held-tool-calls.md#part-3",
+       "held-tool-calls.md#part-12"
+      ]
+     },
+     {
+      "q": "How many acceptance lines does converge read from one item at most?",
+      "in_scope": true,
+      "file": "develop-converge.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "develop-converge.md#part-3",
+       "develop-converge.md#part-2",
+       "develop-converge.md#part-8",
+       "develop-converge.md#part-7",
+       "develop-converge.md#part-5",
+       "develop-converge.md"
+      ]
+     },
+     {
+      "q": "What prefix does the title of an item added by converge start with?",
+      "in_scope": true,
+      "file": "develop-converge.md",
+      "answerable": true,
+      "picked_rank": 3,
+      "readable_rank": 3,
+      "shown": [
+       "develop-converge.md#part-4",
+       "develop-converge.md#part-6",
+       "develop-converge.md#part-3",
+       "develop-converge.md#part-2",
+       "develop-converge.md#part-7",
+       "develop-converge.md"
+      ]
+     },
+     {
+      "q": "How large can one code file be before converge counts it as not read?",
+      "in_scope": true,
+      "file": "develop-converge.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "develop-converge.md#part-5",
+       "develop-converge.md#part-8",
+       "develop-converge.md",
+       "develop-converge.md#part-3",
+       "agent-roster.md#part-3",
+       "develop-converge.md#part-7"
+      ]
+     },
+     {
+      "q": "How many file names does converge index at most?",
+      "in_scope": true,
+      "file": "develop-converge.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "develop-converge.md#part-3",
+       "develop-converge.md#part-8",
+       "develop-converge.md#part-7",
+       "develop-converge.md#part-4",
+       "develop-converge.md#part-6",
+       "agent-roster.md#part-11"
+      ]
+     },
+     {
+      "q": "In which state does an item added by converge start?",
+      "in_scope": true,
+      "file": "develop-converge.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "develop-converge.md#part-4",
+       "develop-converge.md#part-3",
+       "develop-converge.md#part-2",
+       "develop-converge.md#part-7",
+       "develop-converge.md#part-6",
+       "develop-converge.md"
+      ]
+     },
+     {
+      "q": "How long is an ML-DSA-65 signature in bytes?",
+      "in_scope": true,
+      "file": "hybrid-signatures.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "hybrid-signatures.md#part-3",
+       "hybrid-signatures.md#part-2",
+       "hybrid-signatures.md#part-4",
+       "hybrid-signatures.md",
+       "hybrid-signatures.md#part-7",
+       "hybrid-signatures.md#part-5"
+      ]
+     },
+     {
+      "q": "Which NIST standard defines ML-DSA?",
+      "in_scope": true,
+      "file": "hybrid-signatures.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "hybrid-signatures.md#part-4",
+       "hybrid-signatures.md#part-10",
+       "hybrid-signatures.md#part-3",
+       "hybrid-signatures.md",
+       "hybrid-signatures.md#part-7",
+       "hybrid-signatures.md#part-5"
+      ]
+     },
+     {
+      "q": "Which environment variable makes version 1 signed files fail verification?",
+      "in_scope": true,
+      "file": "hybrid-signatures.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "hybrid-signatures.md",
+       "hybrid-signatures.md#part-8",
+       "hybrid-signatures.md#part-3",
+       "hybrid-signatures.md#part-12",
+       "agent-roster.md#part-14",
+       "hybrid-signatures.md#part-4"
+      ]
+     },
+     {
+      "q": "How many hex characters does the pq_public_key field hold?",
+      "in_scope": true,
+      "file": "hybrid-signatures.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "hybrid-signatures.md#part-3",
+       "hybrid-signatures.md#part-7",
+       "hybrid-signatures.md#part-4",
+       "held-tool-calls.md#part-4",
+       "hybrid-signatures.md#part-9",
+       "hybrid-signatures.md"
+      ]
+     },
+     {
+      "q": "What domain label is signed for a lesson bundle?",
+      "in_scope": true,
+      "file": "hybrid-signatures.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "hybrid-signatures.md",
+       "hybrid-signatures.md#part-4",
+       "hybrid-signatures.md#part-3",
+       "hybrid-signatures.md#part-2",
+       "hybrid-signatures.md#part-12",
+       "hybrid-signatures.md#part-8"
+      ]
+     },
+     {
+      "q": "What does the hardware security token for ML-DSA keys cost?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "Which graphics card does the role picker require?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "Who designed the icon of the Ask me first switch?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "How many people use the converge card every day?",
+      "in_scope": false,
+      "nothing_shown": false
+     }
+    ]
+   },
+   "after": {
+    "set": "114",
+    "passages": 52,
+    "in_scope": 20,
+    "answerable": 20,
+    "picked": 19,
+    "readable": 19,
+    "readable_first": 12,
+    "mean_reciprocal_rank": 0.7417,
+    "out_of_scope": 4,
+    "out_of_scope_nothing_shown": 0,
+    "prompt_ms_p50": 20.5,
+    "rows": [
+     {
+      "q": "How many specialist agent definitions does the imported agent roster hold?",
+      "in_scope": true,
+      "file": "agent-roster.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "agent-roster.md",
+       "agent-roster.md#part-2",
+       "agent-roster.md#part-8",
+       "agent-roster.md#part-3",
+       "agent-roster.md#part-7",
+       "agent-roster.md#part-12"
+      ]
+     },
+     {
+      "q": "What is the largest size of one file the roster importer reads?",
+      "in_scope": true,
+      "file": "agent-roster.md",
+      "answerable": true,
+      "picked_rank": null,
+      "readable_rank": null,
+      "shown": [
+       "agent-roster.md#part-2",
+       "agent-roster.md#part-11",
+       "agent-roster.md#part-7",
+       "agent-roster.md#part-5",
+       "agent-roster.md#part-3",
+       "agent-roster.md"
+      ]
+     },
+     {
+      "q": "What file mode is the roster JSON created with when --out is used?",
+      "in_scope": true,
+      "file": "agent-roster.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "agent-roster.md#part-6",
+       "agent-roster.md#part-7",
+       "agent-roster.md#part-12",
+       "agent-roster.md",
+       "hybrid-signatures.md#part-5",
+       "agent-roster.md#part-2"
+      ]
+     },
+     {
+      "q": "How is the division of the suggested roles chosen?",
+      "in_scope": true,
+      "file": "agent-roster.md",
+      "answerable": true,
+      "picked_rank": 6,
+      "readable_rank": 6,
+      "shown": [
+       "agent-roster.md#part-3",
+       "agent-roster.md#part-9",
+       "agent-roster.md#part-8",
+       "agent-roster.md#part-11",
+       "agent-roster.md#part-2",
+       "agent-roster.md#part-4"
+      ]
+     },
+     {
+      "q": "What top-1 division accuracy did the routing gate demand?",
+      "in_scope": true,
+      "file": "agent-roster.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "agent-roster.md#part-13",
+       "agent-roster.md",
+       "agent-roster.md#part-11",
+       "agent-roster.md#part-14",
+       "agent-roster.md#part-4",
+       "agent-roster.md#part-3"
+      ]
+     },
+     {
+      "q": "How often does the Activity view poll for held tool calls?",
+      "in_scope": true,
+      "file": "held-tool-calls.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "held-tool-calls.md#part-4",
+       "held-tool-calls.md#part-11",
+       "held-tool-calls.md#part-2",
+       "held-tool-calls.md",
+       "held-tool-calls.md#part-3",
+       "held-tool-calls.md#part-9"
+      ]
+     },
+     {
+      "q": "How long is the second approver token the supervisor makes?",
+      "in_scope": true,
+      "file": "held-tool-calls.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "held-tool-calls.md#part-3",
+       "held-tool-calls.md#part-6",
+       "held-tool-calls.md#part-7",
+       "held-tool-calls.md#part-5",
+       "held-tool-calls.md#part-11",
+       "held-tool-calls.md#part-4"
+      ]
+     },
+     {
+      "q": "How many held calls does the gateway list at most?",
+      "in_scope": true,
+      "file": "held-tool-calls.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "held-tool-calls.md#part-11",
+       "held-tool-calls.md#part-4",
+       "held-tool-calls.md",
+       "held-tool-calls.md#part-10",
+       "held-tool-calls.md#part-3",
+       "held-tool-calls.md#part-14"
+      ]
+     },
+     {
+      "q": "Which environment variable carries the tools that need approval to the gateway?",
+      "in_scope": true,
+      "file": "held-tool-calls.md",
+      "answerable": true,
+      "picked_rank": 3,
+      "readable_rank": 3,
+      "shown": [
+       "held-tool-calls.md#part-6",
+       "held-tool-calls.md",
+       "held-tool-calls.md#part-11",
+       "held-tool-calls.md#part-2",
+       "held-tool-calls.md#part-3",
+       "held-tool-calls.md#part-7"
+      ]
+     },
+     {
+      "q": "Which button in the native dialog approves a held call?",
+      "in_scope": true,
+      "file": "held-tool-calls.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "held-tool-calls.md#part-5",
+       "held-tool-calls.md#part-6",
+       "held-tool-calls.md#part-2",
+       "held-tool-calls.md#part-3",
+       "held-tool-calls.md#part-12",
+       "held-tool-calls.md#part-9"
+      ]
+     },
+     {
+      "q": "How many acceptance lines does converge read from one item at most?",
+      "in_scope": true,
+      "file": "develop-converge.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "develop-converge.md#part-3",
+       "develop-converge.md#part-2",
+       "develop-converge.md#part-8",
+       "develop-converge.md#part-7",
+       "develop-converge.md#part-5",
+       "develop-converge.md#part-6"
+      ]
+     },
+     {
+      "q": "What prefix does the title of an item added by converge start with?",
+      "in_scope": true,
+      "file": "develop-converge.md",
+      "answerable": true,
+      "picked_rank": 3,
+      "readable_rank": 3,
+      "shown": [
+       "develop-converge.md#part-4",
+       "develop-converge.md#part-6",
+       "develop-converge.md#part-3",
+       "develop-converge.md#part-2",
+       "develop-converge.md#part-7",
+       "develop-converge.md"
+      ]
+     },
+     {
+      "q": "How large can one code file be before converge counts it as not read?",
+      "in_scope": true,
+      "file": "develop-converge.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "develop-converge.md#part-8",
+       "develop-converge.md#part-5",
+       "develop-converge.md",
+       "develop-converge.md#part-10",
+       "agent-roster.md#part-3",
+       "develop-converge.md#part-3"
+      ]
+     },
+     {
+      "q": "How many file names does converge index at most?",
+      "in_scope": true,
+      "file": "develop-converge.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "develop-converge.md#part-3",
+       "develop-converge.md#part-8",
+       "develop-converge.md#part-4",
+       "develop-converge.md#part-7",
+       "develop-converge.md#part-6",
+       "develop-converge.md"
+      ]
+     },
+     {
+      "q": "In which state does an item added by converge start?",
+      "in_scope": true,
+      "file": "develop-converge.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "develop-converge.md#part-4",
+       "develop-converge.md#part-3",
+       "develop-converge.md#part-2",
+       "develop-converge.md#part-7",
+       "develop-converge.md",
+       "develop-converge.md#part-6"
+      ]
+     },
+     {
+      "q": "How long is an ML-DSA-65 signature in bytes?",
+      "in_scope": true,
+      "file": "hybrid-signatures.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "hybrid-signatures.md#part-3",
+       "hybrid-signatures.md#part-2",
+       "hybrid-signatures.md#part-4",
+       "hybrid-signatures.md",
+       "hybrid-signatures.md#part-5",
+       "hybrid-signatures.md#part-7"
+      ]
+     },
+     {
+      "q": "Which NIST standard defines ML-DSA?",
+      "in_scope": true,
+      "file": "hybrid-signatures.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "hybrid-signatures.md#part-4",
+       "hybrid-signatures.md#part-10",
+       "hybrid-signatures.md#part-5",
+       "hybrid-signatures.md#part-3",
+       "hybrid-signatures.md",
+       "hybrid-signatures.md#part-7"
+      ]
+     },
+     {
+      "q": "Which environment variable makes version 1 signed files fail verification?",
+      "in_scope": true,
+      "file": "hybrid-signatures.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "hybrid-signatures.md",
+       "hybrid-signatures.md#part-3",
+       "hybrid-signatures.md#part-8",
+       "hybrid-signatures.md#part-12",
+       "hybrid-signatures.md#part-5",
+       "hybrid-signatures.md#part-9"
+      ]
+     },
+     {
+      "q": "How many hex characters does the pq_public_key field hold?",
+      "in_scope": true,
+      "file": "hybrid-signatures.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "hybrid-signatures.md#part-3",
+       "hybrid-signatures.md#part-7",
+       "hybrid-signatures.md#part-4",
+       "held-tool-calls.md#part-4",
+       "hybrid-signatures.md#part-9",
+       "hybrid-signatures.md"
+      ]
+     },
+     {
+      "q": "What domain label is signed for a lesson bundle?",
+      "in_scope": true,
+      "file": "hybrid-signatures.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "hybrid-signatures.md",
+       "hybrid-signatures.md#part-4",
+       "hybrid-signatures.md#part-3",
+       "hybrid-signatures.md#part-2",
+       "hybrid-signatures.md#part-12",
+       "hybrid-signatures.md#part-6"
+      ]
+     },
+     {
+      "q": "What does the hardware security token for ML-DSA keys cost?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "Which graphics card does the role picker require?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "Who designed the icon of the Ask me first switch?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "How many people use the converge card every day?",
+      "in_scope": false,
+      "nothing_shown": false
+     }
+    ]
+   }
+  },
+  "146": {
+   "before": {
+    "set": "146",
+    "passages": 30,
+    "in_scope": 24,
+    "answerable": 24,
+    "picked": 24,
+    "readable": 24,
+    "readable_first": 17,
+    "mean_reciprocal_rank": 0.8083,
+    "out_of_scope": 4,
+    "out_of_scope_nothing_shown": 0,
+    "prompt_ms_p50": 18.0,
+    "rows": [
+     {
+      "q": "How many pins can the LAN pin store hold at most?",
+      "in_scope": true,
+      "file": "lan-tofu-pinning.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "lan-tofu-pinning.md#part-3",
+       "lan-tofu-pinning.md#part-2",
+       "lan-tofu-pinning.md#part-5",
+       "lan-tofu-pinning.md#part-7",
+       "lan-tofu-pinning.md",
+       "mdns-dns-sd.md#part-7"
+      ]
+     },
+     {
+      "q": "What is the largest size of the pin store file?",
+      "in_scope": true,
+      "file": "lan-tofu-pinning.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "lan-tofu-pinning.md#part-3",
+       "lan-tofu-pinning.md#part-7",
+       "lan-tofu-pinning.md#part-2",
+       "lan-tofu-pinning.md#part-6",
+       "evidence-gate.md#part-3",
+       "lan-tofu-pinning.md"
+      ]
+     },
+     {
+      "q": "What file mode is the pin store written with?",
+      "in_scope": true,
+      "file": "lan-tofu-pinning.md",
+      "answerable": true,
+      "picked_rank": 3,
+      "readable_rank": 3,
+      "shown": [
+       "lan-tofu-pinning.md#part-7",
+       "lan-tofu-pinning.md#part-2",
+       "lan-tofu-pinning.md#part-3",
+       "lan-tofu-pinning.md#part-6",
+       "lan-tofu-pinning.md",
+       "lan-tofu-pinning.md#part-4"
+      ]
+     },
+     {
+      "q": "What is the longest reference a pin may use, in bytes?",
+      "in_scope": true,
+      "file": "lan-tofu-pinning.md",
+      "answerable": true,
+      "picked_rank": 5,
+      "readable_rank": 5,
+      "shown": [
+       "lan-tofu-pinning.md",
+       "lan-tofu-pinning.md#part-2",
+       "evidence-gate.md#part-4",
+       "mdns-dns-sd.md#part-4",
+       "lan-tofu-pinning.md#part-3",
+       "lan-tofu-pinning.md#part-6"
+      ]
+     },
+     {
+      "q": "What happens when a peer shows a different key than the pinned one?",
+      "in_scope": true,
+      "file": "lan-tofu-pinning.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "lan-tofu-pinning.md#part-2",
+       "lan-tofu-pinning.md",
+       "lan-tofu-pinning.md#part-4",
+       "lan-tofu-pinning.md#part-3",
+       "lan-tofu-pinning.md#part-6",
+       "evidence-gate.md#part-6"
+      ]
+     },
+     {
+      "q": "Which function replaces a pinned key on purpose?",
+      "in_scope": true,
+      "file": "lan-tofu-pinning.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "lan-tofu-pinning.md#part-2",
+       "lan-tofu-pinning.md#part-4",
+       "lan-tofu-pinning.md",
+       "guard-override-ttl.md#part-8",
+       "evidence-gate.md#part-6",
+       "lan-tofu-pinning.md#part-5"
+      ]
+     },
+     {
+      "q": "How many unit tests does the TOFU module report as passed?",
+      "in_scope": true,
+      "file": "lan-tofu-pinning.md",
+      "answerable": true,
+      "picked_rank": 3,
+      "readable_rank": 3,
+      "shown": [
+       "mdns-dns-sd.md#part-7",
+       "evidence-gate.md#part-3",
+       "lan-tofu-pinning.md#part-7",
+       "evidence-gate.md#part-7",
+       "evidence-gate.md#part-5",
+       "guard-override-ttl.md#part-2"
+      ]
+     },
+     {
+      "q": "What digest length must a declared SHA-256 have in the evidence gate, in hex characters?",
+      "in_scope": true,
+      "file": "evidence-gate.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "evidence-gate.md#part-4",
+       "evidence-gate.md#part-6",
+       "evidence-gate.md#part-8",
+       "evidence-gate.md#part-2",
+       "evidence-gate.md#part-7",
+       "lan-tofu-pinning.md#part-6"
+      ]
+     },
+     {
+      "q": "Within how many days must evidence be recorded under the default evidence policy?",
+      "in_scope": true,
+      "file": "evidence-gate.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "evidence-gate.md#part-3",
+       "evidence-gate.md#part-5",
+       "mdns-dns-sd.md#part-7",
+       "lan-tofu-pinning.md",
+       "evidence-gate.md#part-8",
+       "guard-override-ttl.md#part-8"
+      ]
+     },
+     {
+      "q": "What is the largest file the evidence gate will hash by default?",
+      "in_scope": true,
+      "file": "evidence-gate.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "evidence-gate.md#part-3",
+       "evidence-gate.md#part-8",
+       "evidence-gate.md#part-4",
+       "evidence-gate.md",
+       "evidence-gate.md#part-5",
+       "evidence-gate.md#part-7"
+      ]
+     },
+     {
+      "q": "Which crate does the evidence gate use for SHA-256?",
+      "in_scope": true,
+      "file": "evidence-gate.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "evidence-gate.md#part-4",
+       "evidence-gate.md#part-6",
+       "evidence-gate.md#part-5",
+       "evidence-gate.md#part-3",
+       "evidence-gate.md",
+       "evidence-gate.md#part-7"
+      ]
+     },
+     {
+      "q": "What does the evidence gate do for a record dated in the future?",
+      "in_scope": true,
+      "file": "evidence-gate.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "evidence-gate.md#part-2",
+       "evidence-gate.md#part-8",
+       "evidence-gate.md#part-4",
+       "evidence-gate.md#part-5",
+       "evidence-gate.md",
+       "evidence-gate.md#part-3"
+      ]
+     },
+     {
+      "q": "What is the longest lifetime a guard override can have?",
+      "in_scope": true,
+      "file": "guard-override-ttl.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "guard-override-ttl.md#part-3",
+       "guard-override-ttl.md",
+       "guard-override-ttl.md#part-7",
+       "guard-override-ttl.md#part-2",
+       "guard-override-ttl.md#part-8",
+       "guard-override-ttl.md#part-4"
+      ]
+     },
+     {
+      "q": "How many overrides can be live at the same time?",
+      "in_scope": true,
+      "file": "guard-override-ttl.md",
+      "answerable": true,
+      "picked_rank": 5,
+      "readable_rank": 5,
+      "shown": [
+       "guard-override-ttl.md",
+       "guard-override-ttl.md#part-2",
+       "lan-tofu-pinning.md",
+       "mdns-dns-sd.md#part-7",
+       "guard-override-ttl.md#part-3",
+       "lan-tofu-pinning.md#part-5"
+      ]
+     },
+     {
+      "q": "How long can the operator note of an override be?",
+      "in_scope": true,
+      "file": "guard-override-ttl.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "guard-override-ttl.md#part-3",
+       "guard-override-ttl.md",
+       "guard-override-ttl.md#part-5",
+       "guard-override-ttl.md#part-2",
+       "guard-override-ttl.md#part-7",
+       "guard-override-ttl.md#part-8"
+      ]
+     },
+     {
+      "q": "What state does a guard return to when its override expires?",
+      "in_scope": true,
+      "file": "guard-override-ttl.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "guard-override-ttl.md#part-2",
+       "guard-override-ttl.md#part-3",
+       "guard-override-ttl.md#part-7",
+       "guard-override-ttl.md#part-5",
+       "guard-override-ttl.md#part-4",
+       "guard-override-ttl.md"
+      ]
+     },
+     {
+      "q": "Which guard can never be switched off?",
+      "in_scope": true,
+      "file": "guard-override-ttl.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "guard-override-ttl.md",
+       "guard-override-ttl.md#part-2",
+       "guard-override-ttl.md#part-8",
+       "guard-override-ttl.md#part-3",
+       "guard-override-ttl.md#part-7",
+       "guard-override-ttl.md#part-5"
+      ]
+     },
+     {
+      "q": "Which function lets an operator re-impose a guard early?",
+      "in_scope": true,
+      "file": "guard-override-ttl.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "guard-override-ttl.md#part-3",
+       "guard-override-ttl.md#part-4",
+       "guard-override-ttl.md#part-8",
+       "guard-override-ttl.md",
+       "guard-override-ttl.md#part-2",
+       "guard-override-ttl.md#part-5"
+      ]
+     },
+     {
+      "q": "Which UDP port does multicast DNS use?",
+      "in_scope": true,
+      "file": "mdns-dns-sd.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "mdns-dns-sd.md",
+       "mdns-dns-sd.md#part-4",
+       "mdns-dns-sd.md#part-2",
+       "lan-tofu-pinning.md",
+       "mdns-dns-sd.md#part-3",
+       "lan-tofu-pinning.md#part-4"
+      ]
+     },
+     {
+      "q": "What is the largest mDNS message the codec accepts?",
+      "in_scope": true,
+      "file": "mdns-dns-sd.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "mdns-dns-sd.md",
+       "mdns-dns-sd.md#part-2",
+       "mdns-dns-sd.md#part-3",
+       "mdns-dns-sd.md#part-4",
+       "lan-tofu-pinning.md#part-5",
+       "mdns-dns-sd.md#part-5"
+      ]
+     },
+     {
+      "q": "How many records per section does the mDNS parser allow at most?",
+      "in_scope": true,
+      "file": "mdns-dns-sd.md",
+      "answerable": true,
+      "picked_rank": 3,
+      "readable_rank": 3,
+      "shown": [
+       "mdns-dns-sd.md#part-7",
+       "mdns-dns-sd.md#part-3",
+       "mdns-dns-sd.md#part-2",
+       "lan-tofu-pinning.md#part-5",
+       "mdns-dns-sd.md",
+       "mdns-dns-sd.md#part-6"
+      ]
+     },
+     {
+      "q": "What service type does NEXUS announce over DNS-SD?",
+      "in_scope": true,
+      "file": "mdns-dns-sd.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "mdns-dns-sd.md#part-4",
+       "mdns-dns-sd.md",
+       "mdns-dns-sd.md#part-7",
+       "lan-tofu-pinning.md",
+       "mdns-dns-sd.md#part-6",
+       "mdns-dns-sd.md#part-2"
+      ]
+     },
+     {
+      "q": "Which multicast IPv4 address does the old NXSWLAN1 protocol use?",
+      "in_scope": true,
+      "file": "mdns-dns-sd.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "mdns-dns-sd.md",
+       "lan-tofu-pinning.md",
+       "evidence-gate.md#part-2",
+       "mdns-dns-sd.md#part-4",
+       "lan-tofu-pinning.md#part-4",
+       "evidence-gate.md#part-5"
+      ]
+     },
+     {
+      "q": "Which RFC defines multicast DNS?",
+      "in_scope": true,
+      "file": "mdns-dns-sd.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "mdns-dns-sd.md",
+       "mdns-dns-sd.md#part-2",
+       "mdns-dns-sd.md#part-5",
+       "mdns-dns-sd.md#part-4",
+       "mdns-dns-sd.md#part-3",
+       "lan-tofu-pinning.md"
+      ]
+     },
+     {
+      "q": "Who wrote the TOFU pin store?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "How many LAN peers does the evidence gate approve per day?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "Which cloud region hosts the guard override ledger?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "What colour is the mDNS discovery icon?",
+      "in_scope": false,
+      "nothing_shown": false
+     }
+    ]
+   },
+   "after": {
+    "set": "146",
+    "passages": 30,
+    "in_scope": 24,
+    "answerable": 24,
+    "picked": 24,
+    "readable": 24,
+    "readable_first": 17,
+    "mean_reciprocal_rank": 0.8153,
+    "out_of_scope": 4,
+    "out_of_scope_nothing_shown": 0,
+    "prompt_ms_p50": 18.1,
+    "rows": [
+     {
+      "q": "How many pins can the LAN pin store hold at most?",
+      "in_scope": true,
+      "file": "lan-tofu-pinning.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "lan-tofu-pinning.md#part-3",
+       "lan-tofu-pinning.md#part-2",
+       "lan-tofu-pinning.md#part-5",
+       "lan-tofu-pinning.md#part-7",
+       "lan-tofu-pinning.md",
+       "mdns-dns-sd.md#part-7"
+      ]
+     },
+     {
+      "q": "What is the largest size of the pin store file?",
+      "in_scope": true,
+      "file": "lan-tofu-pinning.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "lan-tofu-pinning.md#part-3",
+       "lan-tofu-pinning.md#part-7",
+       "lan-tofu-pinning.md#part-2",
+       "lan-tofu-pinning.md#part-6",
+       "evidence-gate.md#part-3",
+       "lan-tofu-pinning.md"
+      ]
+     },
+     {
+      "q": "What file mode is the pin store written with?",
+      "in_scope": true,
+      "file": "lan-tofu-pinning.md",
+      "answerable": true,
+      "picked_rank": 3,
+      "readable_rank": 3,
+      "shown": [
+       "lan-tofu-pinning.md#part-7",
+       "lan-tofu-pinning.md#part-2",
+       "lan-tofu-pinning.md#part-3",
+       "lan-tofu-pinning.md#part-6",
+       "lan-tofu-pinning.md",
+       "lan-tofu-pinning.md#part-4"
+      ]
+     },
+     {
+      "q": "What is the longest reference a pin may use, in bytes?",
+      "in_scope": true,
+      "file": "lan-tofu-pinning.md",
+      "answerable": true,
+      "picked_rank": 5,
+      "readable_rank": 5,
+      "shown": [
+       "lan-tofu-pinning.md",
+       "lan-tofu-pinning.md#part-2",
+       "evidence-gate.md#part-4",
+       "mdns-dns-sd.md#part-4",
+       "lan-tofu-pinning.md#part-3",
+       "lan-tofu-pinning.md#part-6"
+      ]
+     },
+     {
+      "q": "What happens when a peer shows a different key than the pinned one?",
+      "in_scope": true,
+      "file": "lan-tofu-pinning.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "lan-tofu-pinning.md#part-2",
+       "lan-tofu-pinning.md",
+       "lan-tofu-pinning.md#part-4",
+       "lan-tofu-pinning.md#part-3",
+       "lan-tofu-pinning.md#part-6",
+       "evidence-gate.md#part-6"
+      ]
+     },
+     {
+      "q": "Which function replaces a pinned key on purpose?",
+      "in_scope": true,
+      "file": "lan-tofu-pinning.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "lan-tofu-pinning.md#part-2",
+       "lan-tofu-pinning.md#part-4",
+       "lan-tofu-pinning.md",
+       "guard-override-ttl.md#part-8",
+       "evidence-gate.md#part-6",
+       "lan-tofu-pinning.md#part-5"
+      ]
+     },
+     {
+      "q": "How many unit tests does the TOFU module report as passed?",
+      "in_scope": true,
+      "file": "lan-tofu-pinning.md",
+      "answerable": true,
+      "picked_rank": 3,
+      "readable_rank": 3,
+      "shown": [
+       "mdns-dns-sd.md#part-7",
+       "evidence-gate.md#part-3",
+       "lan-tofu-pinning.md#part-7",
+       "evidence-gate.md#part-7",
+       "evidence-gate.md#part-5",
+       "guard-override-ttl.md#part-2"
+      ]
+     },
+     {
+      "q": "What digest length must a declared SHA-256 have in the evidence gate, in hex characters?",
+      "in_scope": true,
+      "file": "evidence-gate.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "evidence-gate.md#part-4",
+       "evidence-gate.md#part-6",
+       "evidence-gate.md#part-8",
+       "evidence-gate.md#part-2",
+       "evidence-gate.md#part-7",
+       "lan-tofu-pinning.md#part-6"
+      ]
+     },
+     {
+      "q": "Within how many days must evidence be recorded under the default evidence policy?",
+      "in_scope": true,
+      "file": "evidence-gate.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "evidence-gate.md#part-3",
+       "evidence-gate.md#part-5",
+       "mdns-dns-sd.md#part-7",
+       "lan-tofu-pinning.md",
+       "evidence-gate.md#part-8",
+       "guard-override-ttl.md#part-8"
+      ]
+     },
+     {
+      "q": "What is the largest file the evidence gate will hash by default?",
+      "in_scope": true,
+      "file": "evidence-gate.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "evidence-gate.md#part-3",
+       "evidence-gate.md#part-8",
+       "evidence-gate.md#part-4",
+       "evidence-gate.md",
+       "evidence-gate.md#part-2",
+       "evidence-gate.md#part-5"
+      ]
+     },
+     {
+      "q": "Which crate does the evidence gate use for SHA-256?",
+      "in_scope": true,
+      "file": "evidence-gate.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "evidence-gate.md#part-4",
+       "evidence-gate.md#part-6",
+       "evidence-gate.md#part-5",
+       "evidence-gate.md",
+       "evidence-gate.md#part-3",
+       "evidence-gate.md#part-7"
+      ]
+     },
+     {
+      "q": "What does the evidence gate do for a record dated in the future?",
+      "in_scope": true,
+      "file": "evidence-gate.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "evidence-gate.md#part-2",
+       "evidence-gate.md#part-8",
+       "evidence-gate.md#part-4",
+       "evidence-gate.md",
+       "evidence-gate.md#part-5",
+       "evidence-gate.md#part-3"
+      ]
+     },
+     {
+      "q": "What is the longest lifetime a guard override can have?",
+      "in_scope": true,
+      "file": "guard-override-ttl.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "guard-override-ttl.md#part-3",
+       "guard-override-ttl.md",
+       "guard-override-ttl.md#part-7",
+       "guard-override-ttl.md#part-2",
+       "guard-override-ttl.md#part-8",
+       "guard-override-ttl.md#part-4"
+      ]
+     },
+     {
+      "q": "How many overrides can be live at the same time?",
+      "in_scope": true,
+      "file": "guard-override-ttl.md",
+      "answerable": true,
+      "picked_rank": 5,
+      "readable_rank": 5,
+      "shown": [
+       "guard-override-ttl.md",
+       "guard-override-ttl.md#part-2",
+       "lan-tofu-pinning.md",
+       "mdns-dns-sd.md#part-7",
+       "guard-override-ttl.md#part-3",
+       "guard-override-ttl.md#part-7"
+      ]
+     },
+     {
+      "q": "How long can the operator note of an override be?",
+      "in_scope": true,
+      "file": "guard-override-ttl.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "guard-override-ttl.md#part-3",
+       "guard-override-ttl.md",
+       "guard-override-ttl.md#part-5",
+       "guard-override-ttl.md#part-2",
+       "guard-override-ttl.md#part-4",
+       "guard-override-ttl.md#part-7"
+      ]
+     },
+     {
+      "q": "What state does a guard return to when its override expires?",
+      "in_scope": true,
+      "file": "guard-override-ttl.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "guard-override-ttl.md#part-2",
+       "guard-override-ttl.md#part-3",
+       "guard-override-ttl.md#part-5",
+       "guard-override-ttl.md#part-7",
+       "guard-override-ttl.md#part-4",
+       "guard-override-ttl.md"
+      ]
+     },
+     {
+      "q": "Which guard can never be switched off?",
+      "in_scope": true,
+      "file": "guard-override-ttl.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "guard-override-ttl.md",
+       "guard-override-ttl.md#part-2",
+       "guard-override-ttl.md#part-8",
+       "guard-override-ttl.md#part-3",
+       "guard-override-ttl.md#part-7",
+       "guard-override-ttl.md#part-5"
+      ]
+     },
+     {
+      "q": "Which function lets an operator re-impose a guard early?",
+      "in_scope": true,
+      "file": "guard-override-ttl.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "guard-override-ttl.md#part-3",
+       "guard-override-ttl.md#part-4",
+       "guard-override-ttl.md#part-8",
+       "guard-override-ttl.md",
+       "guard-override-ttl.md#part-2",
+       "guard-override-ttl.md#part-5"
+      ]
+     },
+     {
+      "q": "Which UDP port does multicast DNS use?",
+      "in_scope": true,
+      "file": "mdns-dns-sd.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "mdns-dns-sd.md",
+       "mdns-dns-sd.md#part-4",
+       "mdns-dns-sd.md#part-2",
+       "lan-tofu-pinning.md",
+       "mdns-dns-sd.md#part-3",
+       "lan-tofu-pinning.md#part-4"
+      ]
+     },
+     {
+      "q": "What is the largest mDNS message the codec accepts?",
+      "in_scope": true,
+      "file": "mdns-dns-sd.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "mdns-dns-sd.md",
+       "mdns-dns-sd.md#part-2",
+       "mdns-dns-sd.md#part-3",
+       "mdns-dns-sd.md#part-4",
+       "lan-tofu-pinning.md#part-5",
+       "mdns-dns-sd.md#part-5"
+      ]
+     },
+     {
+      "q": "How many records per section does the mDNS parser allow at most?",
+      "in_scope": true,
+      "file": "mdns-dns-sd.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "mdns-dns-sd.md#part-7",
+       "mdns-dns-sd.md#part-2",
+       "mdns-dns-sd.md#part-3",
+       "lan-tofu-pinning.md#part-5",
+       "mdns-dns-sd.md",
+       "mdns-dns-sd.md#part-4"
+      ]
+     },
+     {
+      "q": "What service type does NEXUS announce over DNS-SD?",
+      "in_scope": true,
+      "file": "mdns-dns-sd.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "mdns-dns-sd.md#part-4",
+       "mdns-dns-sd.md",
+       "mdns-dns-sd.md#part-7",
+       "mdns-dns-sd.md#part-6",
+       "lan-tofu-pinning.md",
+       "mdns-dns-sd.md#part-2"
+      ]
+     },
+     {
+      "q": "Which multicast IPv4 address does the old NXSWLAN1 protocol use?",
+      "in_scope": true,
+      "file": "mdns-dns-sd.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "mdns-dns-sd.md",
+       "lan-tofu-pinning.md",
+       "evidence-gate.md#part-2",
+       "mdns-dns-sd.md#part-4",
+       "lan-tofu-pinning.md#part-4",
+       "evidence-gate.md#part-5"
+      ]
+     },
+     {
+      "q": "Which RFC defines multicast DNS?",
+      "in_scope": true,
+      "file": "mdns-dns-sd.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "mdns-dns-sd.md",
+       "mdns-dns-sd.md#part-2",
+       "mdns-dns-sd.md#part-5",
+       "mdns-dns-sd.md#part-4",
+       "mdns-dns-sd.md#part-3",
+       "lan-tofu-pinning.md"
+      ]
+     },
+     {
+      "q": "Who wrote the TOFU pin store?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "How many LAN peers does the evidence gate approve per day?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "Which cloud region hosts the guard override ledger?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "What colour is the mDNS discovery icon?",
+      "in_scope": false,
+      "nothing_shown": false
+     }
+    ]
+   }
+  },
+  "148": {
+   "before": {
+    "set": "148",
+    "passages": 26,
+    "in_scope": 24,
+    "answerable": 23,
+    "picked": 23,
+    "readable": 23,
+    "readable_first": 19,
+    "mean_reciprocal_rank": 0.8625,
+    "out_of_scope": 4,
+    "out_of_scope_nothing_shown": 0,
+    "prompt_ms_p50": 17.7,
+    "rows": [
+     {
+      "q": "How many bytes is one IQ1_S block?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "iq-quant-dequant.md#part-2",
+       "iq-quant-dequant.md#part-5",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-8",
+       "iq-quant-dequant.md#part-4",
+       "mesh-egress.md#part-3"
+      ]
+     },
+     {
+      "q": "How many bytes is one IQ4_XS block?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "iq-quant-dequant.md#part-8",
+       "iq-quant-dequant.md#part-2",
+       "iq-quant-dequant.md#part-5",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-4",
+       "mesh-egress.md#part-3"
+      ]
+     },
+     {
+      "q": "How many bytes is one IQ3_S block?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "iq-quant-dequant.md#part-2",
+       "iq-quant-dequant.md#part-5",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-8",
+       "iq-quant-dequant.md#part-4",
+       "mesh-egress.md#part-3"
+      ]
+     },
+     {
+      "q": "How many weights does one IQ4_NL block hold?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "iq-quant-dequant.md#part-8",
+       "iq-quant-dequant.md#part-5",
+       "iq-quant-dequant.md#part-2",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md",
+       "quantization-drift-bounds.md#part-2"
+      ]
+     },
+     {
+      "q": "How many entries does the IQ2_XS grid have?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "iq-quant-dequant.md#part-2",
+       "iq-quant-dequant.md#part-6",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-4",
+       "iq-quant-dequant.md#part-8",
+       "iq-quant-dequant.md"
+      ]
+     },
+     {
+      "q": "What does the IQ decoder do with a NaN or infinite scale?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-4",
+       "iq-quant-dequant.md#part-2",
+       "iq-quant-dequant.md#part-6",
+       "iq-quant-dequant.md",
+       "iq-quant-dequant.md#part-5"
+      ]
+     },
+     {
+      "q": "In which file do the IQ grid codebooks live?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "iq-quant-dequant.md#part-2",
+       "iq-quant-dequant.md",
+       "iq-quant-dequant.md#part-6",
+       "iq-quant-dequant.md#part-4",
+       "iq-quant-dequant.md#part-3",
+       "swarm-grants.md#part-3"
+      ]
+     },
+     {
+      "q": "How many IQ formats does the dequantizer decode?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "iq-quant-dequant.md",
+       "iq-quant-dequant.md#part-8",
+       "iq-quant-dequant.md#part-6",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-4",
+       "iq-quant-dequant.md#part-2"
+      ]
+     },
+     {
+      "q": "About how many random cases does the drift-bound test generate?",
+      "in_scope": true,
+      "file": "quantization-drift-bounds.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "quantization-drift-bounds.md#part-5",
+       "quantization-drift-bounds.md#part-2",
+       "quantization-drift-bounds.md#part-4",
+       "quantization-drift-bounds.md",
+       "quantization-drift-bounds.md#part-3",
+       "swarm-grants.md#part-3"
+      ]
+     },
+     {
+      "q": "Which random number generator does the drift-bound test use?",
+      "in_scope": true,
+      "file": "quantization-drift-bounds.md",
+      "answerable": true,
+      "picked_rank": 5,
+      "readable_rank": 5,
+      "shown": [
+       "quantization-drift-bounds.md#part-5",
+       "quantization-drift-bounds.md#part-4",
+       "quantization-drift-bounds.md#part-3",
+       "quantization-drift-bounds.md",
+       "quantization-drift-bounds.md#part-2",
+       "mesh-egress.md#part-3"
+      ]
+     },
+     {
+      "q": "What is the per-element rounding error bound in units of alpha?",
+      "in_scope": true,
+      "file": "quantization-drift-bounds.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "quantization-drift-bounds.md#part-2",
+       "quantization-drift-bounds.md#part-3",
+       "quantization-drift-bounds.md#part-5",
+       "iq-quant-dequant.md#part-3",
+       "quantization-drift-bounds.md",
+       "quantization-drift-bounds.md#part-4"
+      ]
+     },
+     {
+      "q": "Which roadmap item calls for property-based quantization drift bounds?",
+      "in_scope": true,
+      "file": "quantization-drift-bounds.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "quantization-drift-bounds.md",
+       "quantization-drift-bounds.md#part-3",
+       "quantization-drift-bounds.md#part-5",
+       "quantization-drift-bounds.md#part-4",
+       "quantization-drift-bounds.md#part-2",
+       "mesh-egress.md#part-3"
+      ]
+     },
+     {
+      "q": "What is alpha in the ternary quantizer?",
+      "in_scope": true,
+      "file": "quantization-drift-bounds.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "quantization-drift-bounds.md#part-2",
+       "quantization-drift-bounds.md#part-4",
+       "quantization-drift-bounds.md#part-3",
+       "quantization-drift-bounds.md",
+       "quantization-drift-bounds.md#part-5"
+      ]
+     },
+     {
+      "q": "Which command runs the drift-bound test?",
+      "in_scope": true,
+      "file": "quantization-drift-bounds.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "quantization-drift-bounds.md#part-5",
+       "quantization-drift-bounds.md#part-4",
+       "quantization-drift-bounds.md#part-2",
+       "swarm-grants.md#part-9",
+       "quantization-drift-bounds.md",
+       "quantization-drift-bounds.md#part-3"
+      ]
+     },
+     {
+      "q": "How many outbound text paths does the mesh egress check list in its table?",
+      "in_scope": true,
+      "file": "mesh-egress.md",
+      "answerable": false,
+      "picked_rank": null,
+      "readable_rank": null,
+      "shown": [
+       "mesh-egress.md",
+       "mesh-egress.md#part-3",
+       "mesh-egress.md#part-2",
+       "mesh-egress.md#part-4",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-4"
+      ]
+     },
+     {
+      "q": "What does the ledger export path do with a row that holds a likely secret?",
+      "in_scope": true,
+      "file": "mesh-egress.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "mesh-egress.md",
+       "mesh-egress.md#part-3",
+       "mesh-egress.md#part-2",
+       "quantization-drift-bounds.md#part-5",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-8"
+      ]
+     },
+     {
+      "q": "What does the mesh delta path do with a likely secret?",
+      "in_scope": true,
+      "file": "mesh-egress.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "mesh-egress.md",
+       "mesh-egress.md#part-3",
+       "mesh-egress.md#part-2",
+       "mesh-egress.md#part-4",
+       "iq-quant-dequant.md#part-3",
+       "quantization-drift-bounds.md#part-3"
+      ]
+     },
+     {
+      "q": "Which file holds the single wire-side secret check?",
+      "in_scope": true,
+      "file": "mesh-egress.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "mesh-egress.md",
+       "iq-quant-dequant.md#part-4",
+       "quantization-drift-bounds.md#part-5",
+       "swarm-grants.md",
+       "mesh-egress.md#part-3",
+       "mesh-egress.md#part-2"
+      ]
+     },
+     {
+      "q": "What marker prefix is listed for GitHub tokens that start with ghp?",
+      "in_scope": true,
+      "file": "mesh-egress.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "mesh-egress.md",
+       "mesh-egress.md#part-3",
+       "swarm-grants.md#part-2",
+       "mesh-egress.md#part-4",
+       "mesh-egress.md#part-2",
+       "iq-quant-dequant.md#part-6"
+      ]
+     },
+     {
+      "q": "How long can an inference swarm grant window be at most?",
+      "in_scope": true,
+      "file": "swarm-grants.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "swarm-grants.md#part-2",
+       "swarm-grants.md#part-4",
+       "swarm-grants.md#part-3",
+       "swarm-grants.md#part-6",
+       "swarm-grants.md#part-8",
+       "iq-quant-dequant.md#part-8"
+      ]
+     },
+     {
+      "q": "How long can a training grant window be at most?",
+      "in_scope": true,
+      "file": "swarm-grants.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "swarm-grants.md#part-2",
+       "swarm-grants.md#part-4",
+       "swarm-grants.md#part-3",
+       "iq-quant-dequant.md#part-8",
+       "swarm-grants.md",
+       "swarm-grants.md#part-8"
+      ]
+     },
+     {
+      "q": "How many live grants can the grant store hold?",
+      "in_scope": true,
+      "file": "swarm-grants.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "swarm-grants.md#part-3",
+       "swarm-grants.md#part-8",
+       "swarm-grants.md#part-4",
+       "swarm-grants.md#part-5",
+       "swarm-grants.md#part-2",
+       "swarm-grants.md#part-9"
+      ]
+     },
+     {
+      "q": "How many members can a grant have?",
+      "in_scope": true,
+      "file": "swarm-grants.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "swarm-grants.md#part-2",
+       "swarm-grants.md#part-3",
+       "swarm-grants.md#part-4",
+       "swarm-grants.md#part-5",
+       "swarm-grants.md",
+       "swarm-grants.md#part-8"
+      ]
+     },
+     {
+      "q": "What string is placed before the grant text when it is signed?",
+      "in_scope": true,
+      "file": "swarm-grants.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "swarm-grants.md#part-2",
+       "mesh-egress.md",
+       "mesh-egress.md#part-3",
+       "swarm-grants.md#part-8",
+       "swarm-grants.md#part-4",
+       "swarm-grants.md"
+      ]
+     },
+     {
+      "q": "Who invented the IQ quantization formats first?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "How many users run the swarm grants every day?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "Which GPU model was used to benchmark the drift bounds?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "What colour is the mesh egress warning banner?",
+      "in_scope": false,
+      "nothing_shown": false
+     }
+    ]
+   },
+   "after": {
+    "set": "148",
+    "passages": 26,
+    "in_scope": 24,
+    "answerable": 23,
+    "picked": 23,
+    "readable": 23,
+    "readable_first": 19,
+    "mean_reciprocal_rank": 0.8625,
+    "out_of_scope": 4,
+    "out_of_scope_nothing_shown": 0,
+    "prompt_ms_p50": 17.5,
+    "rows": [
+     {
+      "q": "How many bytes is one IQ1_S block?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "iq-quant-dequant.md#part-2",
+       "iq-quant-dequant.md#part-5",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-8",
+       "iq-quant-dequant.md#part-4",
+       "mesh-egress.md#part-2"
+      ]
+     },
+     {
+      "q": "How many bytes is one IQ4_XS block?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "iq-quant-dequant.md#part-8",
+       "iq-quant-dequant.md#part-2",
+       "iq-quant-dequant.md#part-5",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-4",
+       "mesh-egress.md#part-2"
+      ]
+     },
+     {
+      "q": "How many bytes is one IQ3_S block?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "iq-quant-dequant.md#part-2",
+       "iq-quant-dequant.md#part-5",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-8",
+       "iq-quant-dequant.md#part-4",
+       "mesh-egress.md#part-2"
+      ]
+     },
+     {
+      "q": "How many weights does one IQ4_NL block hold?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "iq-quant-dequant.md#part-8",
+       "iq-quant-dequant.md#part-5",
+       "iq-quant-dequant.md#part-2",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md",
+       "iq-quant-dequant.md#part-4"
+      ]
+     },
+     {
+      "q": "How many entries does the IQ2_XS grid have?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "iq-quant-dequant.md#part-2",
+       "iq-quant-dequant.md#part-4",
+       "iq-quant-dequant.md",
+       "iq-quant-dequant.md#part-6",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-8"
+      ]
+     },
+     {
+      "q": "What does the IQ decoder do with a NaN or infinite scale?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 2,
+      "readable_rank": 2,
+      "shown": [
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-4",
+       "iq-quant-dequant.md#part-2",
+       "iq-quant-dequant.md#part-6",
+       "iq-quant-dequant.md",
+       "iq-quant-dequant.md#part-8"
+      ]
+     },
+     {
+      "q": "In which file do the IQ grid codebooks live?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "iq-quant-dequant.md#part-2",
+       "iq-quant-dequant.md",
+       "iq-quant-dequant.md#part-6",
+       "iq-quant-dequant.md#part-4",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-7"
+      ]
+     },
+     {
+      "q": "How many IQ formats does the dequantizer decode?",
+      "in_scope": true,
+      "file": "iq-quant-dequant.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "iq-quant-dequant.md",
+       "iq-quant-dequant.md#part-8",
+       "iq-quant-dequant.md#part-6",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-4",
+       "iq-quant-dequant.md#part-5"
+      ]
+     },
+     {
+      "q": "About how many random cases does the drift-bound test generate?",
+      "in_scope": true,
+      "file": "quantization-drift-bounds.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "quantization-drift-bounds.md#part-2",
+       "quantization-drift-bounds.md#part-5",
+       "quantization-drift-bounds.md#part-4",
+       "quantization-drift-bounds.md",
+       "quantization-drift-bounds.md#part-3",
+       "swarm-grants.md#part-3"
+      ]
+     },
+     {
+      "q": "Which random number generator does the drift-bound test use?",
+      "in_scope": true,
+      "file": "quantization-drift-bounds.md",
+      "answerable": true,
+      "picked_rank": 5,
+      "readable_rank": 5,
+      "shown": [
+       "quantization-drift-bounds.md#part-5",
+       "quantization-drift-bounds.md#part-3",
+       "quantization-drift-bounds.md#part-4",
+       "quantization-drift-bounds.md",
+       "quantization-drift-bounds.md#part-2",
+       "mesh-egress.md#part-3"
+      ]
+     },
+     {
+      "q": "What is the per-element rounding error bound in units of alpha?",
+      "in_scope": true,
+      "file": "quantization-drift-bounds.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "quantization-drift-bounds.md#part-2",
+       "quantization-drift-bounds.md#part-3",
+       "quantization-drift-bounds.md#part-5",
+       "quantization-drift-bounds.md",
+       "quantization-drift-bounds.md#part-4",
+       "iq-quant-dequant.md#part-3"
+      ]
+     },
+     {
+      "q": "Which roadmap item calls for property-based quantization drift bounds?",
+      "in_scope": true,
+      "file": "quantization-drift-bounds.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "quantization-drift-bounds.md",
+       "quantization-drift-bounds.md#part-3",
+       "quantization-drift-bounds.md#part-5",
+       "quantization-drift-bounds.md#part-4",
+       "quantization-drift-bounds.md#part-2",
+       "mesh-egress.md#part-3"
+      ]
+     },
+     {
+      "q": "What is alpha in the ternary quantizer?",
+      "in_scope": true,
+      "file": "quantization-drift-bounds.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "quantization-drift-bounds.md#part-2",
+       "quantization-drift-bounds.md#part-4",
+       "quantization-drift-bounds.md#part-3",
+       "quantization-drift-bounds.md",
+       "quantization-drift-bounds.md#part-5",
+       "iq-quant-dequant.md#part-7"
+      ]
+     },
+     {
+      "q": "Which command runs the drift-bound test?",
+      "in_scope": true,
+      "file": "quantization-drift-bounds.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "quantization-drift-bounds.md#part-5",
+       "quantization-drift-bounds.md#part-4",
+       "quantization-drift-bounds.md#part-2",
+       "quantization-drift-bounds.md",
+       "quantization-drift-bounds.md#part-3",
+       "swarm-grants.md#part-9"
+      ]
+     },
+     {
+      "q": "How many outbound text paths does the mesh egress check list in its table?",
+      "in_scope": true,
+      "file": "mesh-egress.md",
+      "answerable": false,
+      "picked_rank": null,
+      "readable_rank": null,
+      "shown": [
+       "mesh-egress.md",
+       "mesh-egress.md#part-3",
+       "mesh-egress.md#part-2",
+       "mesh-egress.md#part-4",
+       "iq-quant-dequant.md#part-3",
+       "iq-quant-dequant.md#part-4"
+      ]
+     },
+     {
+      "q": "What does the ledger export path do with a row that holds a likely secret?",
+      "in_scope": true,
+      "file": "mesh-egress.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "mesh-egress.md",
+       "mesh-egress.md#part-3",
+       "mesh-egress.md#part-2",
+       "quantization-drift-bounds.md#part-5",
+       "iq-quant-dequant.md#part-3",
+       "quantization-drift-bounds.md#part-2"
+      ]
+     },
+     {
+      "q": "What does the mesh delta path do with a likely secret?",
+      "in_scope": true,
+      "file": "mesh-egress.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "mesh-egress.md",
+       "mesh-egress.md#part-3",
+       "mesh-egress.md#part-2",
+       "mesh-egress.md#part-4",
+       "iq-quant-dequant.md#part-3",
+       "quantization-drift-bounds.md#part-3"
+      ]
+     },
+     {
+      "q": "Which file holds the single wire-side secret check?",
+      "in_scope": true,
+      "file": "mesh-egress.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "mesh-egress.md",
+       "iq-quant-dequant.md#part-4",
+       "quantization-drift-bounds.md#part-5",
+       "quantization-drift-bounds.md#part-2",
+       "swarm-grants.md",
+       "mesh-egress.md#part-3"
+      ]
+     },
+     {
+      "q": "What marker prefix is listed for GitHub tokens that start with ghp?",
+      "in_scope": true,
+      "file": "mesh-egress.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "mesh-egress.md",
+       "mesh-egress.md#part-3",
+       "swarm-grants.md#part-2",
+       "mesh-egress.md#part-4",
+       "mesh-egress.md#part-2",
+       "iq-quant-dequant.md#part-6"
+      ]
+     },
+     {
+      "q": "How long can an inference swarm grant window be at most?",
+      "in_scope": true,
+      "file": "swarm-grants.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "swarm-grants.md#part-2",
+       "swarm-grants.md#part-4",
+       "swarm-grants.md#part-3",
+       "swarm-grants.md#part-6",
+       "swarm-grants.md#part-8",
+       "iq-quant-dequant.md#part-8"
+      ]
+     },
+     {
+      "q": "How long can a training grant window be at most?",
+      "in_scope": true,
+      "file": "swarm-grants.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "swarm-grants.md#part-2",
+       "swarm-grants.md#part-4",
+       "swarm-grants.md#part-3",
+       "iq-quant-dequant.md#part-8",
+       "swarm-grants.md",
+       "swarm-grants.md#part-8"
+      ]
+     },
+     {
+      "q": "How many live grants can the grant store hold?",
+      "in_scope": true,
+      "file": "swarm-grants.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "swarm-grants.md#part-3",
+       "swarm-grants.md#part-8",
+       "swarm-grants.md#part-4",
+       "swarm-grants.md#part-5",
+       "swarm-grants.md#part-2",
+       "swarm-grants.md"
+      ]
+     },
+     {
+      "q": "How many members can a grant have?",
+      "in_scope": true,
+      "file": "swarm-grants.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "swarm-grants.md#part-2",
+       "swarm-grants.md#part-3",
+       "swarm-grants.md#part-4",
+       "swarm-grants.md#part-5",
+       "swarm-grants.md",
+       "swarm-grants.md#part-7"
+      ]
+     },
+     {
+      "q": "What string is placed before the grant text when it is signed?",
+      "in_scope": true,
+      "file": "swarm-grants.md",
+      "answerable": true,
+      "picked_rank": 1,
+      "readable_rank": 1,
+      "shown": [
+       "swarm-grants.md#part-2",
+       "mesh-egress.md",
+       "mesh-egress.md#part-3",
+       "swarm-grants.md#part-8",
+       "swarm-grants.md#part-4",
+       "swarm-grants.md"
+      ]
+     },
+     {
+      "q": "Who invented the IQ quantization formats first?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "How many users run the swarm grants every day?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "Which GPU model was used to benchmark the drift bounds?",
+      "in_scope": false,
+      "nothing_shown": false
+     },
+     {
+      "q": "What colour is the mesh egress warning banner?",
+      "in_scope": false,
+      "nothing_shown": false
+     }
+    ]
+   }
+  }
+ },
+ "totals": {
+  "before": {
+   "in_scope": 88,
+   "answerable": 87,
+   "picked": 85,
+   "readable": 85,
+   "readable_first": 55
+  },
+  "after": {
+   "in_scope": 88,
+   "answerable": 87,
+   "picked": 85,
+   "readable": 85,
+   "readable_first": 57
+  }
+ },
+ "changed": [
+  {
+   "set": "65",
+   "q": "What is the size cap per transcript file?",
+   "before": [
+    3,
+    3
+   ],
+   "after": [
+    2,
+    2
+   ]
+  },
+  {
+   "set": "65",
+   "q": "What converter id is recorded in the document notes?",
+   "before": [
+    2,
+    2
+   ],
+   "after": [
+    1,
+    1
+   ]
+  },
+  {
+   "set": "65",
+   "q": "Which configuration file from another tool does nexus pack read?",
+   "before": [
+    4,
+    4
+   ],
+   "after": [
+    5,
+    5
+   ]
+  },
+  {
+   "set": "114",
+   "q": "How is the division of the suggested roles chosen?",
+   "before": [
+    5,
+    5
+   ],
+   "after": [
+    6,
+    6
+   ]
+  },
+  {
+   "set": "114",
+   "q": "How often does the Activity view poll for held tool calls?",
+   "before": [
+    3,
+    3
+   ],
+   "after": [
+    1,
+    1
+   ]
+  },
+  {
+   "set": "146",
+   "q": "How many records per section does the mDNS parser allow at most?",
+   "before": [
+    3,
+    3
+   ],
+   "after": [
+    2,
+    2
+   ]
+  }
+ ]
+}

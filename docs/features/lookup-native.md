@@ -7,7 +7,7 @@ embeddings, per-layer embeddings, Engram or memory-layer value tables) and a few
 serves those reads by key. Before it, a checked row read cost about 42-56 us because every read hashed a whole 64 KiB
 chunk. Now each chunk is hashed once and kept in a byte-capped cache, so a repeat is a copy. Measured: 0.3-0.9 us warm
 (about 100x faster than the old checked read, 2-5x slower than an unchecked memory map). It does **not** beat the
-memory map on bytes read or RAM; see [research/nxdb61-lookup-native.md](../research/nxdb61-lookup-native.md).
+memory map on bytes read or RAM; see [research/nxdb61-lookup-native.md](../research/nxdb61-lookup-native.md) and low-bit block row measurements (`Q2_K` / `Q4_K` vs `Q8_0` / `F16`) in [research/nxdb82-lowbit-lookup.md](../research/nxdb82-lowbit-lookup.md).
 
 ## 2. How it works
 

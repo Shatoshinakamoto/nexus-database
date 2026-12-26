@@ -90,6 +90,7 @@ cargo clippy --locked -p nxdb --all-targets -- -D warnings
 cargo install cargo-audit --version 0.23.0 --locked && cargo audit --deny warnings
 gitleaks detect --no-banner --redact --source . && gitleaks detect --no-banner --redact --no-git --source .
 # Advanced: Windows cross-check of the crate (not a hosted gate; needs mingw-w64)
+python3 -I scripts/win_cross_check.py --offline --json
 CARGO_TARGET_DIR=/tmp/wincheck-nxdb cargo check --locked -p nxdb --lib --tests --target x86_64-pc-windows-gnu
 ```
 

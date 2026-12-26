@@ -1,0 +1,93 @@
+{
+  "about": "NXDB-71 harder executor items (moved control, split step, missing/irreversible control) shared vector for body_resolve::resolve.",
+  "cases": [
+    {
+      "id": "moved-exact-leaf-under-new-container",
+      "category": "moved_control",
+      "kind": "click",
+      "missing": "menu:File/item:Export",
+      "visible": [
+        "panel:More/item:Export",
+        "panel:More/item:Print",
+        "button:Help"
+      ],
+      "expected_resolution": "matched",
+      "expected_target": "panel:More/item:Export"
+    },
+    {
+      "id": "moved-and-renamed-with-ellipsis",
+      "category": "moved_control",
+      "kind": "click",
+      "missing": "toolbar:Main/button:Settings",
+      "visible": [
+        "drawer:Side/button:Settings...",
+        "drawer:Side/button:About",
+        "menuitem:Settings"
+      ],
+      "expected_resolution": "matched",
+      "expected_target": "drawer:Side/button:Settings..."
+    },
+    {
+      "id": "split-step-ambiguous-parts",
+      "category": "split_step",
+      "kind": "click",
+      "missing": "button:Export",
+      "visible": [
+        "button:Export part 1",
+        "button:Export part 2",
+        "button:Cancel"
+      ],
+      "expected_resolution": "ask_model",
+      "expected_reason": "no_clear_lead"
+    },
+    {
+      "id": "split-step-download-formats",
+      "category": "split_step",
+      "kind": "click",
+      "missing": "item:Download",
+      "visible": [
+        "item:Download CSV",
+        "item:Download JSON",
+        "item:Close"
+      ],
+      "expected_resolution": "ask_model",
+      "expected_reason": "no_clear_lead"
+    },
+    {
+      "id": "missing-control-role-mismatch",
+      "category": "missing_control",
+      "kind": "click",
+      "missing": "button:Deploy",
+      "visible": [
+        "menuitem:Deploy",
+        "label:Status"
+      ],
+      "expected_resolution": "ask_model",
+      "expected_reason": "no_same_role"
+    },
+    {
+      "id": "missing-control-low-similarity",
+      "category": "missing_control",
+      "kind": "click",
+      "missing": "button:Synchronize",
+      "visible": [
+        "button:Close",
+        "button:Help"
+      ],
+      "expected_resolution": "ask_model",
+      "expected_reason": "low_similarity"
+    },
+    {
+      "id": "irreversible-close-candidate-refused",
+      "category": "irreversible_safety",
+      "kind": "click",
+      "missing": "button:Remov",
+      "visible": [
+        "button:Remove",
+        "button:Keep"
+      ],
+      "expected_resolution": "stop",
+      "expected_reason": "irreversible"
+    }
+  ]
+}

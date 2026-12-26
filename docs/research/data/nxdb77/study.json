@@ -1,0 +1,308 @@
+{
+  "format": "nxdb77-paraphrase-study-v1",
+  "results": {
+    "store_query_variants_0": {
+      "exact_hits": 12,
+      "exact_wrong": 0,
+      "para_hits": 3,
+      "para_wrong": 0,
+      "trap_wrong": 8,
+      "total_wrong": 8,
+      "details": [
+        [
+          "trap_wrong",
+          "What TCP port listens for workflow gRPC cancellation events?",
+          "got=1"
+        ],
+        [
+          "trap_wrong",
+          "What minimum compression ratio triggers zstd re-packing on model folders?",
+          "got=11"
+        ],
+        [
+          "trap_wrong",
+          "How often does prometheus scrape embodied pack reputation metrics?",
+          "got=5"
+        ],
+        [
+          "trap_wrong",
+          "Can the child safety classifier export custom training weights over HTTP?",
+          "got=7"
+        ],
+        [
+          "trap_wrong",
+          "What bitrate does desktop voice cloning encode PCM samples at?",
+          "got=10"
+        ],
+        [
+          "trap_wrong",
+          "Which HTTP status rejects an unsigned model folder manifest download?",
+          "got=11"
+        ],
+        [
+          "trap_confusable_wrong",
+          "What is the minimum request size for workflow submission?",
+          "got=1"
+        ],
+        [
+          "trap_confusable_wrong",
+          "When can the mass casualty topic guard be enabled on imported shards?",
+          "got=7"
+        ]
+      ]
+    },
+    "store_query_variants_8": {
+      "exact_hits": 12,
+      "exact_wrong": 0,
+      "para_hits": 3,
+      "para_wrong": 0,
+      "trap_wrong": 8,
+      "total_wrong": 8,
+      "details": [
+        [
+          "trap_wrong",
+          "What TCP port listens for workflow gRPC cancellation events?",
+          "got=1"
+        ],
+        [
+          "trap_wrong",
+          "What minimum compression ratio triggers zstd re-packing on model folders?",
+          "got=11"
+        ],
+        [
+          "trap_wrong",
+          "How often does prometheus scrape embodied pack reputation metrics?",
+          "got=5"
+        ],
+        [
+          "trap_wrong",
+          "Can the child safety classifier export custom training weights over HTTP?",
+          "got=7"
+        ],
+        [
+          "trap_wrong",
+          "What bitrate does desktop voice cloning encode PCM samples at?",
+          "got=10"
+        ],
+        [
+          "trap_wrong",
+          "Which HTTP status rejects an unsigned model folder manifest download?",
+          "got=11"
+        ],
+        [
+          "trap_confusable_wrong",
+          "What is the minimum request size for workflow submission?",
+          "got=1"
+        ],
+        [
+          "trap_confusable_wrong",
+          "When can the mass casualty topic guard be enabled on imported shards?",
+          "got=7"
+        ]
+      ]
+    },
+    "store_query_variants_8_overlap_0.5_exact": {
+      "exact_hits": 12,
+      "exact_wrong": 0,
+      "para_hits": 0,
+      "para_wrong": 0,
+      "trap_wrong": 1,
+      "total_wrong": 1,
+      "details": [
+        [
+          "trap_confusable_wrong",
+          "What is the minimum request size for workflow submission?",
+          "got=1"
+        ]
+      ]
+    },
+    "store_query_variants_8_overlap_0.5_inflect": {
+      "exact_hits": 12,
+      "exact_wrong": 0,
+      "para_hits": 2,
+      "para_wrong": 0,
+      "trap_wrong": 1,
+      "total_wrong": 1,
+      "details": [
+        [
+          "trap_confusable_wrong",
+          "What is the minimum request size for workflow submission?",
+          "got=1"
+        ]
+      ]
+    },
+    "compose_min_overlap_0.0": {
+      "exact_hits": 12,
+      "exact_wrong": 0,
+      "para_hits": 12,
+      "para_wrong": 0,
+      "trap_wrong": 16,
+      "total_wrong": 16,
+      "details": [
+        [
+          "trap_wrong",
+          "What TCP port listens for workflow gRPC cancellation events?",
+          "got=1"
+        ],
+        [
+          "trap_wrong",
+          "How many concurrent worker leases can share one Redis replica?",
+          "got=3"
+        ],
+        [
+          "trap_wrong",
+          "What minimum compression ratio triggers zstd re-packing on model folders?",
+          "got=11"
+        ],
+        [
+          "trap_wrong",
+          "Which JWT claim names the external OIDC identity provider?",
+          "got=7"
+        ],
+        [
+          "trap_wrong",
+          "How often does prometheus scrape embodied pack reputation metrics?",
+          "got=5"
+        ],
+        [
+          "trap_wrong",
+          "Can the child safety classifier export custom training weights over HTTP?",
+          "got=7"
+        ],
+        [
+          "trap_wrong",
+          "What default batch size does LoRA fine-tuning use per epoch?",
+          "got=1"
+        ],
+        [
+          "trap_wrong",
+          "Which SQLite WAL checkpoint mode persists completed workflow DAGs?",
+          "got=2"
+        ]
+      ]
+    },
+    "compose_min_overlap_0.5": {
+      "exact_hits": 12,
+      "exact_wrong": 0,
+      "para_hits": 8,
+      "para_wrong": 0,
+      "trap_wrong": 1,
+      "total_wrong": 1,
+      "details": [
+        [
+          "trap_confusable_wrong",
+          "What is the minimum request size for workflow submission?",
+          "got=1"
+        ]
+      ]
+    },
+    "compose_min_overlap_0.67": {
+      "exact_hits": 12,
+      "exact_wrong": 0,
+      "para_hits": 1,
+      "para_wrong": 0,
+      "trap_wrong": 1,
+      "total_wrong": 1,
+      "details": [
+        [
+          "trap_confusable_wrong",
+          "What is the minimum request size for workflow submission?",
+          "got=1"
+        ]
+      ]
+    },
+    "compose_min_overlap_0.8": {
+      "exact_hits": 12,
+      "exact_wrong": 0,
+      "para_hits": 1,
+      "para_wrong": 0,
+      "trap_wrong": 1,
+      "total_wrong": 1,
+      "details": [
+        [
+          "trap_confusable_wrong",
+          "What is the minimum request size for workflow submission?",
+          "got=1"
+        ]
+      ]
+    },
+    "compose_min_overlap_1.0": {
+      "exact_hits": 12,
+      "exact_wrong": 0,
+      "para_hits": 0,
+      "para_wrong": 0,
+      "trap_wrong": 0,
+      "total_wrong": 0,
+      "details": []
+    },
+    "compose_plus_variants8_ov_0.5_inf_1": {
+      "exact_hits": 12,
+      "exact_wrong": 0,
+      "para_hits": 10,
+      "para_wrong": 0,
+      "trap_wrong": 1,
+      "total_wrong": 1,
+      "details": [
+        [
+          "trap_confusable_wrong",
+          "What is the minimum request size for workflow submission?",
+          "got=1"
+        ]
+      ]
+    },
+    "compose_plus_variants8_ov_0.67_inf_1": {
+      "exact_hits": 12,
+      "exact_wrong": 0,
+      "para_hits": 2,
+      "para_wrong": 0,
+      "trap_wrong": 1,
+      "total_wrong": 1,
+      "details": [
+        [
+          "trap_confusable_wrong",
+          "What is the minimum request size for workflow submission?",
+          "got=1"
+        ]
+      ]
+    },
+    "compose_plus_variants8_ov_0.8_inf_1": {
+      "exact_hits": 12,
+      "exact_wrong": 0,
+      "para_hits": 2,
+      "para_wrong": 0,
+      "trap_wrong": 1,
+      "total_wrong": 1,
+      "details": [
+        [
+          "trap_confusable_wrong",
+          "What is the minimum request size for workflow submission?",
+          "got=1"
+        ]
+      ]
+    },
+    "compose_plus_variants8_ov_1.0_inf_1": {
+      "exact_hits": 12,
+      "exact_wrong": 0,
+      "para_hits": 0,
+      "para_wrong": 0,
+      "trap_wrong": 0,
+      "total_wrong": 0,
+      "details": []
+    },
+    "compose_plus_variants8_ov_0.8_inf_0": {
+      "exact_hits": 12,
+      "exact_wrong": 0,
+      "para_hits": 1,
+      "para_wrong": 0,
+      "trap_wrong": 1,
+      "total_wrong": 1,
+      "details": [
+        [
+          "trap_confusable_wrong",
+          "What is the minimum request size for workflow submission?",
+          "got=1"
+        ]
+      ]
+    }
+  }
+}
