@@ -229,7 +229,7 @@ const USAGE: &str = "usage:
              [--warm-after N (2000)] [--archive-after N (20000)] [--promote-uses N (3)] [--hot-max-bytes N (0 = no cap)]
   nxdb store tiers <store-dir> status | plan | verify | claim
       (claim: this store owns its tier folders; for a store that was moved, or whose tiers an older nxdb made)
-  nxdb store tiers <store-dir> apply (--wear-ledger FILE | --dry-run)
+  nxdb store tiers <store-dir> apply [--remove-unlisted] (--wear-ledger FILE | --dry-run)
   nxdb store tiers <store-dir> move --to hot|warm|archive (--part FILE ... | --all) (--wear-ledger FILE | --dry-run)
       (exit 1 when a move was refused)
   nxdb store tiers <store-dir> detach <aNNNNNN.nxar> --to DIR | attach <archive-file> [--wear-ledger FILE]
@@ -3131,27 +3131,36 @@ fn body_journal_vault_saga_cmd(args: &[String], sub: &str, d: &Path) -> Result<(
         // NXDB-58.17: the fact vault's person-side commands. A value is read from a file (never from the
         // command line, where other local users can see it: CWE-214) and never printed (CWE-532).
         Some("vault put" | "vault list" | "vault forget") => {
-            use nxdb::body_vault::{load_key, load_or_first_key, Policy, Vault, MAX_VALUE};
+            use nxdb::body_vault::{fields, forget_field, load_key, load_or_first_key, Policy, Vault, MAX_VALUE};
             let kd = flag(args, "--key-dir").ok_or_else(|| usage("body vault needs --key-dir DIR"))?;
-            // SECURITY (PC-NXDB-24 finding): only `put` on a body with NO vault fields may create a key;
-            // `list` / `forget`, or a put into a body that already has fields, need the existing key, so a
-            // wrong --key-dir cannot silently give one body two keys (NIST SC-12). The key must also open the fields of
-            // this body, except for `forget`, which opens nothing: it is the way on when the right key is lost.
+            // SECURITY (PC-NXDB-24 finding): only `put` on a body with NO vault fields may create a key; a put into a
+            // body that already has fields needs the key that opens them, so a wrong --key-dir cannot silently give one
+            // body two keys (NIST SC-12). `list` and `forget` open nothing and never create a key, so they go on without
+            // the right one: they are the way on when it is lost.
             let kd = Path::new(kd);
-            let v = match sub {
-                "vault put" => load_or_first_key(&Body::open(d).map_err(rt)?, kd, d),
-                "vault list" => load_key(kd, d).and_then(|k| Vault::for_body(&k, &Body::open(d)?)),
-                _ => load_key(kd, d).and_then(|k| Vault::new(&k)),
-            }
-            .map_err(|e| rt(vault_key_error(e)))?;
+            let lost = |e: &String| matches!(e.as_str(), "no_key" | "wrong_key");
             match Some(sub) {
-                Some("vault list") => print(&v.list(&Body::open(d).map_err(rt)?).map_err(rt)?).map_err(rt),
+                Some("vault list") => {
+                    let b = Body::open(d).map_err(rt)?;
+                    let list = fields(&b).map_err(rt)?;
+                    match load_key(kd, d).and_then(|k| Vault::for_body(&k, &b)) {
+                        Err(e) if lost(&e) && !list.is_empty() => eprintln!("nxdb: warning: {}", vault_key_error(e)),
+                        Err(e) if !lost(&e) => return Err(rt(vault_key_error(e))),
+                        _ => {}
+                    }
+                    print(&list).map_err(rt)
+                }
                 Some("vault forget") => {
+                    load_key(kd, d)
+                        .map(|_| ())
+                        .or_else(|e| if lost(&e) { Ok(()) } else { Err(rt(vault_key_error(e))) })?;
                     let mut b = Body::open_rw(d).map_err(rt)?;
-                    let gone = v.forget(&mut b, body_pos(args, 4, "a field name")?).map_err(rt)?;
+                    let gone = forget_field(&mut b, body_pos(args, 4, "a field name")?).map_err(rt)?;
                     print(&serde_json::json!({ "forgotten": gone })).map_err(rt)
                 }
                 _ => {
+                    let v = load_or_first_key(&Body::open(d).map_err(rt)?, kd, d)
+                        .map_err(|e| rt(vault_key_error(e)))?;
                     let name = body_pos(args, 4, "a field name")?;
                     let vf = flag(args, "--value-file").ok_or_else(|| usage("vault put needs --value-file FILE"))?;
                     // SECURITY: bounded read of a regular file, no links (CWE-400, CWE-59).
@@ -4884,12 +4893,13 @@ const SKILL_IRREVERSIBLE: &str = "irreversible_step: nothing was imported. A ski
 
 /// What to do about the vault's `no_key` (`body vault`, `mcp --vault-key-dir`).
 const VAULT_NO_KEY: &str = "no_key: no vault key in the key folder (or credential); pass the folder that holds this \
-    body's key";
+    body's key. If that key is lost, remove the fields that `nxdb body vault list` shows with `nxdb body vault forget` \
+    and store the values again";
 
 /// What to do about the vault's `wrong_key`.
 const VAULT_WRONG_KEY: &str = "wrong_key: the vault key in the key folder (or credential) opens none of this body's \
-    fields; pass the folder that holds this body's key. If that key is lost, remove the fields with `nxdb body vault \
-    forget` and store the values again";
+    fields; pass the folder that holds this body's key. If that key is lost, remove the fields that `nxdb body vault \
+    list` shows with `nxdb body vault forget` and store the values again";
 
 /// What to do about a vault key that other accounts can use. Not the text for signing keys: a vault key has no readers
 /// who could revoke it, and a new key does not open the old fields.
@@ -5170,8 +5180,10 @@ fn lessons_cli(sub: &str, args: &[String]) -> Result<(), (u8, String)> {
             }
             "store_part_away" => {
                 "store_part_away: a part of the store that this step needs is in an archive or on a warm drive that is not \
-                 connected, so the step was not done; `nxdb store tiers <store> status` shows where it is, and \
-                 `nxdb store tiers <store> move --to hot --part NAME --wear-ledger FILE` (or --all) brings it back"
+                 connected, so the step was not done; `nxdb store tiers <store> status` shows where it is. For a warm drive, \
+                 connect it and try again. An archive that is detached needs `nxdb store tiers <store> attach FILE \
+                 --wear-ledger FILE` first; `nxdb store tiers <store> move --to hot --part NAME --wear-ledger FILE` (or \
+                 --all) then brings the part back"
             }
             "store" => {
                 "store: the store did not take this step (a damaged file, or a disk that is full or read-only)"
@@ -5261,7 +5273,20 @@ fn store_tiers_cli(args: &[String]) -> Result<(), (u8, String)> {
         if !dry_run && ledger.is_none() {
             return Err(usage("store tiers apply/move need --wear-ledger FILE (or --dry-run)"));
         }
-        Ok(tiers::MoveOptions { ledger, dry_run })
+        Ok(tiers::MoveOptions {
+            ledger,
+            dry_run,
+            remove_unlisted: args.iter().any(|a| a == "--remove-unlisted"),
+        })
+    };
+    // SECURITY: a damaged file in `parts/` that has another copy left is an error of the store, not of the move: the command
+    // must not end as if all were well (CWE-754, NIST SI-7).
+    let kept = |rep: &tiers::ApplyReport| match rep.kept_copies.len() {
+        0 => Ok(()),
+        n => Err(rt(format!(
+            "{n} partitions in parts/ are damaged, so their copies in the warm folder were kept (see \"kept_copies\" above): \
+             check both files with `nxdb verify FILE` and put a good one in parts/"
+        ))),
     };
     match args.get(3).map(String::as_str) {
         Some("init") => {
@@ -5285,7 +5310,7 @@ fn store_tiers_cli(args: &[String]) -> Result<(), (u8, String)> {
             // A refused move (the budget of the day, a folder that is not connected) is tried again by the next apply, but
             // a scheduled job has to notice that work is left (CWE-754). A dry run refuses nothing.
             match rep.refused {
-                0 => Ok(()),
+                0 => kept(&rep),
                 n => Err(rt(format!(
                     "{n} of {} moves were refused (see \"refused\" above); the next apply tries them again",
                     rep.moves.len()
@@ -5312,7 +5337,7 @@ fn store_tiers_cli(args: &[String]) -> Result<(), (u8, String)> {
                     rep.moves.len()
                 )));
             }
-            Ok(())
+            kept(&rep)
         }
         Some("claim") => print(&tiers::claim(d).map_err(rt)?).map_err(rt),
         Some("detach") => {

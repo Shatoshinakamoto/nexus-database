@@ -518,10 +518,16 @@ fn open_sources(paths: &[&Path]) -> Result<Vec<Model>, String> {
     paths.iter().map(|p| Model::open(p)).collect()
 }
 
-/// Metadata equality for "same shape": every key except `general.*` (names, urls) must match; the architecture too.
+/// Metadata equality for "same shape": every key except `general.*` (names, urls) must match; the architecture too. The
+/// order of the keys in a file means nothing; a key that a file names twice counts twice.
 fn same_metadata(a: &[Kv], b: &[Kv]) -> bool {
-    let keep = |k: &&Kv| !k.key.starts_with("general.") || k.key == "general.architecture";
-    a.iter().filter(keep).eq(b.iter().filter(keep))
+    let kept = |all: &[Kv]| {
+        let named = |k: &&Kv| !k.key.starts_with("general.") || k.key == "general.architecture";
+        let mut v: Vec<Kv> = all.iter().filter(named).cloned().collect();
+        v.sort_by(|x, y| x.key.cmp(&y.key));
+        v
+    };
+    kept(a) == kept(b)
 }
 
 /// Keys a soft-metadata merge lets differ (besides `general.*`): the chat template and the context length.
@@ -2404,6 +2410,12 @@ mod tests {
         assert!(r.compatible && r.refused_because.is_none() && r.soft_metadata_keys.is_empty(), "{r:?}");
         let r = kinship_folders(&a, &c).unwrap();
         assert!(!r.compatible && r.cosine > 0.9 && r.refused_because.is_some(), "{r:?}");
+        // The order of the metadata in a file means nothing: such a pair merges without an option, as `kinship` says.
+        let swapped = |m: &[Kv]| -> Vec<Kv> { m.iter().rev().cloned().collect() };
+        let meta = Model::open(&a).unwrap().metadata;
+        assert!(meta.len() > 2 && same_metadata(&meta, &swapped(&meta)));
+        let twice: Vec<Kv> = meta.iter().chain(&meta[..]).cloned().collect();
+        assert!(!same_metadata(&meta, &twice) && !same_metadata(&meta, &meta[1..]));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

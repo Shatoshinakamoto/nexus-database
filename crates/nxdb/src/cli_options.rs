@@ -358,7 +358,7 @@ const COMMANDS: &[Command] = &[
     c("store tiers _ plan", 0, 0, ""),
     c("store tiers _ verify", 0, 0, ""),
     c("store tiers _ claim", 0, 0, ""),
-    c("store tiers _ apply", 0, 0, "--wear-ledger= --dry-run"),
+    c("store tiers _ apply", 0, 0, "--wear-ledger= --dry-run --remove-unlisted"),
     c(
         "store tiers _ move",
         0,

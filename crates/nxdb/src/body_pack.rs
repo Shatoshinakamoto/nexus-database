@@ -966,6 +966,7 @@ impl Default for ExportOptions {
 
 /// Builds and signs a pack (content v1: `atlas`, `skills`) for `apps` from what THIS body learned: peer-only
 /// states, peer edges and peer skills are left out, so nothing is re-published under this machine's key (EMB-15).
+/// An app named twice counts once.
 /// `pq`: this machine's ML-DSA-65 key; `Some` writes envelope v2 (hybrid), `None` v1.
 ///
 /// # Errors
@@ -977,6 +978,13 @@ pub fn export(
     key: &Ed25519KeyPair,
     pq: Option<&PqKey>,
 ) -> Result<Pack, String> {
+    let mut once: Vec<String> = Vec::new();
+    for a in apps {
+        if !once.contains(a) {
+            once.push(a.clone());
+        }
+    }
+    let apps = once.as_slice();
     // SECURITY: the head is built only from allow-listed app ids (CWE-20), the rule `verify_head` applies, so this
     // machine never signs a pack that every reader refuses.
     if apps.is_empty() || apps.len() > 64 || apps.iter().any(|a| crate::body_atlas::check_app(a).is_err()) {

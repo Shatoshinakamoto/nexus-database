@@ -20,7 +20,7 @@
 // =============================================================================
 
 use crate::imagegen::{CacheLimits, KeyedCache};
-use crate::partition::{hex, PartitionReader, PartitionWriter, SegmentKind};
+use crate::partition::{hex, manifest_room, PartitionReader, PartitionWriter, SegmentKind, MIN_CHUNK};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -150,7 +150,9 @@ impl ImageStore {
             return Err(err("image store is full"));
         }
         std::fs::create_dir_all(path.parent().expect("has parent")).map_err(|_| err("cannot create folder"))?;
-        let mut w = PartitionWriter::create_replacing(&path, 64 << 10, 4096).map_err(|e| e.to_string())?;
+        // Room for the hash of every chunk: a fixed 4 KiB held an image of about 3 MB, whatever the cap allows.
+        let room = manifest_room(4096, bytes.len() as u64, MIN_CHUNK);
+        let mut w = PartitionWriter::create_replacing(&path, MIN_CHUNK, room).map_err(|e| e.to_string())?;
         w.set_attr("image_store", "nxdb-image-v1");
         let mut a = BTreeMap::new();
         a.insert("format".to_string(), kind.name().to_string());

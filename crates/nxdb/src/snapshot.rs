@@ -96,13 +96,14 @@ const MAX_ERROR_BODY: u64 = 4 << 10;
 pub const MAX_JSON_RESPONSE: u64 = 16 << 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long one request may wait in total for a server that is busy (answer 429, or 503 with a time to wait). The
-/// server's budget is counted in windows of one minute, so a little more than one window always reaches the next one.
+/// How long one request may go on asking a server that is busy (answer 429, or 503 with a time to wait), from its first
+/// byte on: no wait begins that would end later. The server's budget is counted in windows of one minute, so a little more
+/// than one window always reaches the next one. The time of the last answer itself is not in it (see [`IO_TIMEOUT`]).
 ///
 /// SECURITY: bounded, so a server that is always busy cannot hold a question for ever (CWE-400, CWE-835).
 const BUSY_WAIT: Duration = Duration::from_secs(75);
-/// Shortest wait before a request is sent again, also when the server says 0 seconds.
-const BUSY_MIN: Duration = Duration::from_millis(100);
+/// Shortest wait before a request is sent again, also when the server says 0 seconds, so there are at most 75 repeats.
+const BUSY_MIN: Duration = Duration::from_secs(1);
 
 /// One listed file of a snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -342,8 +343,9 @@ fn write_manifest(dest: &Path, m: &Manifest, generation: u64) -> Result<String, 
 /// the manifest and, with `key_dir`, signs it.
 ///
 /// # Errors
-/// An existing `out`, a store that is not v2 or has edits in force, a link or unfinished write in `parts/`, a
-/// partition that does not verify, or a write failure (the half-made folder is then removed).
+/// An existing `out`, a store that is not v2, has edits in force or has partitions on the warm or archive tier, a link or
+/// unfinished write in `parts/`, a partition that does not verify, or a write failure (the half-made folder is then
+/// removed).
 ///
 /// # Security
 /// Only allow-listed files are copied (no id index, history or research cache: CWE-359); links refused (CWE-59);
@@ -368,6 +370,8 @@ pub fn create(store_dir: &Path, out: &Path, label: &str, key_dir: Option<&Path>)
         std::fs::create_dir(out.join("parts")).map_err(|e| e.to_string())?;
         // SECURITY: hold the store's edit lock while copying, so no edit lands between two files (NIST SI-7).
         let _lock = store::edit::lock(store_dir)?;
+        // Only `parts/` is copied: a snapshot without the partitions of the other tiers would look complete.
+        store::tiers::refuse_if_tiered(store_dir)?;
         if store::edits_in_force(store_dir)? {
             return Err("the store has teach / forget edits in force; run `nxdb store compact` first".to_string());
         }
@@ -651,6 +655,37 @@ pub struct HttpSource {
     pub asked_again: AtomicU64,
     /// Called with the time before each wait for a busy server, so a program can say why it stands still.
     on_wait: Option<fn(Duration)>,
+    /// How long one request may go on asking a busy server: [`BUSY_WAIT`].
+    busy_for: Duration,
+}
+
+/// The answer to one request, after the waits for a busy server.
+struct Answer {
+    status: u16,
+    body: Vec<u8>,
+    /// This request was sent more than once.
+    waited: bool,
+    /// The seconds the server asked to wait in this last answer.
+    retry_after: Option<u64>,
+}
+
+impl Answer {
+    /// The error text for a status that is not the wanted one; a busy server is named as the cause, because the way back
+    /// differs.
+    fn text(&self) -> String {
+        let why = match (self.status, self.retry_after) {
+            (429, _) => "too many requests",
+            (503, Some(_)) => "it is busy",
+            (s, _) => return format!("server answered {s}"),
+        };
+        let waited = if self.waited { ", also after waiting" } else { "" };
+        let next = match self.retry_after {
+            Some(s) if s > BUSY_WAIT.as_secs() => format!("it asks to wait {s} s, longer than this command waits"),
+            Some(s) => format!("it asks to wait {s} s more"),
+            None => "ask again in a minute".into(),
+        };
+        format!("server answered {}: {why}{waited}; {next}", self.status)
+    }
 }
 
 /// The wait before a request is sent again to a busy server: what the server asked for (`Retry-After`, in seconds),
@@ -742,6 +777,7 @@ impl HttpSource {
             bytes_in: AtomicU64::new(0),
             asked_again: AtomicU64::new(0),
             on_wait: None,
+            busy_for: BUSY_WAIT,
         })
     }
 
@@ -754,8 +790,8 @@ impl HttpSource {
     }
 
     /// One request; returns (status, body). Bodies over `cap` are refused before they are read. A server that is busy
-    /// (answer 429, or 503 with a time to wait) is asked again after that wait, for at most [`BUSY_WAIT`] in total;
-    /// then the answer is returned like any other status. Every route here only reads, so asking twice changes nothing on the server.
+    /// (answer 429, or 503 with a time to wait) is asked again after that wait, for at most 75 seconds; then the answer is
+    /// returned like any other status. Every route here only reads, so asking twice changes nothing on the server.
     pub fn request(
         &self,
         method: &str,
@@ -764,19 +800,31 @@ impl HttpSource {
         body: &[u8],
         cap: u64,
     ) -> Result<(u16, Vec<u8>), String> {
-        let mut left = BUSY_WAIT;
+        self.ask(method, target, extra, body, cap).map(|a| (a.status, a.body))
+    }
+
+    /// [`HttpSource::request`] with what its error text needs.
+    fn ask(&self, method: &str, target: &str, extra: &str, body: &[u8], cap: u64) -> Result<Answer, String> {
+        let start = Instant::now();
         let mut attempt = 0;
         loop {
             let (status, v, retry_after) = self.request_once(method, target, extra, body, cap)?;
+            // SECURITY: the clock counts, not the sum of the waits, so a server that is slow to say "busy" cannot
+            // stretch the bound (CWE-400).
+            let left = self.busy_for.saturating_sub(start.elapsed());
             let wait = match status {
                 429 => busy_wait(attempt, retry_after, left),
                 503 if retry_after.is_some() => busy_wait(attempt, retry_after, left),
                 _ => None,
             };
             let Some(w) = wait else {
-                return Ok((status, v));
+                return Ok(Answer {
+                    status,
+                    body: v,
+                    waited: attempt > 0,
+                    retry_after,
+                });
             };
-            left -= w;
             self.asked_again.fetch_add(1, Ordering::Relaxed);
             if let Some(f) = self.on_wait {
                 f(w);
@@ -845,25 +893,17 @@ impl HttpSource {
     /// POSTs JSON to `route` (`/v1/query` or `/v1/context`) and returns the JSON answer.
     pub fn post_json(&self, route: &str, body: &serde_json::Value) -> Result<serde_json::Value, String> {
         let b = serde_json::to_vec(body).map_err(|e| e.to_string())?;
-        let (st, v) = self.request(
+        let a = self.ask(
             "POST",
             route,
             "Content-Type: application/json\r\n",
             &b,
             MAX_JSON_RESPONSE,
         )?;
-        if st != 200 {
-            return Err(answered(st));
+        if a.status != 200 {
+            return Err(a.text());
         }
-        serde_json::from_slice(&v).map_err(|_| "answer is not JSON".to_string())
-    }
-}
-
-/// The error text for a status that is not the wanted one; 429 names its cause, because the way back differs.
-fn answered(status: u16) -> String {
-    match status {
-        429 => "server answered 429: too many requests, also after waiting; ask again in a minute".into(),
-        s => format!("server answered {s}"),
+        serde_json::from_slice(&a.body).map_err(|_| "answer is not JSON".to_string())
     }
 }
 
@@ -928,11 +968,11 @@ fn read_response_head(s: &mut TcpStream) -> Result<ResponseHead, String> {
 
 impl RangeSource for HttpSource {
     fn small(&self, path: &str, cap: u64) -> Result<Option<Vec<u8>>, String> {
-        let (st, v) = self.request("GET", &Self::route(path), "", &[], cap)?;
-        match st {
-            200 => Ok(Some(v)),
+        let a = self.ask("GET", &Self::route(path), "", &[], cap)?;
+        match a.status {
+            200 => Ok(Some(a.body)),
             404 => Ok(None),
-            _ => Err(answered(st)),
+            _ => Err(a.text()),
         }
     }
 
@@ -942,11 +982,11 @@ impl RangeSource for HttpSource {
         }
         let last = offset.checked_add(len - 1).ok_or("range overflow")?;
         let extra = format!("Range: bytes={offset}-{last}\r\n");
-        let (st, v) = self.request("GET", &Self::route(path), &extra, &[], len)?;
-        if st != 206 || v.len() as u64 != len {
-            return Err(format!("{} (for a range)", answered(st)));
+        let a = self.ask("GET", &Self::route(path), &extra, &[], len)?;
+        if a.status != 206 || a.body.len() as u64 != len {
+            return Err(format!("{} (for a range)", a.text()));
         }
-        Ok(v)
+        Ok(a.body)
     }
 }
 
@@ -1377,7 +1417,7 @@ mod tests {
         assert!(src.range("router.nxdbp", 0, 4).unwrap_err().contains("503"));
         // A wait longer than the client allows is not begun; the reason is named.
         let e = src.range("router.nxdbp", 0, 4).unwrap_err();
-        assert!(e.contains("too many requests"), "{e}");
+        assert!(e.contains("too many requests; it asks to wait 9999 s, longer than"), "{e}");
         assert_eq!(src.asked_again.load(Ordering::Relaxed), 2);
         server.join().unwrap();
         // Without a number of the server the waits double, and all of them together stay inside the bound.
@@ -1387,6 +1427,30 @@ mod tests {
             waits.push(w.as_secs());
         }
         assert_eq!(waits, [1, 2, 4, 8, 16, 32]);
+        // `Retry-After: 0` does not make a client hammer the server.
+        assert_eq!(busy_wait(0, Some(0), BUSY_WAIT), Some(BUSY_MIN));
+    }
+
+    /// The time a busy server takes to answer counts too: the waits alone would leave room for a third request here.
+    #[test]
+    fn a_slow_busy_server_cannot_stretch_the_bound() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        // The thread ends with the test program: it would wait for a request that must not come.
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                let mut b = [0u8; 1024];
+                let _ = s.read(&mut b);
+                std::thread::sleep(Duration::from_millis(300));
+                let _ = s.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Length: 0\r\n\r\n");
+            }
+        });
+        let mut src = HttpSource::new(&url, None).unwrap();
+        src.busy_for = Duration::from_millis(2250);
+        let e = src.range("router.nxdbp", 0, 4).unwrap_err();
+        assert!(e.contains("too many requests, also after waiting"), "{e}");
+        assert_eq!(src.requests.load(Ordering::Relaxed), 2);
     }
 
     #[test]

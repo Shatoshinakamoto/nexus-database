@@ -195,10 +195,14 @@ fn is_allowlisted_part_filename(name: &str) -> bool {
 
 /// Read a real on-disk NXDB store directory (`<store_dir>/parts/pXXXXXX.nxdbp`),
 /// Merkle-verify every partition chunk via `PartitionReader`, and export a `DbrtBridgeManifest`.
+///
+/// # Errors
+/// As [`store_records`]; a partition that is not in `parts/` because of its tier: an export without it would look complete.
 pub fn bridge_nxdb_store_dir(
     store_dir: &Path,
     max_snippet_bytes: usize,
 ) -> Result<DbrtBridgeManifest, String> {
+    crate::store::tiers::refuse_if_tiered(store_dir)?;
     let records = store_records(store_dir)?;
     let source_id = store_dir
         .file_name()
@@ -207,11 +211,11 @@ pub fn bridge_nxdb_store_dir(
     build_catdb_bridge(source_id, &records, max_snippet_bytes)
 }
 
-/// Every document of the store with its whole text: (key, category, text, Merkle root of its partition).
+/// Every document in `parts/` with its whole text: (key, category, text, Merkle root of its partition). A partition on the
+/// warm or archive tier is not read: the caller decides what that means.
 ///
 /// # Errors
-/// A partition that does not verify, or that is not in `parts/` because of its tier: an export without it would look
-/// complete.
+/// A partition that does not verify.
 fn store_records(store_dir: &Path) -> Result<Vec<(String, String, String, String)>, String> {
     if store_dir.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err("refused store_dir containing '..' traversal (CWE-22)".into());
@@ -220,8 +224,6 @@ fn store_records(store_dir: &Path) -> Result<Vec<(String, String, String, String
     if !parts_dir.is_dir() {
         return Err("store_dir has no parts/ folder".into());
     }
-    crate::store::tiers::refuse_if_tiered(store_dir)?;
-
     let mut part_files: Vec<String> = Vec::new();
     let rd = std::fs::read_dir(&parts_dir).map_err(|_| "cannot read parts/ folder".to_string())?;
     for entry in rd {
@@ -359,7 +361,8 @@ impl DbrtBridgeManifest {
     /// snippet must be a prefix of that document's text in the same category. Returns the number of entries checked.
     ///
     /// # Errors
-    /// The store cannot be read or verified, or an entry has no match (the first one is named by key).
+    /// The store cannot be read or verified, or an entry has no match (the first one is named by key). An entry of a
+    /// partition that is on the warm or archive tier cannot be checked: the text then says how to bring it back.
     ///
     /// # Security
     /// Replaces trust in the unkeyed `manifest_sha256` with the store's own verified bytes (NIST SI-7, CWE-345).
@@ -377,6 +380,10 @@ impl DbrtBridgeManifest {
                         .get(&(e.nxdb_partition_sha256.as_str(), e.doc_key.as_str()))
                         .is_some_and(|(c, text)| *c == cat && text.starts_with(e.snippet.as_str()));
                 if !ok {
+                    if !truth.iter().any(|(_, _, _, root)| *root == e.nxdb_partition_sha256) {
+                        crate::store::tiers::refuse_if_tiered(store_dir)
+                            .map_err(|why| format!("bridge entry {:?} cannot be checked: {why}", e.doc_key))?;
+                    }
                     // SECURITY: the key is store-derived text; Debug-quote it so it cannot inject lines (CWE-117).
                     return Err(format!("bridge entry {:?} does not match the store (CWE-345)", e.doc_key));
                 }

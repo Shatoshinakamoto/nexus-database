@@ -720,6 +720,15 @@ fn a_file_that_is_no_code_index_is_never_replaced() {
         assert_eq!(std::fs::read(&f).unwrap(), had, "{end}");
         std::fs::remove_file(&f).unwrap();
     }
+    // A list of checksums begins as the log does, and a short number could be the start of one: neither is ours.
+    let log = st.0.join("notes.log");
+    let sums = format!("{}  doc.txt\n", "0123456789abcdef".repeat(4));
+    for text in [sums.as_str(), &sums[..64], "42"] {
+        std::fs::write(&log, text).unwrap();
+        assert_eq!(CodeGraph::open(&root.0, Some(&idx)).unwrap_err(), "not_a_code_index", "{text}");
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), text);
+    }
+    std::fs::remove_file(&log).unwrap();
     // An empty file (as `mktemp` makes) is free to use, and an index of ours is written again, also when it is damaged.
     std::fs::write(&idx, "").unwrap();
     assert_eq!(CodeGraph::open(&root.0, Some(&idx)).unwrap().index().unwrap().files, 1);
@@ -731,6 +740,13 @@ fn a_file_that_is_no_code_index_is_never_replaced() {
     assert!(!g.indexed());
     g.index().unwrap();
     assert!(CodeGraph::open(&root.0, Some(&idx)).unwrap().indexed());
+    // Beside an index, the first entry of the log may be cut short by a crash.
+    for cut in [10, 64, 68] {
+        std::fs::write(&log, &format!("{} {{\"path\":\"src/a.rs\"", "ab".repeat(32))[..cut]).unwrap();
+        assert!(CodeGraph::open(&root.0, Some(&idx)).unwrap().indexed(), "{cut}");
+    }
+    std::fs::write(&log, &sums).unwrap();
+    assert_eq!(CodeGraph::open(&root.0, Some(&idx)).unwrap_err(), "not_a_code_index");
 }
 
 /// Asserts every answer of `a` and `b` is the same over `files` (outline, find, refs, callers, stats, read).

@@ -2663,11 +2663,40 @@ fn needs_of(segs: &[(&'static str, Vec<u8>)]) -> Option<String> {
 /// # Errors
 /// A damaged base or journal; a body whose history was cut after `upto` (another program wrote meanwhile).
 fn own_labels(dir: &Path, upto: u64) -> Result<std::collections::BTreeSet<String>, String> {
+    let mut own = Default::default();
+    own_labels_into(dir, upto, &mut own)?;
+    Ok(own)
+}
+
+/// As [`own_labels`], for a body whose old history may be damaged: the labels that can still be shown to be this machine's.
+/// Every other one then counts as another machine's.
+///
+/// Damage in old records must not stop a person from working in the body, or from trimming it, which is what makes it whole
+/// again: an nxdb without the marks did both without reading these records.
+///
+/// # Errors
+/// A body whose history was cut after `upto`.
+///
+/// # Security
+/// Fails closed: the hash chain covers every record that counts here, and a label without one is never shared (CWE-359).
+fn own_labels_known(dir: &Path, upto: u64) -> Result<std::collections::BTreeSet<String>, String> {
+    let mut own = Default::default();
+    match own_labels_into(dir, upto, &mut own) {
+        Err(e) if e == CHANGED_MEANWHILE => Err(e),
+        _ => Ok(own),
+    }
+}
+
+/// The error of [`own_labels`] when another program cut the history meanwhile.
+const CHANGED_MEANWHILE: &str = "the body changed meanwhile; try again";
+
+/// Collects into `own` what [`own_labels`] returns; on damage it holds the labels up to there.
+fn own_labels_into(dir: &Path, upto: u64, own: &mut std::collections::BTreeSet<String>) -> Result<(), String> {
     let (c, base, _) = base_state(dir)?;
     if c.base_seq > upto {
-        return Err("the body changed meanwhile; try again".into());
+        return Err(CHANGED_MEANWHILE.into());
     }
-    let mut own = base.atlas()?.own_labels();
+    own.extend(base.atlas()?.own_labels());
     let jf = open_journal(dir, &c)?;
     scan(&jf, 0, None, c.base_seq, &c.base_head, c.base_t, |r, _| {
         if r.seq > upto {
@@ -2680,8 +2709,8 @@ fn own_labels(dir: &Path, upto: u64) -> Result<std::collections::BTreeSet<String
             }
         }
         Ok(true)
-    })?;
-    Ok(own)
+    })
+    .map(|_| ())
 }
 
 /// Checks a checkpoint's needs list against what this program knows.
@@ -3918,20 +3947,25 @@ impl Body {
         if self.fac.0.labels_marked {
             return Ok(None);
         }
-        own_labels(&self.dir, self.seq).map(Some)
+        own_labels_known(&self.dir, self.seq).map(Some)
     }
 
     /// NXDB-99: gives the labels of a body that an older nxdb wrote their marks, before this writer writes a checkpoint.
-    /// Once per body: the checkpoint then names the need `peer_labels`. The journal still says who gave which label; one
-    /// from before the journal's start counts as another machine's ([`Atlas::mark_labels`]).
+    /// Once per body: the checkpoint then names the need `peer_labels` when a label is another machine's. The journal still
+    /// says who gave which label; one from before the journal's start, or from behind a damaged record, counts as another
+    /// machine's ([`Atlas::mark_labels`]). A body without labels has nothing to look up.
     ///
     /// # Errors
-    /// A damaged base or journal: nothing is written then.
+    /// Another program cut the history meanwhile; load errors of the atlas.
     fn settle_label_marks(&mut self) -> Result<(), String> {
         if self.fac.0.labels_marked {
             return Ok(());
         }
-        let own = own_labels(&self.dir, self.seq)?;
+        if !self.fac.0.atlas()?.has_labels() {
+            self.fac.0.labels_marked = true;
+            return Ok(());
+        }
+        let own = own_labels_known(&self.dir, self.seq)?;
         self.fac.0.atlas_mut()?.mark_labels(&own);
         self.fac.0.clean[0] = None;
         self.fac.0.labels_marked = true;
@@ -9118,5 +9152,56 @@ mod tests {
         assert!(Body::verify(&d).unwrap().checkpoint_matches);
         assert_eq!(shared(&Body::open(&d).unwrap()), (vec!["my sent".to_string()], 2));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Damage in the old history of a body that an older nxdb folded stops neither its use nor `trim`, which makes it whole
+    /// again: the look for the names' marks leaves out what cannot be read. A name from behind the damage is not shared.
+    #[test]
+    fn old_damage_does_not_stop_a_body_of_an_older_nxdb() {
+        for with_names in [false, true] {
+            let d = tmp(&format!("old-damage-{with_names}"));
+            let mut b = Body::create(&d).unwrap();
+            let apps = ["mail".to_string()];
+            let ids = ["Inbox", "Sent"].map(|n| b.observe_tree("mail", &node("window", n, vec![])).unwrap().id);
+            if with_names {
+                b.label(&ids[0], "early").unwrap();
+            }
+            b.task_add(None, "before the damage", None, 1).unwrap();
+            let jp = d.join(b.ckpt.journal_name());
+            let hurt = usize::try_from(b.journal_len).unwrap() - 30;
+            if with_names {
+                b.label(&ids[1], "late").unwrap();
+            }
+            b.fold().unwrap();
+            drop(b);
+            as_older_nxdb(&d, CHECKPOINT_FILE);
+            let mut j = std::fs::read(&jp).unwrap();
+            j[hurt] ^= 1;
+            std::fs::write(&jp, &j).unwrap();
+            assert!(Body::verify(&d).is_err());
+
+            let shared = |b: &Body| {
+                let s = b.atlas_export_peer(&apps, true).unwrap();
+                let v: Vec<String> = s.states.into_iter().filter_map(|x| x.label).collect();
+                (v, b.labels_left_out(&apps).unwrap())
+            };
+            let want = if with_names { (vec!["early".to_string()], 1) } else { (vec![], 0) };
+            assert_eq!(shared(&Body::open(&d).unwrap()), want);
+            let mut b = Body::open_rw(&d).unwrap();
+            // Past the size at which a writer folds on its own.
+            let folded = b.ckpt.seq;
+            for n in 0..200 {
+                b.task_add(None, &format!("{n} {}", "x".repeat(380)), None, 1).unwrap();
+            }
+            assert!(b.ckpt.seq > folded);
+            b.fold().unwrap();
+            drop(b);
+            assert_eq!(shared(&Body::open(&d).unwrap()), want);
+            assert!(Body::verify(&d).is_err(), "the damage is still reported");
+            Body::open_rw(&d).unwrap().trim().unwrap();
+            assert!(Body::verify(&d).unwrap().checkpoint_matches);
+            assert_eq!(shared(&Body::open(&d).unwrap()), want);
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 }

@@ -610,7 +610,9 @@ fn fast_texts(dir: &Path, state: Option<&Stamp>, docs: &[DocRef]) -> Result<Opti
             let Some(want) = st.roots.get(p) else {
                 return Ok(None);
             };
-            let Ok(r) = PartitionReader::open(&dir.join("parts").join(p)) else {
+            // In `parts/`, or on the warm tier. Its root is compared below either way (NIST SI-7).
+            let hot = PartitionReader::open(&dir.join("parts").join(p)).ok();
+            let Some(r) = hot.or_else(|| PartitionReader::open(&super::tiers::relocate(dir, p)?).ok()) else {
                 return Ok(None);
             };
             if r.manifest().root != *want {
@@ -864,17 +866,19 @@ impl LightRoots {
         let Some(want) = edited.or_else(|| self.listed.get(name).map(String::as_str)) else {
             return Err("the research cache names a partition that is not in the store".into());
         };
-        let path = self.dir.join("parts").join(name);
+        // Where `Store::open` reads it: the file in `parts/` when there is one, else the copy on the warm tier. Asked again
+        // after `roll_forward`, which puts a file into `parts/`.
+        let at = || super::tiers::relocate(&self.dir, name).unwrap_or_else(|| self.dir.join("parts").join(name));
         let failed = || {
             super::tiers::unreadable_hint(&self.dir, name).unwrap_or_else(|| format!("partition {name} failed its check"))
         };
-        let mut r = PartitionReader::open(&path).map_err(|_| failed())?;
+        let mut r = PartitionReader::open(&at()).map_err(|_| failed())?;
         if r.manifest().root != want {
             if edited.is_none() {
                 return Err(failed());
             }
             roll_forward(&self.dir, name, want)?;
-            r = PartitionReader::open(&path).map_err(|_| failed())?;
+            r = PartitionReader::open(&at()).map_err(|_| failed())?;
             if r.manifest().root != want {
                 return Err(failed());
             }
@@ -1776,6 +1780,40 @@ pub(crate) mod tests {
             full.research_lookup(u2, false).unwrap()
         );
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    /// A cached page whose partition is on the warm tier is answered like any other page, by the short way (the stamp fits)
+    /// and by the long one (another edit came between). Its copy is checked against the root the store names.
+    #[test]
+    fn a_page_on_the_warm_tier_is_still_answered() {
+        use super::super::tiers;
+        let dir = small_store("warm");
+        let base = dir.parent().unwrap().to_path_buf();
+        let url = "https://e.org/one";
+        let mut st = Store::open(&dir, 64).unwrap();
+        let text = "alpha beta gamma page one text";
+        st.research_remember(url, "One", text, "science/space", None).unwrap();
+        let part = st.research_part_for_test(url);
+        drop(st);
+        tiers::init(&dir, &base.join("warm"), &base.join("arch"), tiers::Policy::default()).unwrap();
+        let opts = tiers::MoveOptions::default();
+        let r = tiers::move_parts(&dir, std::slice::from_ref(&part), false, tiers::Tier::Warm, &opts).unwrap();
+        assert!(r.refused == 0 && !dir.join("parts").join(&part).exists(), "{r:?}");
+        let found = || fresh(research_lookup_dir(&dir, url, false).unwrap()).1;
+        assert_eq!(found().as_deref(), Some(text));
+        let mut st = Store::open(&dir, 64).unwrap();
+        assert_eq!(fresh(st.research_lookup(url, false).unwrap()).1.as_deref(), Some(text));
+        st.forget(3).unwrap();
+        drop(st);
+        assert_eq!(found().as_deref(), Some(text));
+        // A changed copy is refused, and the text says what to connect or bring back when it is not there at all.
+        let copy = tiers::relocate(&dir, &part).unwrap();
+        let bytes = std::fs::read(&copy).unwrap();
+        std::fs::write(&copy, &bytes[..bytes.len() / 2]).unwrap();
+        assert!(research_lookup_dir(&dir, url, false).is_err());
+        std::fs::remove_file(&copy).unwrap();
+        assert!(research_lookup_dir(&dir, url, false).unwrap_err().contains("warm"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// NXDB-38g: many remembers (the test fold size is 2 KiB, so several folds run) keep every link, its hits and

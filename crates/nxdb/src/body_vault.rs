@@ -317,6 +317,56 @@ pub fn has_fields(b: &Body) -> Result<bool, String> {
     Ok(!b.stores()?.scan(KIND, "", 1).is_empty())
 }
 
+/// The body's fields without values ([`Vault::list`]). No key is needed: names and rules are not sealed, and a person whose
+/// key is lost must still see what there is.
+///
+/// # Errors
+/// `store`, body read errors.
+pub fn fields(b: &Body) -> Result<Vec<FieldInfo>, String> {
+    fields_at(b, now_ms())
+}
+
+/// [`fields`] at `now`.
+fn fields_at(b: &Body, now: i64) -> Result<Vec<FieldInfo>, String> {
+    let r = b.stores()?;
+    r.scan(KIND, "", usize::MAX)
+        .into_iter()
+        .map(|(name, v)| {
+            let s: Sealed = serde_json::from_value(v).map_err(|_| "store".to_string())?;
+            let uses_today = uses_since(r, &name, now - DAY_MS)?;
+            Ok(FieldInfo {
+                policy: Policy {
+                    allow: s.allow,
+                    ask_first: s.ask_first,
+                    max_per_day: s.max_per_day.min(1000),
+                },
+                name,
+                uses_today,
+            })
+        })
+        .collect()
+}
+
+/// Removes the field `name` ([`Vault::forget`]); returns whether it existed. No key is needed, since nothing is opened: this
+/// is the way on when the key is lost.
+///
+/// # Errors
+/// `bad_name`, body write errors.
+pub fn forget_field(b: &mut Body, name: &str) -> Result<bool, String> {
+    if !valid_name(name) {
+        return Err("bad_name".into());
+    }
+    if b.stores()?.get(KIND, name).is_none() {
+        return Ok(false);
+    }
+    let mut sets = vec![RecSet::del(KIND, name)];
+    if b.stores()?.get(KIND_RATE, name).is_some() {
+        sets.push(RecSet::del(KIND_RATE, name));
+    }
+    b.stores_write(sets)?;
+    Ok(true)
+}
+
 /// The vault key for a program that serves the body `b`: an existing key is loaded, and a new one is made only for a
 /// body without sealed fields. Pointed at the wrong key folder, a server must not mint a second key: fields written
 /// with it could not be opened with the first one, and the other way round. For the same reason the key of another
@@ -515,18 +565,7 @@ impl Vault {
     /// # Errors
     /// `bad_name`, body write errors.
     pub fn forget(&self, b: &mut Body, name: &str) -> Result<bool, String> {
-        if !valid_name(name) {
-            return Err("bad_name".into());
-        }
-        if b.stores()?.get(KIND, name).is_none() {
-            return Ok(false);
-        }
-        let mut sets = vec![RecSet::del(KIND, name)];
-        if b.stores()?.get(KIND_RATE, name).is_some() {
-            sets.push(RecSet::del(KIND_RATE, name));
-        }
-        b.stores_write(sets)?;
-        Ok(true)
+        forget_field(b, name)
     }
 
     /// [`Vault::forget`], then `Body::trim`, so no file of the body holds the field's ciphertext any more.
@@ -558,23 +597,7 @@ impl Vault {
     /// # Errors
     /// As [`Vault::list`].
     pub fn list_at(&self, b: &Body, now: i64) -> Result<Vec<FieldInfo>, String> {
-        let r = b.stores()?;
-        r.scan(KIND, "", usize::MAX)
-            .into_iter()
-            .map(|(name, v)| {
-                let s: Sealed = serde_json::from_value(v).map_err(|_| "store".to_string())?;
-                let uses_today = uses_since(r, &name, now - DAY_MS)?;
-                Ok(FieldInfo {
-                    policy: Policy {
-                        allow: s.allow,
-                        ask_first: s.ask_first,
-                        max_per_day: s.max_per_day.min(1000),
-                    },
-                    name,
-                    uses_today,
-                })
-            })
-            .collect()
+        fields_at(b, now)
     }
 
     /// Decides one handle for `target` without decrypting: `Ok((true, _))` ready, `Ok((false, _))` needs approval.

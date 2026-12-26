@@ -369,8 +369,12 @@ pub(crate) fn parse(kind: &'static Kind, mut b: Vec<u8>, base: &Base, verify_hea
 /// Security: damage changes bytes and seldom clears exactly such a part, so anything else is refused (NIST SI-7).
 fn never_written(r: &[u8], pos: usize) -> bool {
     let zero = |b: &[u8]| b.iter().all(|x| *x == 0);
+    if zero(r) {
+        return true;
+    }
     let border = pos.next_multiple_of(512);
-    zero(r) || (border < pos + r.len() && (zero(&r[border - pos..]) || zero(&r[..border - pos])))
+    // A header that starts on a border has no part before it: an empty part is no sign of anything (CWE-754).
+    border > pos && border < pos + r.len() && (zero(&r[border - pos..]) || zero(&r[..border - pos]))
 }
 
 /// Whether one of the 512-byte sectors that `range` of the file `b` touches holds only zeros there: a part of an append that
@@ -1014,6 +1018,24 @@ mod tests {
                 }
             }
         }
+        // A last record that starts exactly on such a border: a changed header is damage there, too, and only a header that
+        // was never written is not.
+        let fill = 1024 - (first + RECORD_HEADER + b"{\"b\":\"\"}".len() + 1);
+        std::fs::write(&p, &good[..first]).unwrap();
+        let mut j = read(&d, &b, true).unwrap();
+        j.append(&d, &b, 7, format!("{{\"b\":\"{}\"}}", "x".repeat(fill)).as_bytes(), b"\x00").unwrap();
+        assert_eq!(j.len(), 1024);
+        j.append(&d, &b, 8, b"{\"c\":3}", b"\x00").unwrap();
+        let mut bad = std::fs::read(&p).unwrap();
+        for at in 1024..1024 + RECORD_HEADER {
+            bad[at] ^= 1;
+            std::fs::write(&p, &bad).unwrap();
+            assert!(read(&d, &b, true).is_err_and(|e| e.contains("damaged")), "byte {at}");
+            bad[at] ^= 1;
+        }
+        bad[1024..].fill(0);
+        std::fs::write(&p, &bad).unwrap();
+        assert_eq!(read(&d, &b, true).unwrap().records.len(), 2);
         // The same hole in a committed record, with another one after it, is damage.
         let mut j = {
             std::fs::write(&p, &good).unwrap();

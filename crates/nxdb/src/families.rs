@@ -368,6 +368,52 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
+    /// The other stores that keep a whole block of data in one segment had the same limit, or a fixed space for the hashes.
+    #[test]
+    fn the_sister_stores_take_data_of_any_size_too() {
+        let d = tmp("sisters");
+        let data: Vec<u8> = (0..3_000_001u32).map(|b| (b % 251) as u8).collect();
+        let mut shared = crate::sharing::SharedStore::open(&d.join("shared")).unwrap();
+        shared.register_model("m", &[("w", &data)]).unwrap();
+        assert!(shared.read_item("m", "w", 16 << 20).unwrap() == data);
+        let many: Vec<(String, &[u8])> = (0..1500).map(|i| (format!("t{i}"), &data[i..i + 9])).collect();
+        let mut tensors: Vec<(&str, &[u8])> = many.iter().map(|(n, b)| (n.as_str(), *b)).collect();
+        tensors.push(("big", &data));
+        let b = crate::bundle::BundleStore::open(&d.join("bundle")).unwrap();
+        let r = b.derive_linked("out", "merge", Vec::new(), true, &[], &tensors).unwrap();
+        assert_eq!(r.written_tensors, 1501);
+        let caps = crate::self_train::GrowthCaps {
+            max_param_growth: 1,
+            max_storage_bytes: 16 << 20,
+            wear_budget_bytes: 16 << 20,
+        };
+        let st = crate::self_train::SelfTrainStore::open(&d.join("train")).unwrap();
+        assert_eq!(st.commit_generation("a", "c", 1, &data, true, caps).unwrap().bytes, 3_000_001);
+        let text = "word ".repeat(300_000);
+        let nb = crate::notebook::NotebookStore::open(&d.join("nb")).unwrap();
+        nb.add_source("s", "title", "origin", &text).unwrap();
+        let le = crate::lessons::LessonStore::open(&d.join("lessons")).unwrap();
+        le.record_raw_error("e", "cargo", "sig", "raw", 1).unwrap();
+        le.distill_lesson("e", "l", "topic", &text, "fix", 2).unwrap();
+        // An image and a cached entry as large as the caps of their stores allow.
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.resize(9 << 20, 7);
+        let im = crate::vision::ImageStore::open(&d.join("img"), 32 << 20, 4).unwrap();
+        let id = im.put(&png, "camera").unwrap();
+        assert!(im.get(&id).unwrap() == png);
+        let limits = crate::imagegen::CacheLimits {
+            max_total_bytes: 256 << 20,
+            max_entry_bytes: 128 << 20,
+        };
+        let mut c = crate::imagegen::KeyedCache::open(&d.join("cache"), limits).unwrap();
+        let key = "a".repeat(64);
+        for len in [(4 << 20) - 1, 120 << 20] {
+            c.put(&key, &vec![5; len], BTreeMap::new()).unwrap();
+            assert_eq!(c.get(&key).unwrap().0.len(), len);
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn nxdb14_to_17_onnx_graph_audio_and_jepa_executors() {
         let d = tmp("exec14_17");

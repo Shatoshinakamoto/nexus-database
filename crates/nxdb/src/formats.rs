@@ -1380,15 +1380,22 @@ pub fn read_safetensors_tensor(part: &Path, tensor: &str, max_len: u64) -> Resul
     r.read_range(&seg, 0, len, max_len)
 }
 
+/// Largest partition that a `.nxm` container takes as a component: writer and reader hold it in memory (CWE-400).
+pub const MAX_NXM_COMPONENT: u64 = 512 << 20;
+
 /// NXDB-44: Declares an NXDB partition as an explicit component inside a `.nxm` v2.1 composite
 /// container (`nxm_declared_component = "nxdb"`), preserving its exact bytes and Merkle root.
 ///
 /// # Security
 /// Never hides a second format (CWE-345): records `nxdb_merkle_root` and `component_name` in the
-/// `.nxm` partition manifest and verifies the source partition before wrapping.
+/// `.nxm` partition manifest and verifies the source partition before wrapping. A partition larger than
+/// [`MAX_NXM_COMPONENT`], which [`extract_nxdb_from_nxm`] would refuse, is refused before it is read (CWE-400).
 pub fn declare_nxdb_in_nxm(nxdb_part: &Path, out_nxm: &Path, component_name: &str) -> std::result::Result<String, String> {
     if component_name.is_empty() || component_name.len() > 128 || component_name.contains("..") {
         return Err("invalid component name".into());
+    }
+    if std::fs::metadata(nxdb_part).is_ok_and(|m| m.len() > MAX_NXM_COMPONENT) {
+        return Err(format!("the partition is larger than {} MiB", MAX_NXM_COMPONENT >> 20));
     }
     let mut r = PartitionReader::open(nxdb_part).map_err(|e| e.to_string())?;
     r.verify_all().map_err(|e| e.to_string())?;
@@ -1425,7 +1432,7 @@ pub fn extract_nxdb_from_nxm(nxm_path: &Path, out_nxdb_part: &Path) -> std::resu
         .cloned()
         .ok_or_else(|| "missing nxdb_merkle_root attr".to_string())?;
     let bytes = r
-        .read_range("nxm/nxdb_component", 0, seg.length, 512 << 20)
+        .read_range("nxm/nxdb_component", 0, seg.length, MAX_NXM_COMPONENT)
         .map_err(|e| e.to_string())?;
     std::fs::write(out_nxdb_part, &bytes).map_err(|e| format!("write extracted nxdbp: {e}"))?;
     let mut vr = PartitionReader::open(out_nxdb_part).map_err(|e| e.to_string())?;
@@ -1848,6 +1855,11 @@ mod tests {
         let orig_root = pw.finish().unwrap().root;
 
         let nxm = d.join("composite.nxm");
+        // One that the reader would refuse is refused before it is read (the test file is a hole without data).
+        let large = d.join("large.nxdbp");
+        std::fs::File::create(&large).unwrap().set_len(MAX_NXM_COMPONENT + 1).unwrap();
+        assert!(declare_nxdb_in_nxm(&large, &nxm, "weights-0").unwrap_err().contains("larger than 512 MiB"));
+        assert!(!nxm.exists());
         let wrapped_root = declare_nxdb_in_nxm(&part, &nxm, "weights-0").unwrap();
         assert_eq!(wrapped_root, orig_root);
 

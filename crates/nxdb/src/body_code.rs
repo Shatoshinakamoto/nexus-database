@@ -1665,36 +1665,52 @@ fn write_store(p: &Path, attrs: &[(&str, String)], segs: &[(&str, Vec<u8>)]) -> 
 /// How a code index and its helper files name themselves in their manifest (`nxdb-codegraph-v1`, `-v2`, `-delta-v1`).
 const INDEX_MARK: &[u8] = b"\"code_format\":\"nxdb-codegraph-";
 
+/// How an entry of the log goes on after its hash of 64 characters ([`FileEntry`] begins with its path).
+const LOG_MARK: &[u8] = b" {\"path\":";
+
+/// The first `max` bytes of the file at `p`; empty when there is no file, `None` when it cannot be read.
+fn file_start(p: &Path, max: u64) -> Option<Vec<u8>> {
+    let mut head = Vec::new();
+    match std::fs::File::open(p) {
+        Ok(f) => f.take(max).read_to_end(&mut head).ok().map(|_| head),
+        Err(e) => (e.kind() == std::io::ErrorKind::NotFound).then_some(head),
+    }
+}
+
 /// True when the file at `p` may be written over as part of a code index: there is none, it is empty, or it is an index
 /// of this kind: a partition whose manifest names the format (also when the file is damaged, since `index` repairs
-/// that), or, for the log (`log`), a file whose first line starts as an entry of the log does.
+/// that).
 ///
 /// Security: `--index FILE` names any path; a mistyped one must not cost the person a document or a store partition
 /// (CWE-73, CWE-694). Only the manifest is searched, never the text a partition holds. At most 4 MiB are read (CWE-400).
-fn may_replace(p: &Path, log: bool) -> bool {
-    let f = match std::fs::File::open(p) {
-        Ok(f) => f,
-        // Not there: free to write. Anything else that cannot be read is not known to be an index.
-        Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
-    };
-    let mut head = Vec::new();
-    if f.take(4 << 20).read_to_end(&mut head).is_err() {
+fn may_replace(p: &Path) -> bool {
+    file_start(p, 4 << 20).is_some_and(|head| head.is_empty() || is_index(&head))
+}
+
+/// [`may_replace`] for the log of the index at `store`: its first line must begin as an entry of the log does. A list of
+/// checksums, as `sha256sum` writes it, begins with a hash too, so what follows the hash counts as well.
+///
+/// A shorter file is the torn first entry of a crash only when the index itself is there: nothing writes a log without one.
+fn may_replace_log(store: &Path) -> bool {
+    let Some(head) = file_start(&log_path(store), 64 + LOG_MARK.len() as u64) else {
         return false;
-    }
-    if head.is_empty() {
-        return true;
-    }
-    if log {
-        // A torn first entry (a crash in the middle of it) is shorter: what is there must still be its hash.
-        let hash = &head[..head.len().min(64)];
-        return hash.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) && head.get(64).is_none_or(|c| *c == b' ');
-    }
+    };
+    let (hash, rest) = head.split_at(head.len().min(64));
+    head.is_empty()
+        || hash.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+            && LOG_MARK.starts_with(rest)
+            && (rest == LOG_MARK || file_start(store, 4 << 20).is_some_and(|index| is_index(&index)))
+}
+
+/// True when `head` begins as a partition whose manifest names the index format.
+fn is_index(head: &[u8]) -> bool {
     // The header: 8 bytes that name the format, version, flags, then the manifest's length at byte 16; JSON from byte 24.
     let Some(Ok(len)) = head.get(16..24).map(<[u8; 8]>::try_from) else {
         return false;
     };
     let end = usize::try_from(u64::from_le_bytes(len)).map_or(head.len(), |n| n.saturating_add(24).min(head.len()));
-    head.starts_with(&crate::partition::MAGIC) && head[24..end].windows(INDEX_MARK.len()).any(|w| w == INDEX_MARK)
+    head.starts_with(&crate::partition::MAGIC)
+        && head[24..end].windows(INDEX_MARK.len()).any(|w| w == INDEX_MARK)
 }
 
 /// Removes `p` if it is there.
@@ -1757,7 +1773,12 @@ impl CodeGraph {
                 }
                 // SECURITY: `index`, an edit and the removal below would replace or delete these files, so each of them
                 // must be free or an index of ours (CWE-73, CWE-694).
-                if !may_replace(&f, f == log_path(p)) {
+                let ours = if f == log_path(p) {
+                    may_replace_log(p)
+                } else {
+                    may_replace(&f)
+                };
+                if !ours {
                     return Err("not_a_code_index".into());
                 }
             }

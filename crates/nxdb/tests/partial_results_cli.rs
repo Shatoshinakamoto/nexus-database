@@ -605,6 +605,42 @@ fn an_archived_part_is_named_with_the_way_back() {
     }
 }
 
+/// `snapshot create` and `catdb-bridge export` copy what is in `parts/`: with a part on another tier they stop instead of
+/// writing something that looks complete. A bridge file is checked against the parts that are there.
+#[test]
+fn a_copy_without_the_parts_of_other_tiers_is_refused() {
+    let t = tmp("copies");
+    let st = small_store(&t);
+    let (snap, all, some) = (t.0.join("snap"), t.0.join("all.json"), t.0.join("some.json"));
+    let export = ["catdb-bridge", "export", s(&st)];
+    ok(&[&export[..], &[s(&all)]].concat());
+    // What an older nxdb exported while one part was away: the entries of the other parts.
+    let file = "p000000.nxdbp";
+    let part = std::fs::read(st.join("parts").join(file)).unwrap();
+    std::fs::remove_file(st.join("parts").join(file)).unwrap();
+    ok(&[&export[..], &[s(&some)]].concat());
+    std::fs::write(st.join("parts").join(file), part).unwrap();
+    ok(&["store", "slice", s(&st)]);
+    let (_, _, led) = with_tiers(&t, &st);
+    let query = |f: &Path| nxdb(&["catdb-bridge", "query", s(f), "--store", s(&st)]);
+    for place in ["warm", "archive"] {
+        let head = ["store", "tiers", s(&st), "move", "--part", file, "--to"];
+        ok(&[&head[..], &[place, "--wear-ledger", s(&led)]].concat());
+        for args in [&["snapshot", "create", s(&st), s(&snap)][..], &[&export[..], &[s(&t.0.join("x"))]].concat()] {
+            let out = nxdb(args);
+            assert_eq!(out.status.code(), Some(1), "{args:?}");
+            assert!(err_of(&out).contains("move --to hot"), "{args:?}: {}", err_of(&out));
+        }
+        assert!(!snap.exists() && !t.0.join("x").exists());
+        assert!(query(&some).status.success(), "{}", err_of(&query(&some)));
+        let e = err_of(&query(&all));
+        assert!(e.contains("cannot be checked") && e.contains("move --to hot"), "{e}");
+    }
+    ok(&["store", "tiers", s(&st), "move", "--to", "hot", "--all", "--wear-ledger", s(&led)]);
+    assert!(query(&all).status.success());
+    ok(&["snapshot", "create", s(&st), s(&snap)]);
+}
+
 /// The text form of a context has no field for it, so a file that was not read is named on stderr (findings of 2026-12-26,
 /// 42): before, the answer looked whole.
 #[test]

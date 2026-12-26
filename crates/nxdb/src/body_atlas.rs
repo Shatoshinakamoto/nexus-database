@@ -1145,6 +1145,11 @@ impl Atlas {
             .collect()
     }
 
+    /// Whether any screen has a label, of this or another machine.
+    pub(crate) fn has_labels(&self) -> bool {
+        self.states.values().any(|s| s.label.is_some())
+    }
+
     /// Sets the mark of every label: given on this machine when its state is in `own`, else not.
     ///
     /// # Security
@@ -1563,9 +1568,10 @@ impl Atlas {
 
     /// The atlas segment of a pack for `apps` (NXDB-58.14, nexus-embodb `Atlas::export_peer`): states this atlas
     /// has seen itself (`seen > 0`) in id order, and the edges between them whose counts are its own (peer edges
-    /// left out), in (from, action, to) order, app by app in the order given. Edges that name an irreversible step
-    /// ([`action_irreversible`]) are left out too; for a map without such edges the bytes equal nexus-embodb's, so a
-    /// pack reads the same from either writer.
+    /// left out), in (from, action, to) order, app by app in the order given (an app named twice counts once). Edges that
+    /// name an irreversible step ([`action_irreversible`]) are left out too, and so are edges into a screen of an app that is
+    /// not in `apps`: a pack holds both ends of every step, or no import takes it. For a map without such edges the bytes
+    /// equal nexus-embodb's, so a pack reads the same from either writer.
     ///
     /// # Security
     /// A node never re-publishes what it got from a peer under its own key (EMB-15): peer-only states have
@@ -1588,9 +1594,12 @@ impl Atlas {
         own: Option<&std::collections::BTreeSet<String>>,
     ) -> Result<PeerSegment, String> {
         let mut seg = PeerSegment::default();
-        for app in apps {
+        for (at, app) in apps.iter().enumerate() {
             check_app(app).map_err(|_| "bad_app".to_string())?;
-            let seen = |id: &str| self.states.get(id).is_some_and(|s| s.seen > 0);
+            if apps[..at].contains(app) {
+                continue;
+            }
+            let packed = |id: &str| self.states.get(id).is_some_and(|s| s.seen > 0 && apps.contains(&s.app));
             for (id, st) in self.states.iter().filter(|(_, st)| st.app == *app && st.seen > 0) {
                 seg.states.push(PeerState {
                     id: id.clone(),
@@ -1612,7 +1621,7 @@ impl Atlas {
                 .iter()
                 // SECURITY: steps that send, pay or delete are not shared either (ENW-12). An importer refuses them, but
                 // one of another version or program may not (OWASP LLM06).
-                .filter(|e| !e.peer && !action_irreversible(&e.action) && seen(&e.from) && seen(&e.to))
+                .filter(|e| !e.peer && !action_irreversible(&e.action) && packed(&e.from) && packed(&e.to))
                 .filter(|e| self.states.get(&e.from).is_some_and(|s| s.app == *app))
                 .collect();
             es.sort_by(|a, b| (&a.from, &a.action, &a.to).cmp(&(&b.from, &b.action, &b.to)));
