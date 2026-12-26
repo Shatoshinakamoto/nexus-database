@@ -709,7 +709,8 @@ fn snapshot_serve(snap: &Path) -> (Server, SocketAddr, Receiver<String>) {
 fn a_server_token_that_can_be_guessed_is_refused_or_warned_about() {
     let t = tmp("token");
     // On this machine only: accepted, with a warning that never shows the token.
-    let mut srv = serve(&["serve", s(&t.0), "--addr", "127.0.0.1:0"], "hunter2");
+    let st = small_store(&t);
+    let mut srv = serve(&["serve", s(&st), "--addr", "127.0.0.1:0"], "hunter2");
     let w = next_line(&lines_of(srv.0.stderr.take().unwrap()));
     assert!(
         w.contains("warning") && w.contains("admin token") && w.contains("openssl rand"),
@@ -734,6 +735,53 @@ fn a_server_token_that_can_be_guessed_is_refused_or_warned_about() {
     assert!(e.contains("warning") && !e.contains("hunter2"), "{e}");
 }
 
+/// A folder that holds no store, or a damaged one, is refused at the start: the server could only answer 503 (CWE-636).
+/// With another use (`--packs`, `--tenants`) a folder without a store is served, with a warning.
+#[test]
+fn serve_refuses_a_folder_without_a_usable_store() {
+    let t = tmp("serve-root");
+    let token = "t".repeat(32);
+    let refused = |dir: &Path, want: &str| {
+        let mut srv = serve(&["serve", s(dir), "--addr", "127.0.0.1:0"], &token);
+        let e = next_line(&lines_of(srv.0.stderr.take().unwrap()));
+        assert!(e.contains(want), "{e}");
+        assert_eq!(srv.0.wait().unwrap().code(), Some(1));
+    };
+    refused(&t.0, "is not a store");
+    refused(&t.0.join("missing"), "is not a store");
+    let st = small_store(&t);
+    std::fs::write(st.join("router.nxdbp"), b"damaged").unwrap();
+    refused(&st, "does not open");
+    std::fs::write(st.join("router.nxdbp"), b"").unwrap();
+    refused(&st, "missing or empty");
+
+    // Tenants or packs are a use of their own: the server's folder may be empty.
+    let other = t.0.join("no-store");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::create_dir(t.0.join("tenant")).unwrap();
+    let digest: String = nxdb::serve_tenants::token_digest(&"a".repeat(32))
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let tenants = t.0.join("tenants.json");
+    let list = serde_json::json!({"tenants": [
+        {"name": "a", "root": t.0.join("tenant"), "tokens": [{"sha256": digest, "role": "reader"}]},
+    ]});
+    std::fs::write(&tenants, list.to_string()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tenants, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    for with in [&["--packs"][..], &["--tenants", s(&tenants)][..]] {
+        let args = [&["serve", s(&other), "--addr", "127.0.0.1:0"], with].concat();
+        let mut srv = serve(&args, &token);
+        let w = next_line(&lines_of(srv.0.stderr.take().unwrap()));
+        assert!(w.contains("warning") && w.contains("status 503"), "{w}");
+        assert!(srv.0.try_wait().unwrap().is_none(), "the server must run");
+    }
+}
+
 /// Off loopback the server does not start. Not on Windows, where a program that listens there opens a firewall window.
 #[cfg(unix)]
 #[test]
@@ -744,7 +792,8 @@ fn a_short_token_stops_a_server_other_machines_can_reach() {
     std::fs::write(&cert, ck.cert.pem()).unwrap();
     std::fs::write(&key, ck.signing_key.serialize_pem()).unwrap();
     let tls = ["--tls-cert", s(&cert), "--tls-key", s(&key)];
-    let args = [&["serve", s(&t.0), "--addr", "0.0.0.0:0"], &tls[..]].concat();
+    let st = small_store(&t);
+    let args = [&["serve", s(&st), "--addr", "0.0.0.0:0"], &tls[..]].concat();
     let mut srv = serve(&args, "hunter2");
     let err = lines_of(srv.0.stderr.take().unwrap());
     // Lines about the key file's permissions may come first.

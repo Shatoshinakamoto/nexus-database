@@ -133,9 +133,6 @@ pub struct PartitionMeta {
     pub file_sha256: String,
 }
 
-/// (length, modified time in ns) of `router.nxdbp` and `edits.nxdbp`: when either changes, the store is reopened.
-type StoreStamp = [(u64, u128); 2];
-
 #[derive(Default)]
 struct ServerState {
     rate_windows: BTreeMap<String, VecDeque<u64>>,
@@ -146,13 +143,18 @@ struct ServerState {
 /// Replay votes one token may send per hour.
 const VOTES_PER_HOUR: usize = 120;
 
-/// The store opened once and shared by every connection (NXDB-64b). Reopened when the router or edits file changes
-/// (teach / forget / compact), so answers always match a fresh local open.
+/// The store opened once and shared by every connection (NXDB-64b). Opened again when another program taught, forgot
+/// or compacted (`Store::is_current`), so answers always match a fresh local open.
 #[derive(Default)]
 struct StoreCache {
-    stamp: Option<StoreStamp>,
     store: Option<Arc<Store>>,
+    /// State of the files and time of the last open that failed.
+    failed: Option<(crate::store::StateStamp, Instant)>,
 }
+
+/// Time after which a store that did not open is tried again although its state files did not change (someone may have
+/// put a damaged partition back).
+const REOPEN_AFTER: Duration = Duration::from_secs(5);
 
 struct Shared {
     cfg: ServeConfig,
@@ -703,24 +705,34 @@ fn store_route(req: &Req, sh: &Shared, scope: &Scope, ts: u64) -> Option<Resp> {
             .and_then(|s| s.parse().ok())
             .unwrap_or(5usize)
             .clamp(1, 20);
-        let hits = query_store_hits(sh, scope, &q, limit);
-        Resp::json(200, &serde_json::json!({"query": q, "hits": hits}))
+        match query_store_hits(sh, scope, &q, limit) {
+            Ok(h) => Resp::json(
+                200,
+                &serde_json::json!({"query": q, "hits": h.hits, "partitions_unreadable": h.unreadable}),
+            ),
+            Err(r) => r,
+        }
     } else if req.method == "POST" && req.path == "/v1/snapshot/query" {
         focal_context(sh, scope, &req.body)
     } else if req.method == "POST" && req.path == "/v1/chat/completions" {
         match serde_json::from_slice::<serde_json::Value>(&req.body) {
             Err(_) => Resp::err(400, "invalid json"),
             Ok(v) => {
-                let prompt = v["messages"]
-                    .as_array()
-                    .and_then(|a| a.last())
-                    .and_then(|m| m["content"].as_str())
-                    .unwrap_or("");
-                let hits = query_store_hits(sh, scope, prompt, 3);
-                let reply = if hits.is_empty() {
-                    "No matching NXDB context found.".to_string()
-                } else {
-                    hits.join("\n")
+                let last = v["messages"].as_array().and_then(|a| a.last());
+                // A question in another form (a list of content parts) is refused: treated as an empty one it would
+                // get "nothing found" although nothing was searched (CWE-636).
+                let Some(prompt) = last.and_then(|m| m["content"].as_str()) else {
+                    return Some(Resp::err(400, "the last message has no text content"));
+                };
+                let found = match query_store_hits(sh, scope, prompt, 3) {
+                    Ok(h) => h,
+                    Err(r) => return Some(r),
+                };
+                let reply = match (found.hits.is_empty(), found.unreadable.is_empty()) {
+                    (false, _) => found.hits.join("\n"),
+                    (true, true) => "No matching NXDB context found.".to_string(),
+                    // Nothing was found, but not everything could be searched: "nothing found" would be a guess.
+                    (true, false) => return Some(Resp::err(503, "part of the store is unreadable")),
                 };
                 Resp::json(
                     200,
@@ -993,31 +1005,31 @@ fn partition_route(rest: &str, query: &str, root: &Path) -> Resp {
     }
 }
 
-fn store_stamp(root: &Path) -> Option<StoreStamp> {
-    let st = |name: &str| -> (u64, u128) {
-        fs::metadata(root.join(name))
-            .map(|m| {
-                let t = m
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_nanos());
-                (m.len(), t)
-            })
-            .unwrap_or((0, 0))
-    };
-    let r = st("router.nxdbp");
-    (r.0 > 0).then(|| [r, st(crate::store::EDITS_FILE)])
-}
-
-/// The shared store, opened on first use and reopened when its router or edits file changed.
+/// The shared store, opened on first use and opened again when another program taught, forgot or compacted (the check
+/// costs three file look-ups per request). None: no store, or it does not open; the caller answers 503.
+///
+/// Security: a state that cannot be read is never replaced by the old one, which could show a text that was forgotten
+/// (fail closed, CWE-636, CWE-212). A failed open is remembered for `REOPEN_AFTER`, so that requests cannot make the
+/// server read a damaged store again and again (CWE-400).
 fn shared_store(sh: &Shared, scope: &Scope) -> Option<Arc<Store>> {
-    let stamp = store_stamp(scope.root)?;
     let mut c = sh.stores[scope.slot].lock().unwrap_or_else(|e| e.into_inner());
-    if c.stamp != Some(stamp) || c.store.is_none() {
-        // Opened under the lock so concurrent first requests open it once, not once each.
-        c.store = Store::open(scope.root, 64).ok().map(Arc::new);
-        c.stamp = Some(stamp);
+    if c.store.as_ref().is_some_and(|st| st.is_current()) {
+        return c.store.clone();
+    }
+    c.store = None;
+    let now = crate::store::state_stamp(scope.root)?;
+    if c.failed
+        .is_some_and(|(stamp, at)| stamp == now && at.elapsed() < REOPEN_AFTER)
+    {
+        return None;
+    }
+    // Opened under the lock so concurrent first requests open it once, not once each.
+    match Store::open(scope.root, 64) {
+        Ok(st) => {
+            c.failed = None;
+            c.store = Some(Arc::new(st));
+        }
+        Err(_) => c.failed = Some((now, Instant::now())),
     }
     c.store.clone()
 }
@@ -1091,15 +1103,44 @@ fn focal_context(sh: &Shared, scope: &Scope, body: &[u8]) -> Resp {
     }
 }
 
-fn query_store_hits(sh: &Shared, scope: &Scope, query: &str, limit: usize) -> Vec<String> {
-    if query.trim().is_empty() {
-        return Vec::new();
-    }
-    let Some(store) = shared_store(sh, scope) else {
-        return Vec::new();
+/// What the two plain search routes found.
+struct Hits {
+    /// Snippets of the matching documents.
+    hits: Vec<String>,
+    /// Selected partitions that could not be read or failed their check: hits may be missing.
+    unreadable: Vec<String>,
+}
+
+/// Searches the scope's store for `query`. An empty one finds nothing and is not searched.
+///
+/// # Errors
+/// The answer to send, 503: the store does not open, or its word table failed a check, so no answer can be trusted.
+///
+/// Security: fixed texts (CWE-209). For any other query an empty list means "searched and not found" (fail closed,
+/// CWE-636), as far as `unreadable` is empty too.
+fn query_store_hits(sh: &Shared, scope: &Scope, query: &str, limit: usize) -> Result<Hits, Resp> {
+    let mut found = Hits {
+        hits: Vec::new(),
+        unreadable: Vec::new(),
     };
-    let rep = store.query(query, 16, 4, limit, true);
-    rep.matches.into_iter().map(|m| m.snippet).collect()
+    if query.trim().is_empty() {
+        return Ok(found);
+    }
+    // Twice at most: another program may replace a file while it is searched.
+    for last in [false, true] {
+        let store = shared_store(sh, scope).ok_or_else(|| Resp::err(503, "store unavailable"))?;
+        let rep = store.query(query, 16, 4, limit, true);
+        if !last && !rep.complete() && !store.is_current() {
+            continue;
+        }
+        if rep.router_error.is_some() {
+            return Err(Resp::err(503, "store unavailable"));
+        }
+        found.hits = rep.matches.into_iter().map(|m| m.snippet).collect();
+        found.unreadable = rep.partitions_unreadable;
+        break;
+    }
+    Ok(found)
 }
 
 fn part_meta(name: &str, path: &Path) -> Result<PartitionMeta, String> {
@@ -1224,6 +1265,53 @@ pub fn check_token(addr: &SocketAddr, name: &str, token: &str) -> Result<Option<
         )));
     }
     Err(format!("{what} (at least {MIN_TOKEN_CHARS} characters on {addr})"))
+}
+
+/// Checks before the start that there is something to serve in `root`. Err: the server would answer every question
+/// with 503. Ok(Some(text)): it can start, but the search routes will do so (the text says why). `other` is true when
+/// the server has another use without a store of its own: tenants, the pack commons, the embodied records, or the
+/// receipt log and revocation list.
+///
+/// A folder of loose partition files can be served without a store (`/v1/partitions/`). A store without its router
+/// file, or with an empty or changed one, is damaged and never taken for such a folder, although its other files match.
+///
+/// Security: a wrong or damaged folder is noticed by the person who starts the server, not by its clients (CWE-636,
+/// NIST SI-7). The text names no file contents.
+pub fn check_root(root: &Path, other: bool) -> Result<Option<String>, String> {
+    if crate::store::state_stamp(root).is_some() {
+        // The open does not read the word table of the router file, and without it every question gets 503: check the
+        // whole file. Partition files are not read here: the answers name one that cannot be read.
+        return Store::open(root, 64)
+            .and_then(|_| {
+                PartitionReader::open(&root.join("router.nxdbp"))
+                    .and_then(|mut r| r.verify_all())
+                    .map_err(|e| format!("router.nxdbp: {e}"))
+            })
+            .map(|_| None)
+            .map_err(|e| format!("the store in {} does not open: {e}", root.display()));
+    }
+    // `store build` makes `parts/` first, then the router file, then the id index: with an id index there was a router
+    // file once. `parts/` alone is a build that has not finished, or a folder of loose files.
+    if root.join("router.nxdbp").exists() || root.join(crate::store::edit::IDS_FILE).exists() {
+        return Err(format!(
+            "the store in {} is damaged: its router.nxdbp is missing or empty; restore the folder from a copy",
+            root.display()
+        ));
+    }
+    let why = format!(
+        "{} is not a store (no router.nxdbp), or its build has not finished",
+        root.display()
+    );
+    let partitions = || {
+        fs::read_dir(root).is_ok_and(|d| {
+            d.flatten()
+                .any(|f| Path::new(&f.file_name()).extension().is_some_and(|x| x == "nxdbp"))
+        })
+    };
+    if other || partitions() {
+        return Ok(Some(format!("{why}: search and chat requests get status 503")));
+    }
+    Err(format!("{why}; make one with `nxdb store build`"))
 }
 
 /// Decrements the active-connection count when a connection thread ends, however it ends.
@@ -1906,11 +1994,12 @@ mod tests {
         let bad_client = NxdbClient::new(addr, "wrong");
         assert!(bad_client.chat_completion("hello").is_err());
 
-        // 2. Valid token -> health, chat, and verified range fetch
+        // 2. Valid token -> health and verified range fetch. The folder holds a partition but no store, so a question
+        // is not answered with "nothing found".
         let cli = NxdbClient::new(addr, "secret-tok");
         assert_eq!(cli.health().unwrap()["ok"], true);
-        let chat = cli.chat_completion("hello").unwrap();
-        assert_eq!(chat["object"], "chat.completion");
+        assert!(cli.chat_completion("hello").unwrap_err().contains("503"));
+        assert!(cli.query("hello", 1).unwrap_err().contains("503"));
 
         let out_p = d.join("fetched.nxdbp");
         cli.fetch_verified_partition("sample", &root, &out_p).unwrap();
@@ -2020,6 +2109,123 @@ mod tests {
         let c = dir.with_extension("jsonl");
         fs::write(&c, corpus).unwrap();
         crate::store::build(&c, dir, 4).unwrap();
+    }
+
+    #[test]
+    fn a_running_server_sees_teach_and_forget_at_once() {
+        let d = tmp("live");
+        let root = d.join("store");
+        tiny_store(
+            &root,
+            &["the lighthouse beacon stands in the harbour", "bravo stream water"],
+        );
+        let (addr, stop, handle) = start(ServeConfig {
+            root: root.clone(),
+            tokens: vec![TokenPolicy {
+                token: "tok".into(),
+                role: Role::Reader,
+                max_rpm: 1000,
+            }],
+            ..Default::default()
+        });
+        let cli = NxdbClient::new(addr, "tok");
+        let get = |q: &str| cli.query(q, 5).unwrap()["hits"].to_string();
+        let chat = |q: &str| cli.chat_completion(q).unwrap()["choices"][0]["message"]["content"].to_string();
+        // A plain question, not a phrase of the document, on both routes that search for words.
+        let q = "Where does the lighthouse beacon stand?";
+        assert!(get(q).contains("harbour") && chat(q).contains("harbour"));
+
+        // Another program teaches into the same partition: the new text and the old ones are found by the next request.
+        let mut other = Store::open(&root, 64).unwrap();
+        let id = other
+            .teach("A/B/x1", "a windmill grinds barley flour", None)
+            .unwrap()
+            .id;
+        assert!(get("Who said that a windmill grinds barley flour?").contains("flour"));
+        assert!(get(q).contains("harbour") && chat(q).contains("harbour"));
+        // Forgotten: gone at once, the others still there.
+        other.forget(id).unwrap();
+        assert_eq!(get("windmill grinds barley"), "[]");
+        assert!(get(q).contains("harbour"));
+
+        // A damaged partition is named; "nothing found" is not claimed when not everything could be searched.
+        let part = root.join("parts").join(&crate::store::list_parts(&root).unwrap()[0]);
+        let good = fs::read(&part).unwrap();
+        fs::write(&part, b"damaged").unwrap();
+        let r = cli.query("lighthouse beacon", 5).unwrap();
+        assert_eq!(r["hits"].as_array().unwrap().len(), 0);
+        assert_eq!(r["partitions_unreadable"].as_array().unwrap().len(), 1, "{r}");
+        assert!(cli.chat_completion("lighthouse beacon").unwrap_err().contains("503"));
+        fs::write(&part, good).unwrap();
+        assert!(get(q).contains("harbour"));
+
+        // Without a store both routes say so.
+        let router = root.join("router.nxdbp");
+        fs::rename(&router, d.join("away")).unwrap();
+        assert!(cli.query(q, 5).unwrap_err().contains("503"));
+        assert!(cli.chat_completion(q).unwrap_err().contains("503"));
+        fs::rename(d.join("away"), &router).unwrap();
+        // A question that is no text is refused, not answered with "nothing found"; an empty one finds nothing.
+        for body in [
+            r#"{"messages": [{"role": "user", "content": [{"type": "text", "text": "harbour"}]}]}"#,
+            r#"{"messages": [{"role": "user"}]}"#,
+            r#"{"messages": []}"#,
+            "{}",
+        ] {
+            let (st, _) = cli
+                .request("POST", "/v1/chat/completions", Some(body.as_bytes()))
+                .unwrap();
+            assert_eq!(st, 400, "{body}");
+        }
+        assert!(chat("").contains("No matching"));
+        assert!(get(q).contains("harbour"));
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_served_folder_is_checked_before_the_start() {
+        let d = tmp("root");
+        let no = |r: Result<Option<String>, String>| r.unwrap_err();
+        assert!(no(check_root(&d, false)).contains("is not a store"));
+        assert!(no(check_root(&d.join("missing"), false)).contains("is not a store"));
+        // Other uses without a store: a warning.
+        assert!(check_root(&d, true).unwrap().unwrap().contains("503"));
+        sample_partition(&d);
+        assert!(check_root(&d, false).unwrap().unwrap().contains("503"));
+        let root = d.join("store");
+        tiny_store(&root, &["alpha one", "bravo two"]);
+        assert_eq!(check_root(&root, false).unwrap(), None);
+        // A build that has only written its partitions so far is no damaged store.
+        let unfinished = d.join("unfinished");
+        fs::create_dir_all(unfinished.join("parts")).unwrap();
+        assert!(check_root(&unfinished, true).unwrap().unwrap().contains("503"));
+        assert!(no(check_root(&unfinished, false)).contains("its build has not finished"));
+        // Damage that the open does not see (the word table is read later) stops the start as well.
+        let good = fs::read(root.join("router.nxdbp")).unwrap();
+        let mut unseen = 0;
+        for at in (0..good.len()).step_by(97) {
+            let mut bad = good.clone();
+            bad[at] ^= 1;
+            fs::write(root.join("router.nxdbp"), &bad).unwrap();
+            let whole = PartitionReader::open(&root.join("router.nxdbp")).and_then(|mut r| r.verify_all());
+            if whole.is_err() && Store::open(&root, 64).is_ok() {
+                unseen += 1;
+                assert!(no(check_root(&root, true)).contains("does not open"), "byte {at}");
+            }
+        }
+        assert!(unseen > 0, "no byte of the word table was changed");
+        // A damaged store does not start, also with another use.
+        fs::write(root.join("router.nxdbp"), b"damaged").unwrap();
+        assert!(no(check_root(&root, true)).contains("does not open"));
+        // Nor one whose router file is empty (a full disk) or gone, although other files match `*.nxdbp`.
+        fs::write(root.join("router.nxdbp"), b"").unwrap();
+        assert!(no(check_root(&root, true)).contains("missing or empty"));
+        fs::remove_file(root.join("router.nxdbp")).unwrap();
+        assert!(root.join("ids.nxdbp").exists());
+        assert!(no(check_root(&root, false)).contains("missing or empty"));
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

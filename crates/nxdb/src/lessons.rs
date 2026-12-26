@@ -85,6 +85,12 @@ pub const MAX_ERROR_BYTES: usize = 2048;
 pub const MAX_CONTEXT_BYTES: usize = 2048;
 /// Longest fix text.
 pub const MAX_FIX_BYTES: usize = 4096;
+/// What a taught summary says about a fix that did not hold.
+const FIX_FAILED: &str = ": the error came back";
+/// The source under which the summary of the lesson `sig` is taught.
+fn lesson_source(sig: &str) -> String {
+    format!("lesson:{sig}")
+}
 /// Longest summary taught to the store.
 pub const MAX_SUMMARY_BYTES: usize = 16 * 1024;
 /// Candidate fixes kept per lesson (LRN-5); the lowest-scored is dropped beyond this (CWE-400).
@@ -913,6 +919,18 @@ impl Lessons {
         }
     }
 
+    /// Brings the attached full store to the state its files have now ([`Store::refresh`]): another handle or program
+    /// may have taught or forgotten since. Nothing to do without one.
+    ///
+    /// # Errors
+    /// As for an open; the old state must not be used then (it could show a forgotten text, CWE-212).
+    pub fn refresh_store(&mut self) -> Res<()> {
+        match &mut self.sink {
+            Sink::Full(s) => s.refresh().map(|_| ()).map_err(|e| store_error(&e)),
+            _ => Ok(()),
+        }
+    }
+
     /// The store folder.
     pub fn dir(&self) -> &Path {
         &self.dir
@@ -1294,12 +1312,11 @@ impl Lessons {
         if !need {
             return Ok(());
         }
-        self.sink = match (&self.sink, reopen) {
-            (Sink::Full(_), true) => Sink::Full(Box::new(
-                Store::open(&self.dir, crate::store::DEFAULT_SKETCH_RAM_MB).map_err(|e| store_error(&e))?,
-            )),
-            _ => Sink::Edit(Box::new(EditStore::open(&self.dir).map_err(|e| store_error(&e))?)),
-        };
+        match &mut self.sink {
+            // The attached handle keeps its options and cache size.
+            Sink::Full(s) => s.reopen().map_err(|e| store_error(&e))?,
+            _ => self.sink = Sink::Edit(Box::new(EditStore::open(&self.dir).map_err(|e| store_error(&e))?)),
+        }
         Ok(())
     }
 
@@ -1328,13 +1345,18 @@ impl Lessons {
         self.still_in.iter().cloned().collect()
     }
 
-    /// Forgets a taught summary; a document that is already gone is not an error (the lesson is the truth).
-    fn sink_forget(&mut self, id: u64) -> Res<()> {
+    /// Forgets the taught summary of the lesson `sig`; a document that is already gone is not an error (the lesson is
+    /// the truth).
+    ///
+    /// Security: `id` was noted at an earlier time. When the document with this number is no summary of this lesson any
+    /// more, it is somebody else's and stays (CWE-367, CWE-639).
+    fn sink_forget(&mut self, id: u64, sig: &str) -> Res<()> {
+        let source = lesson_source(sig);
         for attempt in 0..2 {
             self.ensure_sink(attempt > 0)?;
             let r = match &mut self.sink {
-                Sink::Edit(e) => e.forget(id),
-                Sink::Full(s) => s.forget(id),
+                Sink::Edit(e) => e.forget_from(id, Some(&source)),
+                Sink::Full(s) => s.forget_from(id, Some(&source)),
                 Sink::None => Err("no store".into()),
             };
             match r {
@@ -1556,7 +1578,7 @@ impl Lessons {
             // LRN-6: a shape merged into a family counts for the family head.
             let sig = s.resolve(&signature(&tool, &shape));
             let mut regressed = false;
-            let rec = match s.st.lessons.get(&sig).cloned() {
+            let mut rec = match s.st.lessons.get(&sig).cloned() {
                 None => {
                     s.evict_for_room(lim.max_lessons.max(1))?;
                     Rec {
@@ -1603,6 +1625,27 @@ impl Lessons {
                     r
                 }
             };
+            // The taught summary goes into prompts: it must not praise a fix that failed again, also not when a new fix
+            // was recorded since then (`learned`).
+            if matches!(rec.status.as_str(), "regressed" | "learned") && rec.reg > 0 && rec.summary.is_some() {
+                let lead = |t: &str| t.split(". ").next().unwrap_or("").to_string();
+                let taught = lead(rec.summary.as_deref().unwrap_or(""));
+                // Taught again when its first sentence is out of date: for a fix that nobody has tried, and otherwise
+                // only until the text says that the fix failed. An untried fix has a failure of its own after the next
+                // failure, so each is taught once, and a storm of failures does not edit the store each time (CWE-400).
+                let untried = rec.fixes.iter().any(|c| c.f == 0 && Some(&c.fix) == rec.fix.as_ref());
+                let old = (untried || !taught.ends_with(&format!("{FIX_FAILED})"))) && lead(&s.summary(&rec)) != taught;
+                if regressed || rec.passage.is_none() || old {
+                    // SECURITY: a store that cannot be edited (its lessons partition is archived or damaged) must not
+                    // stop the failure from being counted: the fix would keep its trust (CWE-755). The record then
+                    // names the passage that is still in the store, or none, and the next failure tries again.
+                    let mut next = rec.clone();
+                    match s.reteach(&mut next) {
+                        Ok(()) => rec = next,
+                        Err(_) => rec.passage = next.passage,
+                    }
+                }
+            }
             let out = FailureOutcome {
                 signature: sig.clone(),
                 status: rec.status.clone(),
@@ -1618,6 +1661,11 @@ impl Lessons {
     }
 
     /// Evicts the lowest-value lessons (confidence, then occurrences, then oldest) until fewer than `max` remain.
+    /// Returns how many went.
+    ///
+    /// A lesson whose taught summary cannot be forgotten now (its partition is archived or damaged) is passed over. When
+    /// there is no other one, the memory goes over its cap: a new failure must be recorded in any case (CWE-755), and its
+    /// lesson, which has no summary, is the next to go.
     fn evict_for_room(&mut self, max: i64) -> Res<usize> {
         let n = self.st.lessons.len() as i64;
         if n < max {
@@ -1632,17 +1680,29 @@ impl Lessons {
                 .then(a.last.cmp(&b.last))
                 .then(a.sig.cmp(&b.sig))
         });
-        let victims: Vec<String> = v.iter().take((n - max + 1) as usize).map(|r| r.sig.clone()).collect();
-        for sig in &victims {
-            self.delete_inner(sig)?;
+        let order: Vec<(String, bool)> = v.iter().map(|r| (r.sig.clone(), r.passage.is_some())).collect();
+        let (over, mut gone, mut store_ok) = ((n - max + 1) as usize, 0, true);
+        for (sig, taught) in &order {
+            if gone == over {
+                break;
+            }
+            // One refusal of the store is enough: not one try for each of 10,000 lessons (CWE-400).
+            if *taught && !store_ok {
+                continue;
+            }
+            match self.delete_inner(sig) {
+                Ok(()) => gone += 1,
+                Err(LessonError("store")) if *taught => store_ok = false,
+                Err(e) => return Err(e),
+            }
         }
-        Ok(victims.len())
+        Ok(gone)
     }
 
     /// Deletes one lesson: its taught summary, its samples (file rewritten), then the lesson.
     fn delete_inner(&mut self, sig: &str) -> Res<()> {
         if let Some(p) = self.st.lessons.get(sig).and_then(|r| r.passage) {
-            self.sink_forget(p)?;
+            self.sink_forget(p, sig)?;
         }
         self.samples_clear(sig)?;
         self.commit(vec![Op::Del { sig: sig.to_string() }])
@@ -1739,7 +1799,8 @@ impl Lessons {
     }
 
     /// The summary of a lesson. The fix comes FIRST, as one sentence: `compose` keeps the first sentence of every
-    /// document, so the fix survives its extractive compression whatever the question's words are.
+    /// document, so the fix survives its extractive compression whatever the question's words are. For the same reason
+    /// that sentence says when the fix did not hold.
     fn summary(&self, r: &Rec) -> String {
         let one = |t: &str| -> String {
             let t: String = t.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
@@ -1752,13 +1813,26 @@ impl Lessons {
         };
         let mut s = format!("Lesson {} for tool {}: ", &r.sig[..8], r.tool);
         match &r.fix {
-            Some(f) => s.push_str(&format!(
-                "fix: {} (from {}, confidence {:.2}, verified {} time(s)).",
-                one(f),
-                r.fix_source.as_deref().unwrap_or("unknown"),
-                r.conf,
-                r.succ
-            )),
+            Some(f) => {
+                // What THIS fix did, not the lesson: another fix may have been verified, or have failed, before it.
+                let shown = r.fixes.iter().find(|c| c.fix == *f).map(|c| (c.s, c.f));
+                let ok = shown.map_or(r.succ, |c| c.0);
+                // `learned` after a regression too: a new fix was recorded, and none has worked since.
+                let state = match (r.status.as_str(), shown) {
+                    ("regressed" | "learned", _) if r.reg == 0 => String::new(),
+                    ("regressed" | "learned", Some((0, 0))) => ", not tried yet: an earlier fix failed".into(),
+                    ("regressed" | "learned", Some((_, 0))) => ", not tried since: an earlier fix failed".into(),
+                    ("regressed", _) => format!(", status regressed{FIX_FAILED}"),
+                    ("learned", _) => format!(", failed{FIX_FAILED}"),
+                    _ => String::new(),
+                };
+                s.push_str(&format!(
+                    "fix: {} (from {}, confidence {:.2}, verified {ok} time(s){state}).",
+                    one(f),
+                    r.fix_source.as_deref().unwrap_or("unknown"),
+                    r.conf,
+                ))
+            }
             None => s.push_str("no fix is known yet."),
         }
         s.push_str(&format!(
@@ -1792,6 +1866,23 @@ impl Lessons {
         s
     }
 
+    /// Replaces the lesson's taught summary with one for its state now and notes it in `r`; the caller commits `r`, also
+    /// after an error: `r` then names the passage that is still in the store, or none.
+    ///
+    /// A crash before that commit leaves one summary that no lesson names. The next one finds the same text again, but
+    /// when something else happened in between, its text differs and the old summary stays: `nxdb store passages
+    /// <store> --topic lessons` lists it (source `lesson:<signature>`), `nxdb store forget <store> <id>` removes it.
+    fn reteach(&mut self, r: &mut Rec) -> Res<()> {
+        let summary = cut(&self.summary(r), MAX_SUMMARY_BYTES);
+        if let Some(p) = r.passage {
+            self.sink_forget(p, &r.sig)?;
+            r.passage = None;
+        }
+        r.passage = Some(self.sink_teach(&tool_topic(&r.tool), &summary, &lesson_source(&r.sig))?);
+        r.summary = Some(summary);
+        Ok(())
+    }
+
     /// Writes the summary, (re)teaches it to the store and deletes the lesson's raw samples; commits `r` with it.
     /// Returns the number of samples deleted.
     ///
@@ -1799,14 +1890,8 @@ impl Lessons {
     /// unrecorded summary that the next consolidation finds again (same text, reused); after the sample clear, a
     /// lesson that lost its raw errors a moment early.
     fn consolidate(&mut self, mut r: Rec, now: i64) -> Res<i64> {
-        let summary = cut(&self.summary(&r), MAX_SUMMARY_BYTES);
-        if let Some(p) = r.passage.take() {
-            self.sink_forget(p)?;
-        }
-        let pid = self.sink_teach(&tool_topic(&r.tool), &summary, &format!("lesson:{}", r.sig))?;
+        self.reteach(&mut r)?;
         let deleted = self.samples_clear(&r.sig)?;
-        r.summary = Some(summary);
-        r.passage = Some(pid);
         r.consolidated_at = Some(now);
         self.commit(vec![Op::Put { l: Box::new(r) }])?;
         Ok(deleted)
@@ -1920,7 +2005,7 @@ impl Lessons {
                         }
                     }
                     if let Some(p) = m.passage {
-                        s.sink_forget(p)?;
+                        s.sink_forget(p, &m.sig)?;
                     }
                     ops.push(Op::Alias {
                         sig: m.sig.clone(),

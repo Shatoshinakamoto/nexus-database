@@ -92,7 +92,7 @@ pub struct MergeReport {
     pub base: String,
     /// New head of the destination branch (unchanged when `conflicts` or `up_to_date`).
     pub head: String,
-    /// Keys taken from the merged-in branch.
+    /// Keys taken from the merged-in branch (empty when the merge was refused: nothing was written).
     pub taken: Vec<String>,
     /// Keys both sides changed differently (resolved by the strategy, or the reason the merge was refused).
     pub conflicts: Vec<String>,
@@ -564,8 +564,8 @@ impl Repo {
             }
         }
         if !conflicts.is_empty() && strategy == Strategy::Fail {
-            // SECURITY/correctness: nothing is written when the merge is refused (fail closed).
-            return Ok(report("conflicts", &ours_id, taken, conflicts));
+            // SECURITY/correctness: nothing is written when the merge is refused (fail closed), so nothing was taken.
+            return Ok(report("conflicts", &ours_id, vec![], conflicts));
         }
         let msg = if message.is_empty() {
             format!("merge {src} into {dst}")
@@ -728,7 +728,7 @@ mod tests {
         );
 
         // Conflict: both change "a" differently -> refused, nothing written.
-        r.commit_changes("exp", &puts(&[("a", "from-exp")]), &del(&[]), "x")
+        r.commit_changes("exp", &puts(&[("a", "from-exp"), ("only-exp", "1")]), &del(&[]), "x")
             .unwrap();
         r.commit_changes("main", &puts(&[("a", "from-main")]), &del(&[]), "y")
             .unwrap();
@@ -738,6 +738,8 @@ mod tests {
             (m.outcome.as_str(), m.conflicts.clone()),
             ("conflicts", vec!["a".to_string()])
         );
+        // Nothing was written, so nothing was taken, also not the key that only exp changed (B15 of 2026-12-22).
+        assert!(m.taken.is_empty(), "{:?}", m.taken);
         assert_eq!(r.head("main").unwrap(), before);
         // Theirs resolves it to exp's version.
         let m = r.merge("exp", "main", Strategy::Theirs, "take exp").unwrap();

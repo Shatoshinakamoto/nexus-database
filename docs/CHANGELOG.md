@@ -2,6 +2,62 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — Answers name only what the sources say, and running servers follow a changed store
+
+### Fixed
+- **`nxdb notebook check`** gives a sentence a source only when every value in it equals a value of the passage: numbers
+  with sign, unit and currency, dates and clock times, names with digits, `code` and quotations. Before, "8 bar" and
+  "1 bar" got the source of a passage that says "1.8 bar", "2 inch" that of "1/2 inch", "5 minutes" that of "5 seconds" and
+  "SHA-256" that of "AES-256". The same value in another common spelling is found: "10ms", "10 ms" and "10 milliseconds",
+  "1,200" and "1200", "$5 million" and "5 million dollars", "2026-12-22" and "22 December 2026".
+- **`nxdb notebook check`** reads each item of a list, each row of a table, each heading and each paragraph of an answer as
+  a sentence of its own, so one unproven item no longer takes the source from the others. The number of a list item is not
+  compared.
+- **`nxdb notebook check`** no longer drops a sentence that claims something and also says "not in the sources". The part it
+  shows of a long passage never ends inside a word or value.
+- **`nxdb notebook` with `--doc`:** one unreadable file in a topic where no part of the documents was found no longer refuses
+  every answer. It is counted in `partitions_unreadable`, and the text of the answer says that parts may be missing.
+- **`nxdb serve` and `nxdb mcp`** see a teach, forget or compact by another program from the next request on. Before, the
+  texts of the changed file were missing until a restart, `nxdb mcp` could still answer with a forgotten text from its
+  cache, and its own writes were refused as `store_busy`. The lesson tools of `nxdb mcp` follow the same rule.
+- **Search in a store:** a plain question finds its text also when partitions were already read for the whole question
+  (`read_topics`, `GET /v1/snapshot/query`, `POST /v1/chat/completions`). A hit shows up to 200 characters around the match
+  when that lies behind the first 200, with `... ` in front.
+- **`nxdb serve`** no longer answers "no hits" when it could not search: 503 when the store does not open, and the names
+  (topic and shard) of the partitions that could not be read. It refuses to start on a folder without a usable store. `POST /v1/chat/completions` answers
+  400 when the last message has no text.
+- **`nxdb compose`** marks with ` ... ` exactly the places where text was left out, also at the start and the end. Before,
+  neighbouring sentences looked as if something was missing between them, and a cut end was not marked.
+- **Lessons:** when a verified fix fails again, the taught summary says so at once, also after a new fix was recorded.
+  Before, composed context went on naming the old confidence. A fix shown next that nobody tried yet is called that.
+- **Lessons:** a lesson never forgets a document that is not its own summary. Before, it went by the document number alone,
+  and that number could belong to another document after the summary was forgotten by hand and the store compacted.
+- **Lessons:** a full memory records new failures also when a taught summary cannot be removed at that moment.
+- **Pack warnings** compare the numbers in an app version as numbers, so 10.0 is newer than 9.0; the versions of a tally are
+  sorted that way.
+- **`nxdb mcp`** counts characters for `maxLength`, as its schema says, so text in other scripts is no longer refused by that
+  check. The byte limits of single tools still apply (`nxdb_import` 1 MiB, `lesson_record_fix` 4,096 bytes, `nxdb_teach`
+  64 KiB).
+- **`nxdb bound`** refuses `--bpp` together with a model file, checks `--hit` for every model, and says when it is not used.
+  **`nxdb bandwidth-plan`** names the listed devices and the missing room instead of one fixed three-way split.
+- **`nxdb lineage`** says that compressed files cannot be compared instead of calling them unrelated. They stay refused.
+- **`nxdb tools route`** no longer says `all_kept` after a cut, and **`nxdb branch merge`** lists nothing under `taken` when
+  the merge was refused.
+- Opening a store while another program edits it reads a whole state, instead of now and then an error or a store without
+  its latest edits.
+
+### Added
+- `Store::refresh` and `Store::is_current` for programs that keep a store open.
+
+### Upgrade notes
+- `nxdb serve` on a folder without a store ends with exit code 1. It still starts, with a warning, with `--packs`,
+  `--embodied`, `--tenants`, `--receipt-log-key` or `--revocations-key`, or when loose partition files are in the folder. A
+  store in the server's own folder that does not open, or whose router file fails its check, always stops the start.
+  Partition files are not read at that time: one that cannot be read is named in the answers. A client has to allow for
+  status 503 on the two search routes.
+- `GET /v1/snapshot/query` has the new field `partitions_unreadable`. `nxdb_store_list` shows `error` for a store that does
+  not open.
+
 ## 2026-12-22 — NXDB-49 is measured on the PC in full
 
 ### Added

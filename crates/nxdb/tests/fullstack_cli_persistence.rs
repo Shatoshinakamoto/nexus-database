@@ -20,6 +20,32 @@ fn run_nxdb(args: &[&str]) -> serde_json::Value {
     serde_json::from_slice(&out.stdout).expect("nxdb stdout must be valid JSON")
 }
 
+/// B7 of the findings of 2026-12-22: `--bpp` belongs to the presets; next to a model file, which states its own size
+/// per parameter, it was ignored without a word.
+#[test]
+fn bound_refuses_bpp_with_a_model_file() {
+    let dir = std::env::temp_dir().join(format!("nxdb_bound_bpp_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("model.json");
+    std::fs::write(
+        &file,
+        r#"{"name": "small", "always_params": 1000000000.0, "routed_active_params": 0.0,
+            "routed_total_params": 0.0, "bytes_per_param": 0.5625}"#,
+    )
+    .unwrap();
+    let args = ["bound", "--model", file.to_str().unwrap(), "--machine", "low-end-laptop"];
+    assert!(run_nxdb(&args)["best_case_s_per_token"].as_f64().unwrap() > 0.0);
+    let out = Command::new(env!("CARGO_BIN_EXE_nxdb"))
+        .args(args)
+        .args(["--bpp", "2"])
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(err.contains("bytes_per_param"), "{err}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn fullstack_nxdb_cli_engram_catdb_bridge_bandwidth_and_topic_guards() {
     let base = std::env::temp_dir().join(format!("nxdb_cli_e2e_{}", std::process::id()));

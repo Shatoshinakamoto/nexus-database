@@ -2363,8 +2363,11 @@ mod tests {
         (d.join("store"), d)
     }
 
+    /// Documents that hold all words of `q` in a row, not the ones that a query names for a shorter run of them.
     fn found(st: &Store, q: &str) -> Vec<u64> {
-        st.query(q, 8, 4, 8, true).matches.iter().map(|m| m.id).collect()
+        let r = st.query(q, 8, 4, 8, true);
+        let whole = r.path != "span" || r.span_words == q.split_whitespace().count();
+        r.matches.iter().filter(|_| whole).map(|m| m.id).collect()
     }
 
     fn policy() -> Policy {

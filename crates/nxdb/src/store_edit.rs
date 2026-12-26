@@ -2111,6 +2111,7 @@ impl Store {
         }
         full.ids = self.ids.take();
         full.ids_max = self.ids_max;
+        full.edits_written = self.edits_written;
         *self = full;
         Ok(())
     }
@@ -2538,6 +2539,7 @@ impl Store {
             }
             self.edits = Some(e);
             self.fold_if_due();
+            self.restamp();
         }
         let ms = t0.elapsed().as_secs_f64() * 1e3;
         Ok(plan
@@ -2719,6 +2721,17 @@ impl Store {
     ///
     /// Security: CWE-212, CWE-459 (no forgotten text left behind without a word about it).
     pub fn forget(&mut self, id: u64) -> Result<EditReport, String> {
+        self.forget_from(id, None)
+    }
+
+    /// [`Store::forget`], only when the document was taught with `source` (when one is given).
+    ///
+    /// Security: for a program part that forgets its own documents by a number it noted earlier. The number may be free
+    /// or belong to another document since then (forgotten by hand, then compacted), and that one must stay (CWE-367,
+    /// CWE-639).
+    ///
+    /// Errors: as for [`Store::forget`]; "no document with id ..." when it has another source.
+    pub(crate) fn forget_from(&mut self, id: u64, source: Option<&str>) -> Result<EditReport, String> {
         let t0 = Instant::now();
         let _lock = self.begin_edit()?;
         // NXDB-38b: an edit-only handle reads the topic counts now (the forget checks the words against them).
@@ -2739,6 +2752,9 @@ impl Store {
         for line in raw.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
             let d: DocLine = serde_json::from_slice(line).map_err(|_| "a partition line is not valid".to_string())?;
             if d.id == id && text.is_none() {
+                if source.is_some() && d.source.as_deref() != source {
+                    return Err(format!("no document with id {id} from this source"));
+                }
                 text = Some(d.text);
                 continue;
             }
@@ -2791,6 +2807,7 @@ impl Store {
         let generation = e.generation;
         self.edits = Some(e);
         self.fold_if_due();
+        self.restamp();
         Ok(EditReport {
             op: "forget".into(),
             id,
@@ -2861,6 +2878,11 @@ impl EditStore {
     /// [`Store::forget`] (reads the topic word table first).
     pub fn forget(&mut self, id: u64) -> Result<EditReport, String> {
         self.st.forget(id)
+    }
+
+    /// [`Store::forget_from`].
+    pub(crate) fn forget_from(&mut self, id: u64, source: Option<&str>) -> Result<EditReport, String> {
+        self.st.forget_from(id, source)
     }
 
     /// [`Store::research_remember`].
@@ -3285,8 +3307,83 @@ mod tests {
             .collect()
     }
 
+    /// Documents that hold all words of `q` in a row, not the ones that a query names for a shorter run of them.
     fn found(st: &Store, q: &str) -> Vec<u64> {
-        st.query(q, 64, 3, 64, true).matches.iter().map(|m| m.id).collect()
+        let r = st.query(q, 64, 3, 64, true);
+        let whole = r.path != "span" || r.span_words == q.split_whitespace().count();
+        r.matches.iter().filter(|_| whole).map(|m| m.id).collect()
+    }
+
+    /// A reader takes no lock. While another program teaches, forgets and compacts, every open must give one whole
+    /// state: never an error, and never a store without its latest edits.
+    #[test]
+    fn a_store_can_be_opened_while_it_is_edited() {
+        let dir = store("busy");
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            let w = s.spawn(|| {
+                let mut n = 0u32;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    // The handle is opened again after each compaction, as another program would.
+                    let mut st = Store::open(&dir, 64).unwrap();
+                    st.teach("A/X/x1", &format!("windmill number {n} grinds barley"), None).unwrap();
+                    let id = st.teach("B/Z/z1", &format!("ferry number {n}"), None).unwrap().id;
+                    st.forget(id).unwrap();
+                    if n % 4 == 3 {
+                        compact(&dir, false).unwrap();
+                    }
+                    n += 1;
+                }
+                n
+            });
+            let end = Instant::now() + Duration::from_secs(3);
+            let mut most = 0;
+            while Instant::now() < end {
+                let st = Store::open(&dir, 64).unwrap_or_else(|e| {
+                    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                    panic!("open during an edit: {e}")
+                });
+                // Taught texts never become fewer: a state without the edits in force would show.
+                let now = st.index.total_docs();
+                assert!(now + 1 >= most, "{now} documents after {most}");
+                most = most.max(now);
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert!(w.join().unwrap() > 4, "the writer did not get far enough");
+        });
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn refresh_follows_other_writers_and_keeps_the_options() {
+        let dir = store("refresh");
+        let mut a = Store::open_with(&dir, 7, SlicedUse::Off).unwrap();
+        a.set_cache_mb(8);
+        assert!(!a.refresh().unwrap(), "nothing changed");
+        // Its own edits are known to the handle.
+        let own = a.teach("A/X/x1", "windmill grinds barley", None).unwrap().id;
+        assert!(a.is_current() && !a.refresh().unwrap());
+        a.forget(own).unwrap();
+        assert!(a.is_current());
+        // Another handle's are not, until refresh.
+        let mut b = Store::open(&dir, 64).unwrap();
+        let id = b.teach("A/X/x1", "ferry crosses the fjord", None).unwrap().id;
+        assert!(!a.is_current() && a.refresh().unwrap());
+        assert_eq!(found(&a, "ferry crosses the fjord"), [id]);
+        assert_eq!(found(&a, "red apple fruit"), [100], "the other texts of the changed file");
+        assert!(a.cache_stats().is_some(), "the cache stays on");
+        a.teach("B/Z/z2", "camel caravan", None).unwrap();
+        compact(&dir, false).unwrap();
+        assert!(a.refresh().unwrap() && !b.is_current());
+        // An open that fails leaves the handle as it was, and the next call tries again.
+        let router = dir.join("router.nxdbp");
+        let good = std::fs::read(&router).unwrap();
+        std::fs::write(&router, b"damaged").unwrap();
+        assert!(a.refresh().is_err() && a.refresh().is_err());
+        std::fs::write(&router, good).unwrap();
+        assert!(a.refresh().unwrap());
+        assert_eq!(found(&a, "camel caravan").len(), 1);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]

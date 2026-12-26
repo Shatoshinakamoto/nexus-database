@@ -1,5 +1,23 @@
 # Security log
 
+## 2026-12-22 — A forgotten text no longer comes from a running server, and "nothing found" is no longer a guess
+- **Type:** patch and hardening
+- **CVE / CWE / advisory:** no CVE requested. CWE-212 and CWE-524 (forgotten text from a cache), CWE-636 and CWE-754 (an answer although the store could not be read), CWE-345 and OWASP LLM09 (a source for a number that it does not hold), CWE-362 and CWE-367 (a store read while it is edited; a document forgotten by a number that had changed hands), CWE-639
+- **Severity:** not scored; not listed in KEV (own code, no CVE). No access to data that the client could not read before: a forgotten text could still be shown by `nxdb mcp` to its own client until a restart
+- **Affected:** `crates/nxdb/src/` `store.rs`, `store_edit.rs`, `cache.rs`, `serve.rs`, `mcp.rs`, `mcp_lessons.rs`, `lessons.rs`, `notebook.rs`, `compose.rs`, `bin/nxdb.rs`, and without a security effect `serve_votes.rs`, `feasibility.rs`, `bandwidth_aware_planner.rs`, `lineage.rs`, `tools.rs`, `knowledge_branch.rs`
+- **What changed:**
+  1. A store handle notes the size and time of the router, the edits checkpoint and the edits journal. `nxdb serve` and `nxdb mcp` compare them before each answer and open the store again after an outside edit, with an empty cache. When that fails they answer 503 or `store_unavailable`, never from the old state.
+  2. `nxdb serve` refuses a folder without a usable store at the start. Its search routes answer 503 when the store cannot be opened and name the partitions that cannot be read (topic and shard). A failed open is remembered for 5 seconds, so requests cannot make the server read a damaged store again and again (CWE-400).
+  3. An open that meets an edit by another program reads the store again, three times at most, the last time under the edit lock.
+  4. A citation needs every value of the sentence as an equal value in the shown passage: both texts are read with the same rules into amounts, dates and names, and nothing is searched inside a longer number or name. Characters that nobody sees (zero width spaces) are left out of the answer, so that a reader sees what was compared. When in doubt the sentence stays without a source.
+  5. The notebook leaves out an unreadable file only when it is in a topic where no part of the picked documents was found. The answer counts it, and its text says that parts may be missing.
+  6. A failure after a verified fix is counted also when the store that holds the taught summary cannot be edited, and a full memory still records new failures then.
+  7. A lesson forgets a taught document only when its source is this lesson. Before, `lesson_verify`, `lesson_delete` and the merging of families could remove a document of a person that had taken over the number of a summary; it needed a summary forgotten by hand and a compacted store.
+- **Why it is secure now:** what was removed is not served from memory (NIST SI-12, MP-6), a check that cannot be made is reported instead of passed (NIST SI-7, fail closed), and a source is named only for what it says.
+- **Accepted risk:** a program that replaces a store file by one of the same size and puts the old time back is not noticed; what is read is still checked against its hashes. Votes for made-up app versions can still move the score of a pack; the page calls scores advice. In a citation only values are compared exactly, not the words around them: "at most 5 bar" can get the source of "at least 5 bar", and "nine bar" that of "8 bar", when enough other words match.
+- **Dependencies:** none added or changed. `cargo audit --deny warnings` on 2026-12-22: 89 crates, no advisory.
+- **Verification:** @@VERIF@@
+
 ## 2026-12-22 — Seven faults in how records from other computers are read, found by fuzzing (NXDB-92)
 - **Type:** patch and hardening
 - **CVE / CWE / advisory:** no CVE requested. CWE-20 (app ids), CWE-359 (recipes with values, voice without consent), CWE-345 (peer counts as proof, consensus ties), CWE-367 (caches), CWE-672 (a list from the future)

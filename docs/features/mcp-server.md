@@ -46,8 +46,8 @@ flowchart LR
 
 | Tool | Arguments (all others refused) | Returns |
 |---|---|---|
-| `nxdb_store_list` | none | `{stores: [{name, partitions, topics, sketch_mb, sketches_in_ram, drive_class}]}` |
-| `nxdb_store_query` | `store` (one of the configured names), `query` (<= 4,096 bytes), `k` 1..100 (20), `max_sketch` 1..1,000 (64), `limit` 1..50 (10), `read_topics` (false) | Same report as `nxdb store query`: path (`sketch`, `topics`, `sketch+topics`, or `span` with `span_words` since NXDB-38c, when a plain question's rarest run of words is found as written), read order, partitions and bytes read, route / read / modelled ms, matches with 200-character snippets |
+| `nxdb_store_list` | none | `{stores: [{name, partitions, topics, sketch_mb, sketches_in_ram, drive_class}]}`, or `{name, error: "store_unavailable"}` for a store that does not open any more |
+| `nxdb_store_query` | `store` (one of the configured names), `query` (<= 4,096 characters), `k` 1..100 (20), `max_sketch` 1..1,000 (64), `limit` 1..50 (10), `read_topics` (false) | Same report as `nxdb store query`: path (`sketch`, `topics`, `sketch+topics`, or `span` with `span_words` since NXDB-38c, when a plain question's rarest run of words is found as written), read order, partitions and bytes read, route / read / modelled ms, matches with up to 200 characters of each text: its beginning, or the text around the match with `... ` in front when that is further behind |
 | `nxdb_partition_ls` | `file` (relative to `--partitions`, `.nxdbp`) | Format, root, chunk size, attributes, segment count, first 1,000 segments (name, kind, length) |
 | `nxdb_partition_verify` | `file`, optional `signature_file` (`.sig`) | `{ok, root, segments, bytes, signature}` after reading every chunk; with `signature_file`, the verified signer (public key, label, time) |
 | `nxdb_guards_list` | none | `{guards: [{id, lock, on}]}` (built-in guards, plus `--guards` file) |
@@ -66,7 +66,7 @@ Every store tool is announced with `readOnlyHint: true`, `destructiveHint: false
 | `nxdb_teach` (write) | `store`, `topic` (1-6 levels), `text` (<= 64 KiB), optional `source` (<= 4 KiB; a link with a secret in it is refused, `bad_source`) | the teach report (document id, partition) |
 | `nxdb_forget` (write) | `store`, `id` | the forget report; `text_may_remain_in` names older copies that may still hold the text ([tiers](tiers.md#forgetting-a-document)) |
 | `nxdb_research_remember` (write) | `store`, `url` (http/https; with a secret in it refused, `bad_url`), `title`, `text` (<= 256 KiB), `topic`, optional `ttl_days` | the research report |
-| `nxdb_import` (write) | `store`, `topic`, `name` (`[A-Za-z0-9._-]{1,64}`), `markdown` (<= 1 MiB), optional `chunk_chars` | parts taught, new / unchanged |
+| `nxdb_import` (write) | `store`, `topic`, `name` (`[A-Za-z0-9._-]{1,64}`), `markdown` (<= 1 MiB in bytes), optional `chunk_chars` | parts taught, new / unchanged |
 
 The four write tools exist only with `--allow-store-write` (a separate switch from the body's `--allow-write`: least
 privilege, NIST AC-6); without it they are not listed and a call answers `unknown_tool` before its arguments are
@@ -201,7 +201,8 @@ Error codes: `bad_arguments` (schema check failed: unknown or missing key, wrong
 the enum), `unknown_tool`, `unknown_store`, `bad_file_name`, `outside_folder` (a symlink leads out of the folder), `not_found`,
 `no_partition_folder`, `bad_partition`,
 `integrity_failed`, `no_trusted_keys`, `root_mismatch`, the [signature codes](../files/nxdb-partition-signature.md),
-`unknown_model`, `unknown_machine`, `store_damaged` (NXDB-38i: `nxdb_store_query` met a router word-table chunk
+`unknown_model`, `unknown_machine`, `store_unavailable` (the store changed on disk and does not open again; the old state
+is not used, because it could show a forgotten text), `store_damaged` (NXDB-38i: `nxdb_store_query` met a router word-table chunk
 or block, or since NXDB-38j an edit word-table block, that failed its hash or checks, read lazily after open; the store answers no query until it is reopened
 from good files), `internal`.
 
@@ -218,7 +219,7 @@ availability. The operator who starts the process is trusted.
 | Deny by default for resources | Stores, the partition folder and trusted keys come only from command-line flags; a model can only name them | NIST AC-3, CISA Secure by Design |
 | Path containment | `file` / `signature_file`: at most 8 `/`-separated parts, each 1..128 of `[A-Za-z0-9._-]`, not `.` or `..`, allowed extension required; then canonicalised (symlinks resolved) and refused unless still inside the canonical folder and a regular file | CWE-22, CWE-59 |
 | Schema validation server-side | Every argument is checked against the tool's own schema; unknown keys refused | CWE-20, OWASP ASVS V5.1 |
-| Bounded work and output | 4 MiB lines, 4,096-byte queries, k <= 100, at most 50 matches of 200 characters, 1,000 segments listed, 64 stores | CWE-400, NIST SC-5 |
+| Bounded work and output | 4 MiB lines, 4,096-character queries, k <= 100, at most 50 matches of 200 characters, 1,000 segments listed, 64 stores | CWE-400, NIST SC-5 |
 | No internals in errors | Fixed codes only; no paths, file contents or stack traces | CWE-209 |
 | Signatures deny by default | `signature_file` with no trusted keys is refused (`no_trusted_keys`); the signed root must equal the recomputed root | CWE-347, NIST SI-7 |
 | Integrity of data served | Store router state and partition chunks are read only through the chunk-verified reader | NIST SI-7 |
@@ -284,7 +285,8 @@ see [mcp-conformance-client](../commands/mcp-conformance-client.md). OSV check 2
   commands or `nxdb db commit` on that body.
 - Guard evaluation is not a tool yet: locked guards fail closed without classifier scores, which an MCP caller cannot
   be trusted to supply. NXDB-9c adds the classifier, after which `nxdb_guards_eval` can run on the server side.
-- Stores are opened at start; a store rebuilt on disk needs a server restart.
+- Stores are opened at start and opened again when another program taught, forgot, compacted or rebuilt them (the server
+  looks at three files before each call). The memory of a store's cache starts empty then.
 - Matches are snippets of stored documents. If a store holds injected instructions, the client model sees them as
   text; keep untrusted corpora in their own store and tell the client what each store holds.
 - One request at a time (the stdio model). A slow `nxdb_partition_verify` on a multi-GB partition (8.9 s for the

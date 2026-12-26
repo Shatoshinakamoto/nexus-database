@@ -50,7 +50,9 @@ flowchart LR
   (stop words removed), with document frequencies from the documents read. `--scoring read-order` keeps file order
   (the plain store read, for comparison).
 * **Compress** (the `compress` slot): the first sentence and every sentence sharing a content word with the question,
-  in order, joined with ` ... `. A model-based compressor (LLMLingua-class, NTI) can replace it later.
+  in order. ` ... ` stands exactly where text was left out, also at the start and at the end; neighbouring sentences are
+  joined with a space (since 2026-12-22; before, every joint had the mark and a cut end had none). A model-based
+  compressor (LLMLingua-class, NTI) can replace it later.
 * **Budget**: chunks are added best first while they fit (estimate: characters / 4); at most `--chunks` chunks; only
   the top 4 x `--chunks` ranked documents are considered.
   * NXDB-38d: a document that holds the question (or the run found) as written but does not fit, such as a long

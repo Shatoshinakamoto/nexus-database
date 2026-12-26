@@ -91,6 +91,9 @@ serde / serde_json, sha2, ring (tag CSPRNG), libc (`O_NOFOLLOW`); all already pi
   (NXDB-PC-17).
 - Counting uses in a one-shot CLI query costs about 1 ms (state read + flush).
 - Sealed archives keep forgotten text until you delete them (see [Forgetting a document](#forgetting-a-document)).
+- `nxdb notebook` refuses an answer (`source_unreadable`) when an archived partition is in a topic that holds a part of the
+  picked sources, or when a picked document was found nowhere. One in another topic is left out, and the answer says so.
+  Bring it back with `move --to hot`, or pick other sources.
 - Split on size cap (DBA-5) is covered by `hot_max_bytes` (least-used go warm first); splitting one partition is not.
 
 ## Troubleshooting

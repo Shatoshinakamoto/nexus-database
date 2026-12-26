@@ -14,7 +14,7 @@ stateDiagram-v2
   [*] --> open: failure recorded
   open --> learned: fix recorded
   learned --> verified: same call succeeds (summary taught, samples deleted)
-  verified --> regressed: fails again
+  verified --> regressed: fails again (summary taught again, it says so)
   regressed --> learned: new fix
   open --> unresolved: too old (summarised, samples deleted)
 ```
@@ -23,6 +23,17 @@ stateDiagram-v2
 - Files in the store folder: `lessons.nxdbp` (checkpoint partition, every chunk SHA-256 checked, Merkle root),
   `lessons.journal` (hash-chained changes since the checkpoint, folded at 256 KiB), `lessons-samples.journal`
   (scrubbed raw samples, rewritten without a lesson's samples when it is consolidated).
+- When a verified fix fails again, the lesson becomes `regressed` and its taught summary is written anew at once: its first
+  sentence names the lower confidence and says "status regressed: the error came back", so composed context does not go on
+  praising the fix. When another fix is shown from then on that did not fail itself, the sentence says "not tried yet" (or
+  "not tried since") and that an earlier fix failed; when a fix recorded after that fails too, it says "failed: the error
+  came back". Further failures write the summary again at most once for each untried fix and once more. When the store
+  cannot be edited, the failure is counted all the same and the summary follows at the next one.
+- A lesson forgets only a document whose source is this lesson (`lesson:<signature>`). When its summary was forgotten by
+  hand and the number now belongs to another document, that document stays.
+- At `max_lessons` the least useful lesson makes room for a new failure. One whose summary cannot be forgotten at that
+  moment (its partition is archived or damaged) is passed over; without another one the memory goes over the limit for a
+  while.
 - Fix candidates carry success / failure counts; the best by posterior mean is shown. Shapes of one tool that share
   a fix merge into a family; near shapes are offered as hints (off by default in MCP, as in catdb).
 

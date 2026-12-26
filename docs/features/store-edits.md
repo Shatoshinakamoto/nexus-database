@@ -254,8 +254,11 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
   [research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md); with the v2 router
   (NXDB-36) the 200-document edit run opens in 0.048 s instead of 0.67 s and 402 edits compact in 0.57 s instead of
   1.7 s ([research/nxdb36-fast-open.md](../research/nxdb36-fast-open.md)).
-* Other open handles (another process, an MCP server) see edits only after they reopen the store; a stale
-  handle refuses to edit.
+* `nxdb serve` and `nxdb mcp` look at the store's files before each answer and open the store again after an edit by
+  another program (since 2026-12-22, `Store::refresh`). A Rust program that keeps a `Store` open has to call `refresh`
+  itself; a stale handle refuses to edit.
+* A store can be opened while another program edits it: the open reads the files again when they changed in between, three
+  times at most, the last time under the edit lock.
 * While edits are in force the sliced sketch is not rebuilt; edited and new partitions are tested with their own
   sketches (correct, a little more RAM); `compact` restores one sliced file.
 * Windows: the folder sync after a rename is not available through std (NTFS journals the rename itself), so it

@@ -30,9 +30,25 @@ Routes: `GET /health` (no token), `GET /v1/snapshot/query?q=..&limit=1..20` (raw
 `render` with one `sources` entry per `[n]` marker and its partition root; the same context `nxdb compose --chat` gives;
 unknown fields and out-of-range numbers are 400; `NxdbClient::focal_context`), `POST /v1/chat/completions`
 (context service: the reply is the store's top passages; no model runs here), `GET /v1/partitions/<name>/meta`,
-`GET /v1/partitions/<name>/range?offset=O&len=L` (L at most 4 MiB). The store is opened once and shared by all
-connections; it is reopened when `router.nxdbp` or `edits.nxdbp` changes size or time. After `nxdb store teach` or
-`forget` on the same folder, run `nxdb store compact` or restart the server, so that it answers from the new state.
+`GET /v1/partitions/<name>/range?offset=O&len=L` (L at most 4 MiB).
+
+The store is opened once and shared by all connections. Before each answer the server looks at the size and time of
+`router.nxdbp`, `edits.nxdbp` and `edits.journal` and opens the store again when one of them changed. So `nxdb store
+teach`, `forget` and `compact` on the same folder count from the next request on, without a restart.
+
+An empty list of hits means "searched and not found". When that would be a guess, the answer says so. (An empty question
+finds nothing and is not searched. A chat request whose last message has no text, such as a list of parts, gets 400.)
+
+| Situation | `GET /v1/snapshot/query` | `POST /v1/snapshot/query` | `POST /v1/chat/completions` |
+|---|---|---|---|
+| No store in the folder, it does not open, or its word table fails its check | 503 `store unavailable` | 503 | 503 `store unavailable` |
+| A partition that should be searched cannot be read | 200, the partition is named in `partitions_unreadable` (topic and shard, for example `B/Z/z/s0`) | 200, counted in `partitions_unreadable` | 200 when other files hold hits, else 503 `part of the store is unreadable` |
+
+`nxdb serve` checks the folder before it starts: a folder without a store, with one that does not open, or with a router file
+that fails its check is refused (exit 1). Partition files are not read then: one that cannot be read is named in the
+answers (see the table). A folder without a store only gives a warning when the server has another use (`--packs`, `--embodied`, `--tenants`,
+`--receipt-log-key`, `--revocations-key`) or when loose partition files are in the folder. The folder of a tenant only
+gives a warning in every case, so that one tenant's damaged store does not stop the others.
 
 ### Pack commons (NXDB-58.40)
 
@@ -52,15 +68,19 @@ change one or pass off an untrusted publisher. Import the fetched pack with `nxd
 
 **Replay votes and app-update warnings (EMB-41 / EMB-42).** Nodes report how a pack's skills replayed on an app
 version. A vote is signed by the node's Ed25519 key over `nxdb-replay-vote-v1\n<pack>\n<app_version>\n<ok>\n<fail>\n<signed_at>`
-(`serve_votes::sign`, `NxdbClient::vote`). Same rules as the P2P-AI gateway commons:
+(`serve_votes::sign`, `NxdbClient::vote`). Modelled on the P2P-AI gateway commons, with three differences: votes are
+signed, versions are compared by number (the gateway compares them as text), and only versions with ok votes count as
+working (the gateway also counts the version a pack was published for):
 
 | Route | Token | Result |
 |---|---|---|
 | `POST /v1/packs/<sha256>/votes` | any | body `{pack, app_version, ok, fail, signed_at, voter, signature}` (4 KiB, unknown keys refused; counts 0..1000, not both 0; `signed_at` 30 days back to 5 minutes ahead). One vote per (voter key, pack, version): a newer `signed_at` replaces, an equal or older one is `stale_vote` (409). The pack's publisher key gets `own_pack` (403). 120 votes per token per hour (429). Returns the tally |
-| `GET /v1/packs/<sha256>/votes` | any | `{pack, ok_votes, fail_votes, score, versions: [[version, ok, fail]]}`; score = Wilson lower bound (z 1.96) |
+| `GET /v1/packs/<sha256>/votes` | any | `{pack, ok_votes, fail_votes, score, versions: [[version, ok, fail]]}`, oldest version first; score = Wilson lower bound (z 1.96) |
 | `GET /v1/pack-warnings?app=` | any | `{warnings: [{pack, apps, app_version, reporters, fail_share, worked_on}], min_reporters}`: the newest version where at least k distinct voters reported and half or more failed, while the pack had ok votes on another version |
 
-k comes from `--warn-k` (default 5, at least 3). Voter keys are never listed (counts only).
+k comes from `--warn-k` (default 5, at least 3). Voter keys are never listed (counts only). "Newest" compares the numbers in
+a version as numbers (10.0 is newer than 9.0), and a version that goes on with `-` and a letter is older than the plain
+one (2.0-beta before 2.0). Versions are free text, so no rule is always right.
 
 **Replicas (NXDB-65).** `nxdb replica pull-packs <store> --from HOST:PORT --tls-ca cert.pem` (token in
 `NXDB_PULL_TOKEN`) copies a primary's commons into another store, verifying every pack as if it were published there
@@ -140,6 +160,9 @@ flowchart LR
 | Audit log edited, lines deleted or reordered | every line carries `prev` = SHA-256 of the line before (`audit_chain.rs`); `nxdb serve-audit verify` names the first broken line | AU-9, AU-10 |
 | Audit log cannot be written | the line is written before the answer; on failure the client gets 503 `audit_unavailable`; logs that cannot be opened stop the server at start | AU-5 |
 | Information leaks | fixed error strings; OS errors and paths stay on the server | CWE-209 |
+| "Nothing found" although the store could not be read | 503, or the unreadable partitions are named (table in section 2); a folder without a usable store is refused at the start | CWE-636, SI-7 |
+| A forgotten text is still answered by a running server | the state of the files is checked before each answer; a store that cannot be opened again gives 503, never an answer from the old state | CWE-212, SI-12 |
+| Requests that make the server read a damaged store again and again | a failed open is remembered for 5 seconds, or until a file changes | CWE-400 |
 | Tampered partitions | `fetch_verified_partition` checks every chunk, the Merkle root and the file SHA-256 before the rename | SI-7 |
 | Forged or changed packs (commons) | publish verifies signatures, head, Merkle root, segments; file name = SHA-256, re-checked on every read; readers re-verify with their own trust list | SI-7, CWE-345, CWE-347 |
 | A pack that every reader refuses, kept and counted by the server (a recipe with a phone number, a voice item without consent) | publish runs the readers' own content rules (`body_pack::check_v2`) before a pack is stored, so the commons, its consensus and its votes hold only packs a reader can import (NXDB-92) | CWE-359, CWE-20, NIST SI-10 |
@@ -255,6 +278,11 @@ Rust: `NxdbClient::with_tls(addr, "nxdb.example", token, serve::tls_client_confi
 | `403 forbidden` with a tenant token | server-wide routes are not served to tenants (by design) |
 | serve exits with `root overlaps ...` | each tenant needs its own folder, outside the server's store and other tenants' |
 | `503 server busy` | more than `--max-conns` connections at once |
+| `503 store unavailable` | the word table is damaged or the store does not open. On the server's machine `nxdb verify <store>/router.nxdbp` shows the first, `nxdb store stats <store>` the second. The server tries again by itself |
+| `503 part of the store is unreadable`, or names in `partitions_unreadable` | the names are topics and shards, not files: run `nxdb verify` on every file in `<store>/parts/` and restore the damaged one from a copy. Archived files are listed under `seals` in `nxdb store tiers <store> status` |
+| `400 the last message has no text content` | send the question as one string in `content`; a list of parts is not read |
+| serve exits with `... is not a store (no router.nxdbp), or its build has not finished` | wrong folder, no store yet (`nxdb store build`), or a build that is still running |
+| serve exits with `... is damaged: its router.nxdbp is missing or empty` | restore the store folder from a copy, or build it again |
 | `403 forbidden` on `POST /v1/packs` | the token is a reader token; publishing needs the admin token |
 | `404` on `/v1/packs` | the server runs without `--packs` |
 | client `untrusted_publisher` | the pack's publisher key is not in the reader's trusted list (by design) |

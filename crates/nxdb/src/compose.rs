@@ -322,31 +322,52 @@ fn sentences(text: &str) -> Vec<&str> {
 /// with the question, in their original order. Returns the text and whether anything was dropped.
 pub fn extract(text: &str, terms: &HashSet<&str>) -> (String, bool) {
     let ss = sentences(text);
-    let keep: Vec<&str> = ss
-        .iter()
-        .enumerate()
-        .filter(|(i, s)| *i == 0 || tokens(s).iter().any(|t| terms.contains(t.as_str())))
-        .map(|(_, s)| *s)
+    let keep: Vec<usize> = (0..ss.len())
+        .filter(|&i| i == 0 || tokens(ss[i]).iter().any(|t| terms.contains(t.as_str())))
         .collect();
     if keep.len() == ss.len() {
         (text.trim().to_string(), false)
     } else {
-        (keep.join(" ... "), true)
+        (join_kept(&ss, &keep), true)
     }
 }
 
+/// Mark for sentences that were left out between two kept ones.
+const GAP: &str = " ... ";
+
+/// Joins the kept sentences `keep` (ascending positions in `ss`): neighbours with a space, a gap with [`GAP`], and
+/// `... ` or ` ...` where the start or the end was cut. The reader, often a model, sees where text is missing, and only
+/// there: a rule and its exception that stand next to each other must not look as if something was left out between.
+fn join_kept(ss: &[&str], keep: &[usize]) -> String {
+    let mut out = String::new();
+    let mut next = 0;
+    for &i in keep {
+        if i != next {
+            out.push_str(if out.is_empty() { "... " } else { GAP });
+        } else if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(ss[i]);
+        next = i + 1;
+    }
+    if !out.is_empty() && next < ss.len() {
+        out.push_str(" ...");
+    }
+    out
+}
+
 /// NXDB-38d: cuts a document that does not fit to its best sentences, in document order, within `max_tokens`
-/// (same estimate as the budget: characters / 4, separators included). A sentence scores the sum of `weights` over
+/// (same estimate as the budget: characters / 4, separators and marks included). A sentence scores the sum of `weights` over
 /// its distinct words, plus `TRIM_RUN_BONUS` when it holds `run` as written and `TRIM_LEAD_BONUS` for the first
 /// sentence; sentences scoring 0 are never kept. None when not even one scoring sentence fits.
 ///
 /// Security: works on at most `MAX_TRIM_SENTENCES` sentences, so a document of many tiny sentences cannot make the
 /// ranking expensive (CWE-400).
 pub fn trim(text: &str, weights: &HashMap<&str, f64>, run: &[String], max_tokens: usize) -> Option<String> {
-    const SEP: &str = " ... ";
-    let ss: Vec<&str> = sentences(text).into_iter().take(MAX_TRIM_SENTENCES).collect();
+    let ss = sentences(text);
     let mut scored: Vec<(f64, usize, usize)> = ss
         .iter()
+        .take(MAX_TRIM_SENTENCES)
         .enumerate()
         .map(|(i, s)| {
             let toks = tokens(s);
@@ -367,10 +388,12 @@ pub fn trim(text: &str, weights: &HashMap<&str, f64>, run: &[String], max_tokens
         .filter(|x| x.0 > 0.0)
         .collect();
     scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-    let max_chars = max_tokens.saturating_mul(4);
+    // The marks for a cut start and a cut end (4 characters each) count against the budget.
+    let max_chars = max_tokens.saturating_mul(4).saturating_sub(8);
     let (mut keep, mut chars) = (Vec::new(), 0usize);
     for (_, i, n) in scored {
-        let add = n + if keep.is_empty() { 0 } else { SEP.len() };
+        // Upper bound: two neighbours need one space only.
+        let add = n + if keep.is_empty() { 0 } else { GAP.len() };
         if chars + add <= max_chars {
             chars += add;
             keep.push(i);
@@ -380,7 +403,7 @@ pub fn trim(text: &str, weights: &HashMap<&str, f64>, run: &[String], max_tokens
         return None;
     }
     keep.sort_unstable();
-    Some(keep.iter().map(|&i| ss[i]).collect::<Vec<_>>().join(SEP))
+    Some(join_kept(&ss, &keep))
 }
 
 /// Replaces control characters (except newline and tab) with spaces (CWE-150).
@@ -1082,7 +1105,18 @@ mod tests {
         let terms: HashSet<&str> = ["seine"].into_iter().collect();
         let (x, c) = extract(t, &terms);
         assert!(c);
-        assert_eq!(x, "Paris is the capital of France. ... The Seine flows through it.");
+        assert_eq!(x, "Paris is the capital of France. ... The Seine flows through it. ...");
+        // Neighbours are joined as they stand: no mark where nothing was left out.
+        let near: HashSet<&str> = ["museums"].into_iter().collect();
+        assert_eq!(
+            extract(t, &near).0,
+            "Paris is the capital of France. It has many museums! ..."
+        );
+        let last: HashSet<&str> = ["bread"].into_iter().collect();
+        assert_eq!(
+            extract(t, &last).0,
+            "Paris is the capital of France. ... Bread is popular."
+        );
         let all: HashSet<&str> = ["paris", "museums", "seine", "bread"].into_iter().collect();
         assert_eq!(extract(t, &all), (t.to_string(), false));
         // A decimal point is not a sentence end.
@@ -1454,8 +1488,14 @@ mod tests {
         );
         // Tight cap: the answer first (run bonus), the rest only if it fits.
         let cut = trim(text, &w, &run, 12).unwrap();
-        assert_eq!(cut, "The zq7 valve opens at 300 kilopascals.");
+        assert_eq!(cut, "... The zq7 valve opens at 300 kilopascals. ...");
         assert!(est_tokens(&cut) <= 12);
+        // Neighbours that both score are joined with a space.
+        let w2: HashMap<&str, f64> = [("filler", 1.0), ("zq7", 4.0)].into_iter().collect();
+        assert_eq!(
+            trim(text, &w2, &run, 1000).unwrap(),
+            "... Filler words here. The zq7 valve opens at 300 kilopascals. More filler. ..."
+        );
         // Nothing fits, or nothing scores: None (the caller drops the document as before).
         assert!(trim(text, &w, &run, 2).is_none());
         assert!(trim("No match at all.", &w, &[], 100).is_none());

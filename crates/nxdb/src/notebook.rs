@@ -4,8 +4,8 @@
 //          the name they were imported or remembered under) and/or topic sub-trees as sources, asks a question, and
 //          a model answers from those sources only. Citations are attached HERE, never trusted from the model: a
 //          sentence is cited to a shown passage only when that passage holds all its exact spans (numbers with
-//          units, `code`, "quoted text") and at least 60% of its claim words that the question did not already
-//          contain. A sentence no shown passage supports is kept and marked "not found in your sources".
+//          units, `code`, "quoted text"), each as a whole, and at least 60% of its claim words that the question did
+//          not already contain. A sentence no shown passage supports is kept and marked "not found in your sources".
 //
 //          NXDB has no network code, so the model call is split out: `prepare_ask` / `prepare_overview` pick the
 //          shown passages and `prompt` writes the prompt (CLI `nxdb notebook prompt`); the caller's local model
@@ -14,8 +14,10 @@
 //          any [`Answerer`] (tests, or a runtime that embeds NXDB).
 //
 //          Ported from nexus-engine crates/nexus-catdb/src/notebook.rs (same owner, MIT OR Apache-2.0): the word
-//          rules, exact spans, sentence split, label stripping, attribution, BM25 settings and prompt wording are
-//          the same, so both databases mark the same sentences the same way (docs/research/nxdb54-notebook-roles.md).
+//          rules, sentence split, label stripping, BM25 settings and prompt wording are the same
+//          (docs/research/nxdb54-notebook-roles.md). Since 2026-12-22 NXDB is stricter than catdb in two places: an
+//          exact span must stand in the passage as a whole ("8 bar" is not supported by "1.8 bar"), and only a bare
+//          refusal is dropped from an answer.
 //          NXDB-91 (2026-12-22) ports catdb's NTI-148 ranking words (`rank_words`: parts of hyphen and underscore
 //          words) and NTI-146 shown part of a long passage (`window`), and adds three rules of NXDB's own to the
 //          shown part (ranking words, rarer words count more, the importer's label lines never score); measured in
@@ -31,8 +33,8 @@
 // Security controls:
 //   - Retrieval reads only the picked sources: topic picks by allow-listed name and sub-tree, document picks by
 //     exact name or `name#part-N` by string comparison (no patterns; CWE-20, CWE-22). Only bytes that passed the
-//     partition reader's chunk checks are used; a picked partition that fails its check refuses the answer (fail
-//     closed, NIST SI-7, CWE-345) instead of answering from part of the sources.
+//     partition reader's chunk checks are used; a partition that fails its check and may hold a part of the picked
+//     sources refuses the answer (fail closed, NIST SI-7, CWE-345) instead of answering from part of them.
 //   - Citations are attached by [`attribute`] only; model-written labels are stripped and ignored; unsupported
 //     sentences are marked, never shown as cited (OWASP LLM09).
 //   - Passages are placed between fixed markers as data and chat-template markers in them are broken up
@@ -56,6 +58,10 @@
 #[path = "notebook_quick.rs"]
 pub mod quick;
 pub use quick::NotebookStore;
+
+/// Which exact values a sentence holds, and whether a passage holds them as a whole.
+#[path = "notebook_spans.rs"]
+mod spans;
 
 use crate::compose::neutralise;
 use crate::partition::hex;
@@ -153,6 +159,15 @@ pub struct NotebookAnswer {
     pub shown_digest: String,
     /// Model id that wrote the text (as the caller names it).
     pub model: String,
+    /// Files of the store that could not be read while the picked documents were looked up. They are in topics where no
+    /// part of a picked document was found, but one may still hold a part, or another document of the same name; left
+    /// out of the JSON when 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub partitions_unreadable: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 impl NotebookAnswer {
@@ -174,6 +189,14 @@ impl NotebookAnswer {
                     None => out.push_str(&format!("{} _(not found in your sources)_\n", s.text)),
                 }
             }
+        }
+        // SECURITY: an answer from part of the sources says so where a person reads it (CWE-636, OWASP LLM09).
+        if self.partitions_unreadable > 0 {
+            let s = if self.partitions_unreadable == 1 { "" } else { "s" };
+            out.push_str(&format!(
+                "\nNote: {} file{s} of the store could not be read; parts of the picked documents may be missing.\n",
+                self.partitions_unreadable
+            ));
         }
         if !self.shown.is_empty() {
             out.push_str("\nSources:\n");
@@ -230,54 +253,15 @@ pub fn words(text: &str) -> Vec<String> {
     out
 }
 
-/// Exact spans a supporting passage must contain: `code`, "quoted text", and numbers with an optional unit.
+/// The values a supporting passage must hold ([`spans::Passage::holds`]): `code`, "quoted text", numbers with their sign
+/// and unit, dates and clock times, and names with a digit in them.
 pub fn exact_spans(sentence: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for (open, close) in [('`', '`'), ('"', '"'), ('\u{201c}', '\u{201d}')] {
-        let mut rest = sentence;
-        while let Some(a) = rest.find(open) {
-            let after = &rest[a + open.len_utf8()..];
-            let Some(b) = after.find(close) else { break };
-            let span = after[..b].trim();
-            if !span.is_empty() {
-                out.push(span.to_lowercase());
-            }
-            rest = &after[b + close.len_utf8()..];
-        }
-    }
-    let chars: Vec<char> = sentence.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        let starts = chars[i].is_ascii_digit() && (i == 0 || !chars[i - 1].is_alphanumeric());
-        if !starts {
-            i += 1;
-            continue;
-        }
-        let mut j = i;
-        while j < chars.len()
-            && (chars[j].is_ascii_digit()
-                || ((chars[j] == ',' || chars[j] == '.') && chars.get(j + 1).is_some_and(|c| c.is_ascii_digit())))
-        {
-            j += 1;
-        }
-        let mut span: String = chars[i..j].iter().collect();
-        // An optional unit right after the number ("32 KiB", "45%").
-        let tail: String = chars[j..chars.len().min(j + 5)].iter().collect();
-        for unit in [" KiB", " MiB", " GiB", "KiB", "MiB", "GiB", "%"] {
-            if tail.starts_with(unit) && !tail[unit.len()..].starts_with(|c: char| c.is_alphanumeric()) {
-                span.push_str(unit);
-                j += unit.chars().count();
-                break;
-            }
-        }
-        out.push(span.to_lowercase());
-        i = j.max(i + 1);
-    }
-    out
+    spans::spans(sentence).into_iter().map(|s| s.text).collect()
 }
 
-/// Splits an answer into sentences at `.`, `!` or `?` followed by space and a capital, a quote, a backtick or `(`;
-/// model labels such as `[S1]` are removed first.
+/// Splits an answer into sentences: at `.`, `!` or `?` followed by space and a capital, a quote, a backtick or `(`, and
+/// at a line break ([`clean_lines`] leaves one only where a list item, a table row, a heading or a paragraph starts).
+/// Model labels such as `[S1]` are removed first.
 pub fn split_sentences(answer: &str) -> Vec<String> {
     let clean = strip_labels(answer);
     let chars: Vec<char> = clean.chars().collect();
@@ -286,6 +270,12 @@ pub fn split_sentences(answer: &str) -> Vec<String> {
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
+        if c == '\n' {
+            out.push(cur.trim().to_string());
+            cur.clear();
+            i += 1;
+            continue;
+        }
         cur.push(c);
         if matches!(c, '.' | '!' | '?') && chars.get(i + 1).is_some_and(|n| n.is_whitespace()) {
             let mut k = i + 1;
@@ -307,50 +297,219 @@ pub fn split_sentences(answer: &str) -> Vec<String> {
     if !cur.trim().is_empty() {
         out.push(cur.trim().to_string());
     }
-    out.retain(|s| !s.is_empty());
+    // Marks alone (the line under the head of a table) say nothing.
+    out.retain(|s| s.contains(char::is_alphanumeric));
     out
 }
 
-/// Removes `[S1]`-style labels (any digits) the model wrote; they are never trusted (OWASP LLM09).
+/// Removes the labels the model wrote ("[S1]", "[S1, S2]", "[s1 and s3]"); they are never trusted (OWASP LLM09).
 fn strip_labels(text: &str) -> String {
+    /// Longest text between the brackets that is looked at (CWE-400).
+    const MAX_LABELS: usize = 60;
+    let label = |w: &str| {
+        let n = w.strip_prefix(['S', 's']).unwrap_or("");
+        (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
+    };
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(a) = rest.find("[S") {
-        let after = &rest[a + 2..];
-        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
-        if digits > 0 && after[digits..].starts_with(']') {
-            out.push_str(rest[..a].trim_end_matches(' '));
-            rest = &after[digits + 1..];
-        } else {
-            out.push_str(&rest[..a + 2]);
-            rest = after;
+    while let Some(a) = rest.find(['[', '\u{3010}']) {
+        let open = rest[a..].chars().next().map_or(1, char::len_utf8);
+        let after = &rest[a + open..];
+        let end = after
+            .char_indices()
+            .take(MAX_LABELS)
+            .find(|(_, c)| matches!(c, ']' | '\u{3011}'));
+        let labels = end.filter(|(e, _)| {
+            let mut words = after[..*e]
+                .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '/' | '&' | '+'))
+                .filter(|w| !w.is_empty() && *w != "and")
+                .peekable();
+            words.peek().is_some() && words.all(label)
+        });
+        match labels {
+            Some((e, close)) => {
+                out.push_str(rest[..a].trim_end_matches(' '));
+                rest = &after[e + close.len_utf8()..];
+            }
+            None => {
+                out.push_str(&rest[..a + open]);
+                rest = after;
+            }
         }
     }
     out.push_str(rest);
     out
 }
 
-/// System-side attribution: each sentence with the best supporting shown passage, if any (catdb's rule).
+/// Months of German, where a date starts like an item of a list ("2. Mai 2027").
+const DAY_FIRST_MONTHS: &[&str] = &[
+    "Januar",
+    "Jan",
+    "Februar",
+    "Feb",
+    "M\u{e4}rz",
+    "Mrz",
+    "April",
+    "Apr",
+    "Mai",
+    "Juni",
+    "Jun",
+    "Juli",
+    "Jul",
+    "August",
+    "Aug",
+    "September",
+    "Sept",
+    "Sep",
+    "Oktober",
+    "Okt",
+    "November",
+    "Nov",
+    "Dezember",
+    "Dez",
+];
+
+/// How a line of a list starts: marks of Markdown, one to three digits, `.` or `)`, and white space ("2. ", "**3.** ",
+/// "(1) ").
+///
+/// Returns: the number, and where the text of the item starts; `None` for any other line.
+fn list_number(line: &str) -> Option<(u32, usize)> {
+    let body = line.trim_start_matches([' ', '\t', '#', '*', '_', '(']);
+    let digits = body.bytes().take_while(u8::is_ascii_digit).count();
+    // SECURITY: `digits` counts ASCII bytes, so the cuts are at character boundaries (CWE-135).
+    let number = (1..=3).contains(&digits).then(|| body[..digits].parse().ok())??;
+    let rest = body[digits..].strip_prefix(['.', ')'])?.trim_start_matches(['*', '_']);
+    let text = rest.trim_start();
+    // "2. Mai 2027" is a date in German, and a number with nothing behind it is the answer itself.
+    let word = text.split(|c: char| !c.is_alphabetic()).next().unwrap_or("");
+    let date = DAY_FIRST_MONTHS.contains(&word);
+    (text.len() < rest.len() && !date && text.contains(char::is_alphanumeric))
+        .then_some((number, line.len() - text.len()))
+}
+
+/// The sentences of an answer, each with the length of the list number at its start.
+///
+/// The number of an item ("2. The pump ...") is no value that a source could hold, so it is not compared; it stays in the
+/// text, so nothing the model wrote disappears. A number counts as one of a list only when another line of the answer has
+/// the number before or after it, or the same one ("1." on every line is a list in Markdown). "43. That is the answer." is
+/// a claim.
+fn sentences(answer: &str) -> Vec<(String, usize)> {
+    let mut all: Vec<(String, Option<(u32, usize)>)> = Vec::new();
+    for line in answer.split('\n') {
+        let line = strip_labels(line);
+        let line = line.trim();
+        let number = list_number(line);
+        // "2. The pump": the point behind the number ends no sentence.
+        let (mark, rest) = line.split_at(number.map_or(0, |(_, at)| at));
+        for (i, s) in split_sentences(rest).into_iter().enumerate() {
+            match number {
+                Some(n) if i == 0 => all.push((format!("{mark}{s}"), Some(n))),
+                _ => all.push((s, None)),
+            }
+        }
+    }
+    let mut seen: HashMap<u32, usize> = HashMap::new();
+    for (_, n) in &all {
+        if let Some((n, _)) = n {
+            *seen.entry(*n).or_insert(0) += 1;
+        }
+    }
+    let in_list = |n: u32| {
+        seen.get(&n).is_some_and(|c| *c > 1) || seen.contains_key(&(n + 1)) || (n > 0 && seen.contains_key(&(n - 1)))
+    };
+    all.into_iter()
+        .map(|(s, n)| (s, n.filter(|(n, _)| in_list(*n)).map_or(0, |(_, at)| at)))
+        .collect()
+}
+
+/// What a refusal says is missing.
+const MISSING: &[&str] = &["answer", "answers", "information", "passage", "passages", "sources"];
+/// The other words a refusal may hold beside the phrase itself. The stop words are already gone in [`words`]; the
+/// single letters are what is left of "I'm", "it's" and "can't".
+const REFUSAL_WORDS: &[&str] = &[
+    "provided",
+    "given",
+    "sorry",
+    "unfortunately",
+    "requested",
+    "asked",
+    "question",
+    "your",
+    "any",
+    "but",
+    "so",
+    "cannot",
+    "find",
+    "i",
+    "m",
+    "s",
+    "t",
+];
+
+/// True when a sentence says only that the sources do not hold the answer.
+///
+/// Security: a sentence that also claims something is kept and marked like any other, so no text of the model
+/// disappears without a word (OWASP LLM09). "The answer is no, not in the sources" claims something: `yes`, `no` and
+/// `one` are stop words, so they are looked at here. Only "no answer", "no information" and the like are no claim.
+fn is_refusal(sentence: &str) -> bool {
+    let low = sentence.to_lowercase();
+    if !low.contains("not in the sources") {
+        return false;
+    }
+    let raw: Vec<&str> = low
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let claims = raw.iter().enumerate().any(|(i, w)| match *w {
+        "yes" | "one" => true,
+        "no" => !raw.get(i + 1).is_some_and(|n| MISSING.contains(n)),
+        _ => false,
+    });
+    !claims
+        && words(sentence)
+            .iter()
+            .all(|w| MISSING.contains(&w.as_str()) || REFUSAL_WORDS.contains(&w.as_str()))
+}
+
+/// System-side attribution: each sentence with the best supporting shown passage, if any (catdb's rule, with equal
+/// values: [`exact_spans`]).
 ///
 /// Security: the only place a citation is made; the model's labels were stripped by [`split_sentences`], and a
-/// sentence is cited only to a passage the system showed that holds its exact spans and >= 60% of its claim words
-/// (OWASP LLM09).
+/// sentence is cited only to a passage the system showed that holds all its values and >= 60% of its claim words
+/// (OWASP LLM09). What the values prove counts as found, so "64 MB" and "64MB" are the same here too.
 pub fn attribute(answer: &str, shown: &[ShownPassage], question: &str) -> Vec<AnswerSentence> {
-    let qwords: HashSet<String> = words(question).into_iter().collect();
-    let passages: Vec<(String, HashSet<String>)> = shown
+    let words_of = |text: &str| -> HashSet<String> { words(&spans::plain(text)).into_iter().collect() };
+    let qwords = words_of(question);
+    let passages: Vec<(spans::Passage, HashSet<String>)> = shown
         .iter()
-        .map(|p| (p.text.to_lowercase(), words(&p.text).into_iter().collect()))
+        .map(|p| (spans::Passage::new(&p.text), words_of(&p.text)))
         .collect();
+    // SECURITY: "switched by S1" must not get the source of "switched by S3" (OWASP LLM09).
+    let labels_are_free = !passages.iter().any(|(p, _)| p.has_label_names());
     let mut out = Vec::new();
-    for sent in split_sentences(answer) {
-        if sent.to_lowercase().contains("not in the sources") {
+    for (sent, number) in sentences(answer) {
+        let said = &sent[number..];
+        if is_refusal(said) {
             continue;
         }
-        let exact = exact_spans(&sent);
-        let claim: HashSet<String> = words(&sent).into_iter().filter(|w| !qwords.contains(w)).collect();
+        let mut exact = spans::spans(said);
+        // "According to S1": a label of the prompt without its brackets is no value and no word of the claim.
+        let mut labels = HashSet::new();
+        exact.retain(|s| {
+            let label = labels_are_free && s.is_label(shown.len());
+            if label {
+                labels.insert(s.text.clone());
+            }
+            !label
+        });
+        let proved: HashSet<String> = exact.iter().flat_map(|s| words(&s.words)).collect();
+        let claim: HashSet<String> = words_of(said)
+            .into_iter()
+            .filter(|w| !qwords.contains(w) && !labels.contains(w))
+            .collect();
         let mut best: Option<(usize, f64)> = None;
-        for (i, (lower, pw)) in passages.iter().enumerate() {
-            if !exact.iter().all(|e| lower.contains(e.as_str())) {
+        for (i, (text, pw)) in passages.iter().enumerate() {
+            if !exact.iter().all(|e| text.holds(e)) {
                 continue;
             }
             let share = if claim.is_empty() {
@@ -360,7 +519,8 @@ pub fn attribute(answer: &str, shown: &[ShownPassage], question: &str) -> Vec<An
                     1.0
                 }
             } else {
-                claim.iter().filter(|w| pw.contains(*w)).count() as f64 / claim.len() as f64
+                let found = |w: &&String| pw.contains(*w) || proved.contains(*w);
+                claim.iter().filter(found).count() as f64 / claim.len() as f64
             };
             if best.is_none_or(|(_, b)| share > b) {
                 best = Some((i, share));
@@ -469,11 +629,48 @@ pub fn prompt(question: &str, shown: &[ShownPassage]) -> String {
 ///
 /// Security: CWE-117 / CWE-150 (no terminal escapes or forged log lines from model text); CWE-400 (cap).
 pub fn clean_answer(text: &str) -> String {
-    text.chars()
+    clean_lines(text).replace('\n', " ")
+}
+
+/// [`clean_answer`], with a line break left where a line starts something of its own: a list item, a table row, a heading,
+/// a line in bold, or a paragraph. Each of them is a sentence ([`split_sentences`]), so that a list with facts from two
+/// passages does not become one sentence that no passage holds. The marks of a plain list ("- ") are left out.
+///
+/// Security: characters that nobody sees are dropped as well (CWE-150): "1", a zero width space and "8" would be compared
+/// as one number and read as another.
+fn clean_lines(text: &str) -> String {
+    let kept: String = text
+        .chars()
         .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
+        .filter(|c| !matches!(c, '\u{ad}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'))
         .take(MAX_ANSWER_CHARS)
-        .collect::<String>()
-        .replace(['\n', '\t'], " ")
+        .collect();
+    let mut out = String::with_capacity(kept.len());
+    let mut own = true;
+    // Inside a code block line breaks mean nothing for the answer.
+    let mut code = false;
+    for (n, line) in kept.split('\n').enumerate() {
+        let body = line.trim_start();
+        let bullet = ["- ", "* ", "+ ", "\u{2022} "]
+            .iter()
+            .find_map(|m| body.strip_prefix(m));
+        let starts =
+            bullet.is_some() || body.starts_with(['|', '#']) || body.starts_with("**") || list_number(body).is_some();
+        if n > 0 {
+            out.push(if !code && (own || starts || body.is_empty()) {
+                '\n'
+            } else {
+                ' '
+            });
+        }
+        // The line after a heading, a table row or an empty line starts something new.
+        own = body.is_empty() || body.starts_with(['|', '#']);
+        if body.starts_with("```") && !body[3..].contains("```") {
+            code = !code;
+        }
+        out.push_str(&bullet.unwrap_or(line).replace('\t', " "));
+    }
+    out
 }
 
 /// SHA-256 (hex) over the shown passages (label, id, source, topic, partition root, text; length-prefixed), so a
@@ -524,9 +721,16 @@ fn is_doc(src: &str, name: &str) -> bool {
 ///
 /// Security: topic picks are allow-listed topic names compared by level; document picks are compared as strings
 /// (exact or `name#part-` prefix), never as patterns or paths (CWE-20, CWE-22). Every byte comes through the
-/// chunk-verified partition reader, and a picked partition that fails its check refuses the whole call (fail
-/// closed, NIST SI-7). Partitions and bytes read are capped (CWE-400).
+/// chunk-verified partition reader. A partition that cannot be read refuses the whole call when it belongs to a picked
+/// topic or to a topic that holds a part of a picked document, or when a picked document was found nowhere (fail closed,
+/// NIST SI-7). Partitions and bytes read are capped (CWE-400).
 pub fn passages(store: &Store, sources: &Sources) -> Result<Vec<Candidate>, String> {
+    picked(store, sources).map(|(found, _)| found)
+}
+
+/// [`passages`], and how many partitions of other topics could not be read
+/// ([`NotebookAnswer::partitions_unreadable`]).
+fn picked(store: &Store, sources: &Sources) -> Result<(Vec<Candidate>, usize), String> {
     if sources.documents.is_empty() && sources.topics.is_empty() {
         return Err("no_sources".into());
     }
@@ -565,17 +769,37 @@ pub fn passages(store: &Store, sources: &Sources) -> Result<Vec<Candidate>, Stri
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     let mut bytes = 0u64;
+    // For a document pick, every partition is looked at. Which ones could not be read, which names were seen, and which
+    // topics hold a part of a picked document:
+    let mut unread: Vec<usize> = Vec::new();
+    let mut found = vec![false; names.len()];
+    let mut homes: HashSet<&str> = HashSet::new();
     for p in parts {
         let whole = topic_hit(p);
-        // SECURITY: verified read; a damaged picked partition is an error, not "no passages" (fail closed).
-        let (docs, len, root) = store.read_docs(p).ok_or_else(|| "source_unreadable".to_string())?;
+        // SECURITY: verified read; a damaged partition of a picked topic is an error, not "no passages" (fail closed).
+        let Some((docs, len, root)) = store.read_docs(p) else {
+            if whole {
+                return Err("source_unreadable".into());
+            }
+            unread.push(p);
+            continue;
+        };
         bytes = bytes.saturating_add(len);
         if bytes > MAX_SCAN_BYTES {
             return Err("too_large".into());
         }
         for (id, text, src) in docs {
-            let hit = whole || src.as_deref().is_some_and(|s| names.iter().any(|n| is_doc(s, n)));
-            if hit && seen.insert(id) {
+            let mut named = false;
+            for (name, seen) in names.iter().zip(&mut found) {
+                if src.as_deref().is_some_and(|s| is_doc(s, name)) {
+                    *seen = true;
+                    named = true;
+                }
+            }
+            if named {
+                homes.insert(leaf_of(p));
+            }
+            if (whole || named) && seen.insert(id) {
                 let source = src.unwrap_or_else(|| format!("nxdb:{}#{id}", ix.partitions[p].name));
                 out.push(Candidate {
                     id,
@@ -587,10 +811,17 @@ pub fn passages(store: &Store, sources: &Sources) -> Result<Vec<Candidate>, Stri
             }
         }
     }
+    // SECURITY: fail closed when a partition that cannot be read probably holds a part of a picked document: a name was
+    // not found anywhere else, or the partition is in a topic that holds one (one import puts all parts of a document
+    // into one topic). Any other one is left out, counted in the answer and named in its text: refusing for it would
+    // stop every document pick as soon as one unrelated partition is archived (NIST SI-7).
+    if !unread.is_empty() && (found.contains(&false) || unread.iter().any(|&p| homes.contains(leaf_of(p)))) {
+        return Err("source_unreadable".into());
+    }
     // Oldest first (catdb orders passages by id), then the cap.
     out.sort_by_key(|c| c.id);
     out.truncate(MAX_CANDIDATES);
-    Ok(out)
+    Ok((out, unread.len()))
 }
 
 /// [`window`]: weight of a question word that exactly one sentence of the passage holds. A word that `n` sentences
@@ -618,7 +849,8 @@ fn label_len(text: &str) -> usize {
 /// passage was picked. Now the window is built around the sentence that shares the most words with the question (a
 /// word with a digit in it counts double), grows to the neighbouring sentences while they fit, keeps a leading
 /// Markdown heading line (when it is short), and stays in the original order. A short passage is returned unchanged; with no shared
-/// word the start is kept (the old behaviour).
+/// word the start is kept (the old behaviour). A cut never leaves a piece of a number or word at the end, because
+/// "421" of "42137" would look like a value the passage holds.
 ///
 /// Three NXDB rules on top of catdb's (measured in docs/research/nxdb91-notebook-retrieval.md):
 /// - sentences are scored with the ranking words ([`rank_words`]), so a passage that was picked because "section"
@@ -693,7 +925,7 @@ pub fn window(text: &str, query: &str, max: usize) -> String {
         .enumerate()
         .fold((0, 0), |a, (i, &s)| if s > a.1 { (i, s) } else { a });
     if top == 0 {
-        return text.chars().take(max).collect();
+        return spans::cut_at_a_word(text, max);
     }
     let len = |i: usize| segs[i].chars().count();
     // A leading heading line is kept as context, unless it would eat half the window (then it is no real heading).
@@ -703,7 +935,7 @@ pub fn window(text: &str, query: &str, max: usize) -> String {
         .copied();
     let mut budget = max.saturating_sub(heading.map_or(0, |h| h.chars().count()));
     if len(best) > budget {
-        let cut: String = segs[best].chars().take(budget).collect();
+        let cut = spans::cut_at_a_word(segs[best], budget);
         return format!("{}{cut}", heading.unwrap_or(""));
     }
     budget -= len(best);
@@ -758,7 +990,7 @@ fn shown_from(cands: &[Candidate], idx: &[usize], query: &str) -> Vec<ShownPassa
         .collect()
 }
 
-fn prepared(question: &str, shown: Vec<ShownPassage>, model: &str) -> NotebookAnswer {
+fn prepared(question: &str, shown: Vec<ShownPassage>, model: &str, partitions_unreadable: usize) -> NotebookAnswer {
     NotebookAnswer {
         question: question.to_string(),
         refused: true,
@@ -766,6 +998,7 @@ fn prepared(question: &str, shown: Vec<ShownPassage>, model: &str) -> NotebookAn
         shown_digest: shown_digest(&shown),
         shown,
         model: model.chars().filter(|c| !c.is_control()).take(128).collect(),
+        partitions_unreadable,
     }
 }
 
@@ -781,42 +1014,43 @@ pub fn prepare_ask(store: &Store, sources: &Sources, question: &str, model: &str
     if question.chars().count() > MAX_QUESTION {
         return Err("question_too_long".into());
     }
-    let cands = passages(store, sources)?;
+    let (cands, unread) = picked(store, sources)?;
     let top = bm25_top(&cands, question, SHOWN);
-    Ok(prepared(question, shown_from(&cands, &top, question), model))
+    Ok(prepared(question, shown_from(&cands, &top, question), model, unread))
 }
 
-/// The database half of an overview: the first passage of up to four picked documents (or of the first four).
+/// The database half of an overview: the first passage of each picked document, at most [`SHOWN`] of them.
 pub fn prepare_overview(store: &Store, sources: &Sources, model: &str) -> Result<NotebookAnswer, String> {
-    let cands = passages(store, sources)?;
-    let mut picked = Vec::new();
+    let (cands, unread) = picked(store, sources)?;
+    let mut first = Vec::new();
     let mut docs = BTreeSet::new();
     for (i, c) in cands.iter().enumerate() {
         let doc = c.source.split("#part-").next().unwrap_or(&c.source).to_string();
         if docs.insert(doc) {
-            picked.push(i);
+            first.push(i);
         }
-        if picked.len() == SHOWN {
+        if first.len() == SHOWN {
             break;
         }
     }
     Ok(prepared(
         OVERVIEW_QUESTION,
-        shown_from(&cands, &picked, OVERVIEW_QUESTION),
+        shown_from(&cands, &first, OVERVIEW_QUESTION),
         model,
+        unread,
     ))
 }
 
 /// The model half, given the model's raw answer: cleans it and attaches system citations. Needs no store.
 ///
-/// Security: the answer is untrusted; it is cleaned ([`clean_answer`]) and every citation comes from
+/// Security: the answer is untrusted; it is cleaned (as by [`clean_answer`]) and every citation comes from
 /// [`attribute`], never from the model (OWASP LLM09). With nothing shown the answer is a refusal whatever the
 /// model said (it had no sources).
 pub fn finish(mut ans: NotebookAnswer, raw_answer: &str) -> NotebookAnswer {
     if ans.shown.is_empty() {
         return ans;
     }
-    let raw = clean_answer(raw_answer);
+    let raw = clean_lines(raw_answer);
     ans.sentences = attribute(&raw, &ans.shown, &ans.question);
     ans.refused = ans.sentences.is_empty();
     ans
@@ -844,14 +1078,20 @@ fn complete(ans: NotebookAnswer, model: &dyn Answerer) -> Result<NotebookAnswer,
 
 /// What a citation opens: one document by id (`id`, topic, source, partition root, text).
 ///
-/// Errors: `not_found`, `too_many_partitions`, `source_unreadable` (a partition failed its check: fail closed).
+/// Errors: `not_found`, `too_many_partitions`, `source_unreadable` (a partition cannot be read and the id is in no other
+/// one, so it may be there).
 pub fn passage(store: &Store, id: u64) -> Result<Candidate, String> {
     let ix = &store.index;
     if ix.partitions.len() > MAX_SCAN_PARTITIONS {
         return Err("too_many_partitions".into());
     }
+    let mut unread = false;
     for p in 0..ix.partitions.len() {
-        let (docs, _, root) = store.read_docs(p).ok_or_else(|| "source_unreadable".to_string())?;
+        // SECURITY: a partition that fails its check is never served; it matters only when the id is nowhere else.
+        let Some((docs, _, root)) = store.read_docs(p) else {
+            unread = true;
+            continue;
+        };
         if let Some((_, text, src)) = docs.into_iter().find(|d| d.0 == id) {
             return Ok(Candidate {
                 id,
@@ -862,7 +1102,7 @@ pub fn passage(store: &Store, id: u64) -> Result<Candidate, String> {
             });
         }
     }
-    Err("not_found".into())
+    Err(if unread { "source_unreadable" } else { "not_found" }.into())
 }
 
 /// Most characters of a spoken overview (catdb `MAX_SPEECH_CHARS`).
@@ -891,6 +1131,7 @@ pub fn overview_speech_text(ans: &NotebookAnswer) -> String {
 mod tests {
     //! Ports of catdb's `notebook::tests` (nexus-engine crates/nexus-catdb/src/notebook.rs): same documents, same
     //! questions, same model answers, same expected marks.
+    use super::spans::Passage;
     use super::*;
 
     struct Fixed(&'static str);
@@ -959,7 +1200,7 @@ mod tests {
         );
         assert_eq!(
             exact_spans("It takes 32 KiB and `--allow-write`."),
-            vec!["--allow-write", "32 kib"]
+            vec!["--allow-write", "32 KiB"]
         );
         assert_eq!(
             exact_spans("About 45% of \"quoted words\"."),
@@ -969,6 +1210,249 @@ mod tests {
             split_sentences("One [S1]. Two `x` here [S2]. three."),
             vec!["One.", "Two `x` here. three."]
         );
+    }
+
+    /// B1 of the findings of 2026-12-22: a wrong number must not get a source because it is a piece of a right one.
+    #[test]
+    fn numbers_and_code_are_cited_only_as_a_whole() {
+        let shown = [ShownPassage {
+            label: "S1".into(),
+            id: 1,
+            source: "g.md".into(),
+            topic: "t".into(),
+            partition_root: String::new(),
+            text: "The gauge shows 1.8 bar. The order number is 42137. The pump weighs 1,200 kg. Version v1.25 fixed \
+                   the leak. The tool accepts at most 32\nKiB of text. The flag `--allow-writes` is needed. The night \
+                   temperature is \u{2212}5 degrees. The model has 8B parameters. The cache holds 64 MB. The probe \
+                   answers in 6 ms. The ratio is .7 here. Call `Store::open_inner` first. The share is 15%."
+                .into(),
+        }];
+        let cite = |s: &str| attribute(s, &shown, "What does the gauge show?")[0].cite.is_some();
+        for bad in [
+            "The gauge shows 8 bar.",
+            "The gauge shows 1 bar.",
+            "The gauge shows .8 bar.",
+            "The order number is 213.",
+            "The order number is 4213.",
+            "The pump weighs 200 kg.",
+            "The pump weighs 1 kg.",
+            "The pump weighs 1,200 g.",
+            "Version v1.2 fixed the leak.",
+            "Version 1.2 fixed the leak.",
+            "The tool accepts at most 2 KiB of text.",
+            "The tool accepts at most 32 MiB of text.",
+            "The flag `--allow-write` is needed.",
+            "The flag `--allow` is needed.",
+            "The night temperature is 5 degrees.",
+            "The model has 8 parameters.",
+            "The cache holds 64 GB.",
+            "The probe answers in 6 s.",
+            "The ratio is 7 here.",
+            "Call `Store::open` first.",
+            "The share is 5%.",
+        ] {
+            assert!(!cite(bad), "{bad}");
+        }
+        for good in [
+            "The gauge shows 1.8 bar.",
+            "The order number is 42137.",
+            "The pump weighs 1,200 kg.",
+            "Version v1.25 fixed the leak.",
+            "Version 1.25 fixed the leak.",
+            "The tool accepts at most 32 KiB of text.",
+            "The flag `--allow-writes` is needed.",
+            "The night temperature is -5 degrees.",
+            "The night temperature is \u{2212}5 degrees.",
+            "The model has 8B parameters.",
+            "The cache holds 64 MB.",
+            "The probe answers in 6 ms.",
+            "The ratio is .7 here.",
+            "Call `Store::open_inner` first.",
+            "The share is 15%.",
+        ] {
+            assert!(cite(good), "{good}");
+        }
+        // Text with characters of several bytes around a match is handled (no cut inside a character).
+        let holds = |text: &str, sentence: &str| Passage::new(text).holds(&spans::spans(sentence)[0]);
+        assert!(holds("\u{6e29}\u{5ea6}5\u{5ea6}", "5"));
+        assert!(!holds("", "5") && !holds("5", "55"));
+    }
+
+    /// Review of 2026-12-22: the numbers of a list took the source from every true sentence.
+    #[test]
+    fn a_numbered_list_keeps_its_sources() {
+        let shown = [ShownPassage {
+            label: "S1".into(),
+            id: 1,
+            source: "g.md".into(),
+            topic: "t".into(),
+            partition_root: String::new(),
+            text: "The gauge shows 1.8 bar. The pump weighs 1,200 kg. The tank holds 42 litres.".into(),
+        }];
+        let of = |raw: &str| -> Vec<(String, bool)> {
+            attribute(&clean_lines(raw), &shown, "What is known?")
+                .into_iter()
+                .map(|s| (s.text, s.cite.is_some()))
+                .collect()
+        };
+        // Every kind of list and paragraph: each fact is a sentence of its own, with its source.
+        for list in [
+            "1. The gauge shows 1.8 bar.\n2. The pump weighs 1,200 kg.\n3. The tank holds 42 litres.",
+            "1) The gauge shows 1.8 bar\n2) The pump weighs 1,200 kg\n  3) The tank holds 42 litres",
+            "(1) The gauge shows 1.8 bar.\n(2) The pump weighs 1,200 kg.\n(3) The tank holds 42 litres.",
+            "1. The gauge shows 1.8 bar [S1].\n1. The pump weighs 1,200 kg [S1].\n1. The tank holds 42 litres [S1].",
+            "- The gauge shows 1.8 bar.\n- The pump weighs 1,200 kg.\n- The tank holds 42 litres.",
+            "* The gauge shows 1.8 bar\n* The pump weighs 1,200 kg\n\u{2022} The tank holds 42 litres",
+            "The gauge shows 1.8 bar\n\nThe pump weighs 1,200 kg\n\nThe tank holds 42 litres",
+            "**Gauge:** The gauge shows 1.8 bar\n**Pump:** The pump weighs 1,200 kg\n**Tank:** The tank holds 42 litres",
+            "**1. Gauge:** The gauge shows 1.8 bar.\n**2. Pump:** The pump weighs 1,200 kg.\n**3.** The tank holds 42 litres.",
+            "1. The gauge shows\n   1.8 bar.\n2. The pump weighs 1,200 kg.\n\n1. The tank holds 42 litres.",
+        ] {
+            let got = of(list);
+            assert_eq!(got.len(), 3, "{list:?} {got:?}");
+            assert!(got.iter().all(|(_, cited)| *cited), "{list:?} {got:?}");
+        }
+        // The line before a list, headings and the head of a table have no source of their own and take none away.
+        for (list, cited) in [
+            (
+                "Based on the provided passages, here are the key facts:\n1. The gauge shows 1.8 bar.\n2. The pump weighs 1,200 kg.",
+                vec![false, true, true],
+            ),
+            (
+                "### 1. Reading\nThe gauge shows 1.8 bar.\n### 2. Weight\nThe pump weighs 1,200 kg.",
+                vec![false, true, false, true],
+            ),
+            (
+                "| Part | Value |\n|---|---|\n| pump weighs | 1,200 kg |\n| tank holds | 43 litres |",
+                vec![false, true, false],
+            ),
+            ("- The gauge shows 8 bar.\n- The pump weighs 1,200 kg.", vec![false, true]),
+            ("2. Not in the sources.\n3. The pump weighs 1,200 kg.", vec![true]),
+        ] {
+            let got: Vec<bool> = of(list).into_iter().map(|(_, c)| c).collect();
+            assert_eq!(got, cited, "{list:?} {:?}", of(list));
+        }
+        // A number that is no list number is a claim and stays, and so does its missing source.
+        for claim in [
+            "43. That is what the gauge shows.",
+            "1. Mai 2027",
+            "The gauge shows\n2. Mai 2027 1.8 bar.",
+        ] {
+            let got = of(claim);
+            assert!(got.iter().all(|(_, cited)| !cited), "{got:?}");
+        }
+        assert_eq!(of("42. [S1]"), [("42.".to_string(), true)]);
+        assert_eq!(
+            clean_answer("a\nb\tc\u{1b}\n1. d\n2. e\u{200b}\n- f"),
+            "a b c 1. d 2. e f"
+        );
+    }
+
+    /// Labels of the prompt in any form take no source away, and are no names of the sources.
+    #[test]
+    fn labels_in_other_forms_are_not_compared() {
+        let shown = |text: &str| {
+            [ShownPassage {
+                label: "S1".into(),
+                id: 1,
+                source: "g.md".into(),
+                topic: "t".into(),
+                partition_root: String::new(),
+                text: text.into(),
+            }]
+        };
+        let cited = |text: &str, said: &str| attribute(&clean_lines(said), &shown(text), "")[0].cite.is_some();
+        let text = "The gauge shows 1.8 bar.";
+        for said in [
+            "The gauge shows 1.8 bar [S1, S2].",
+            "The gauge shows 1.8 bar [S1; S2]",
+            "The gauge shows 1.8 bar [s1 and s3].",
+            "The gauge shows 1.8 bar [S1][S2].",
+            "The gauge shows 1.8 bar \u{3010}S1\u{3011}.",
+            "The gauge shows 1.8 bar (S1).",
+            "According to S1, the gauge shows 1.8 bar.",
+        ] {
+            assert!(cited(text, said), "{said}");
+        }
+        // Only the labels go: other brackets stay, also with an unusual end.
+        assert_eq!(
+            split_sentences("See [a1] and [S1 now \u{3010}"),
+            ["See [a1] and [S1 now \u{3010}"]
+        );
+        // SECURITY: where the passages use such names, "S1" is one of them.
+        assert!(!cited("The valve is switched by S3.", "The valve is switched by S1."));
+        assert!(cited("The valve is switched by S1.", "The valve is switched by S1."));
+    }
+
+    /// The share of words is counted in the common spelling too, so a short true sentence keeps its source.
+    #[test]
+    fn short_sentences_keep_their_source_in_another_spelling() {
+        for (text, question, said) in [
+            ("The cache holds 64MB.", "", "The cache holds 64 MB."),
+            ("It answers in 10ms.", "", "It answers in 10 ms."),
+            ("The default has a 30-second timeout.", "", "The timeout is 30 seconds."),
+            ("The limit is 5 s.", "", "The limit is 5 seconds."),
+            ("The pump weighs 1200 kg.", "What does the pump weigh?", "1,200 kg."),
+            (
+                "The probe needs 10 milliseconds to answer a request.",
+                "How long does the probe need to answer?",
+                "10 ms [S1].",
+            ),
+            (
+                "The mode is called \"safe mode\" in the menu.",
+                "",
+                "The mode is called \"safe mode.\"",
+            ),
+        ] {
+            let shown = [ShownPassage {
+                label: "S1".into(),
+                id: 1,
+                source: "g.md".into(),
+                topic: "t".into(),
+                partition_root: String::new(),
+                text: text.into(),
+            }];
+            let got = attribute(&clean_lines(said), &shown, question);
+            assert!(
+                got.len() == 1 && got[0].cite.is_some(),
+                "{said:?} from {text:?}: {got:?}"
+            );
+        }
+    }
+
+    /// B2: only a bare refusal disappears; a claim beside the phrase is kept and marked.
+    #[test]
+    fn only_a_bare_refusal_is_dropped() {
+        let (_d, db) = db();
+        let q = "What does the remember tool accept?";
+        let said = |raw: &str| finish(prepare_ask(&db, &mem(), q, "m").unwrap(), raw);
+        for bare in [
+            "Not in the sources.",
+            "**Not in the sources.**",
+            "The answer is not in the sources.",
+            "Sorry, this information is not in the sources provided.",
+            "I'm sorry, but the answer is not in the sources.",
+            "The answer to your question is not in the sources.",
+            "The requested information is not in the sources.",
+            "There is no information on that, it is not in the sources.",
+            "Sorry, no answer: not in the sources.",
+        ] {
+            let a = said(bare);
+            assert!(a.refused && a.sentences.is_empty(), "{bare}");
+        }
+        let a = said("The remember tool accepts 9 KiB, which is not in the sources.");
+        assert_eq!((a.refused, a.sentences.len(), a.cited()), (false, 1, 0));
+        for claim in [
+            "The answer is no, not in the sources.",
+            "The answer is yes, which is not in the sources.",
+            "It is one, not in the sources.",
+        ] {
+            let a = said(claim);
+            assert_eq!((a.refused, a.sentences.len(), a.cited()), (false, 1, 0), "{claim}");
+        }
+        let a = said("The remember tool accepts 32 KiB.\nNot in the sources: the smallest size.");
+        assert_eq!((a.refused, a.sentences.len(), a.cited()), (false, 2, 1));
+        assert!(a.to_markdown().contains("the smallest size"));
     }
 
     #[test]
@@ -1058,6 +1542,129 @@ mod tests {
         assert_eq!(passage(&db, 999_999).unwrap_err(), "not_found");
     }
 
+    /// B2 of the findings of 2026-12-22: a damaged file of another topic does not refuse a picked document, while one
+    /// that may hold a part of the picked sources still does.
+    #[test]
+    fn damage_elsewhere_does_not_refuse_a_picked_document() {
+        let (d, st) = db();
+        let dir = d.0.join("s");
+        // Changes one byte of the text `word` in the partition file that holds it.
+        let damage = |word: &str| {
+            let hit = std::fs::read_dir(dir.join("parts"))
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find_map(|p| {
+                    let bytes = std::fs::read(&p).unwrap();
+                    let at = bytes.windows(word.len()).position(|w| w == word.as_bytes())?;
+                    Some((p, bytes, at))
+                });
+            let (p, mut bytes, at) = hit.expect("a partition with that word");
+            bytes[at] ^= 1;
+            std::fs::write(p, bytes).unwrap();
+        };
+        let pack = passages(
+            &st,
+            &Sources {
+                documents: vec!["pack.md".into()],
+                topics: vec![],
+            },
+        )
+        .unwrap()[0]
+            .id;
+        assert_eq!(
+            prepare_ask(&st, &mem(), "remember tool", "m")
+                .unwrap()
+                .partitions_unreadable,
+            0
+        );
+        drop(st);
+
+        damage("about rivers");
+        let st = open_store(&dir).unwrap();
+        for a in [
+            prepare_ask(&st, &mem(), "remember tool", "m").unwrap(),
+            prepare_overview(&st, &mem(), "m").unwrap(),
+        ] {
+            assert_eq!((a.shown.len(), a.partitions_unreadable), (1, 1));
+            assert_eq!(a.shown[0].source, "agent-memory.md");
+            let v = serde_json::to_value(&a).unwrap();
+            assert_eq!(v["partitions_unreadable"], 1);
+            // The text a person reads says it too, also when nothing was answered.
+            let note = "Note: 1 file of the store could not be read";
+            assert!(a.to_markdown().contains(note), "{}", a.to_markdown());
+            assert!(!prompt(&a.question, &a.shown).contains("could not be read"));
+        }
+        assert_eq!(passage(&st, pack).unwrap().source, "pack.md");
+        // SECURITY: what may be in the damaged file is an error, never "not there" (NIST SI-7).
+        assert_eq!(passage(&st, 999_999).unwrap_err(), "source_unreadable");
+        let topic = Sources {
+            documents: vec![],
+            topics: vec!["seed/a".into()],
+        };
+        let gone = Sources {
+            documents: vec!["nothing.md".into()],
+            topics: vec![],
+        };
+        let both = Sources {
+            documents: vec!["agent-memory.md".into(), "nothing.md".into()],
+            topics: vec![],
+        };
+        for s in [&topic, &gone, &both] {
+            assert_eq!(passages(&st, s).unwrap_err(), "source_unreadable", "{s:?}");
+        }
+        drop(st);
+
+        damage("remember tool");
+        let st = open_store(&dir).unwrap();
+        assert_eq!(passages(&st, &mem()).unwrap_err(), "source_unreadable");
+    }
+
+    /// Review of 2026-12-22: a second document of the same name can be in the file that is left out. The answer cannot
+    /// know that, so its text says that something may be missing.
+    #[test]
+    fn a_left_out_file_with_the_same_name_is_mentioned_in_the_text() {
+        let dir = std::env::temp_dir().join(format!("nxdb-notebook-same-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let _clean = Scratch(dir.clone());
+        let doc = |topic: &str, text: &str| serde_json::json!({"topic": topic, "shard": format!("{topic}/s0"), "text": text, "source": "README.md"});
+        let (a, b) = (
+            doc("site/a", "The blue valve opens at 3 bar."),
+            doc("site/b", "Warning: the blue valve must never open above 2 bar."),
+        );
+        std::fs::write(dir.join("c.jsonl"), format!("{a}\n{b}\n")).unwrap();
+        crate::store::build(&dir.join("c.jsonl"), &dir.join("s"), 4).unwrap();
+        let picks = Sources {
+            documents: vec!["README.md".into()],
+            topics: vec![],
+        };
+        let said = |st: &Store| {
+            ask(
+                st,
+                &picks,
+                "When does the blue valve open?",
+                &Fixed("It opens at 3 bar."),
+            )
+            .unwrap()
+        };
+        let whole = said(&open_store(&dir.join("s")).unwrap());
+        assert_eq!((whole.shown.len(), whole.partitions_unreadable), (2, 0));
+        assert!(!whole.to_markdown().contains("could not be read"));
+        for f in std::fs::read_dir(dir.join("s/parts")).unwrap().flatten() {
+            let mut bytes = std::fs::read(f.path()).unwrap();
+            if let Some(at) = bytes.windows(8).position(|w| w == b"Warning:") {
+                bytes[at] ^= 1;
+                std::fs::write(f.path(), bytes).unwrap();
+            }
+        }
+        let part = said(&open_store(&dir.join("s")).unwrap());
+        assert_eq!((part.shown.len(), part.partitions_unreadable), (1, 1));
+        assert!(part
+            .to_markdown()
+            .contains("Note: 1 file of the store could not be read"));
+    }
+
     #[test]
     fn overview_cites_and_prompt_check_halves_agree() {
         let (_d, db) = db();
@@ -1138,6 +1745,7 @@ mod tests {
             ],
             shown: Vec::new(),
             shown_digest: String::new(),
+            partitions_unreadable: 0,
             model: "m".into(),
         };
         let spoken = overview_speech_text(&ans);
@@ -1160,7 +1768,20 @@ mod tests {
         // Short text and no-overlap questions behave as before.
         assert_eq!(window("short text", "anything", 1000), "short text");
         let w2 = window(&text, "zebra", 1000);
-        assert_eq!(w2, text.chars().take(1000).collect::<String>());
+        assert!(
+            text.starts_with(&w2) && (990..=1000).contains(&w2.chars().count()),
+            "{w2}"
+        );
+        // A cut never leaves a piece of a number: "421" would look like a value the passage holds.
+        let order = format!("{}The order number is 42137 today. {filler}", "x ".repeat(478));
+        for max in 976..986 {
+            let w = window(&order, "zebra", max);
+            assert!(
+                w.ends_with("is ") || w.contains("42137"),
+                "{max}: {:?}",
+                &w[w.len() - 20..]
+            );
+        }
 
         // NXDB rule 1: a part of a hyphen or underscore word centres the window, as it ranks the passage.
         let text = format!("{filler}Bounded: per-section record counts (`MAX_RECORDS = 256`). {filler}");

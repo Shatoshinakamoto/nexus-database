@@ -153,6 +153,12 @@ fn failure_fix_verify_clears_errors_and_regression_is_caught() {
     assert!(r.regressed);
     assert_eq!(r.status, "regressed");
     assert!(r.known_fix.unwrap().contains("build-essential"));
+    // B6 of 2026-12-22: a question sees that the fix failed, not the old confidence.
+    let summary = db.lesson_get(&a.signature).unwrap().unwrap().summary.unwrap();
+    assert!(summary.contains("status regressed"), "{summary}");
+    let c = context(&db, "cargo test linker not found");
+    assert!(c.contains("status regressed") && c.contains("build-essential"), "{c}");
+    assert_eq!(lesson_passages(&dir), 1);
     let l = db
         .lesson_record_fix(&a.signature, "set CC=clang", "agent", T0 + DAY + 10)
         .unwrap();
@@ -320,6 +326,19 @@ fn mcp_write_tools_are_off_by_default_and_full_cycle_works_with_the_flag() {
         json!({"signature": sig, "fix": "read from the user config dir", "source": "person"}),
     );
     assert_eq!(body(&r)["error"], "bad_arguments");
+    // 4,096 bytes at most: text in another script would be cut in half by the store, so it is refused.
+    let r = call(
+        &on,
+        "lesson_record_fix",
+        json!({"signature": sig, "fix": "\u{436}".repeat(3_990)}),
+    );
+    assert_eq!(body(&r)["error"], "bad_arguments");
+    // So is a text that only gets too long when the store replaces the secret in it.
+    let key = ["pass", "word"].concat();
+    let long = format!("use {key}=x {} the end.", "b".repeat(4_096 - key.len() - 16));
+    assert!(long.len() <= 4_096);
+    let r = call(&on, "lesson_record_fix", json!({"signature": sig, "fix": long}));
+    assert_eq!(body(&r)["error"], "bad_arguments");
     let r = call(
         &on,
         "lesson_record_fix",
@@ -400,6 +419,224 @@ fn history_import_learns_from_failed_and_passing_runs() {
 }
 
 // ---- catdb tests/fix_ranking.rs ------------------------------------------------------------------------------
+
+/// B6 of the findings of 2026-12-22: the passage of a lesson follows its state, and further failures of a lesson that
+/// has already regressed do not write to the store.
+#[test]
+fn a_regressed_lesson_is_taught_again_once() {
+    let dir = store("reteach");
+    let mut db = open(&dir);
+    let lim = LessonLimits::default();
+    let e = "connection refused to <host>:5432";
+    let sig = db.lesson_record_failure("psql", e, "", T0, &lim).unwrap().signature;
+    db.lesson_record_fix(&sig, "start postgres first", "agent", T0 + 1)
+        .unwrap();
+    db.lesson_verify(&sig, T0 + 2).unwrap();
+    let generation = |dir: &Path| Store::open(dir, 64).unwrap().generation();
+    let verified = generation(&dir);
+    assert!(db.lesson_record_failure("psql", e, "", T0 + 3, &lim).unwrap().regressed);
+    let regressed = generation(&dir);
+    assert_ne!(verified, regressed, "the passage changes once");
+    for i in 0..5 {
+        db.lesson_record_failure("psql", e, "", T0 + 4 + i, &lim).unwrap();
+    }
+    assert_eq!(
+        generation(&dir),
+        regressed,
+        "a storm of failures writes no further passages"
+    );
+    // A new fix that works is counted from its own first success.
+    db.lesson_record_fix(&sig, "use the unix socket path", "agent", T0 + 20)
+        .unwrap();
+    let l = db.lesson_verify(&sig, T0 + 21).unwrap();
+    let summary = l.summary.unwrap();
+    assert!(
+        summary.contains("unix socket") && summary.contains("verified 1 time(s)"),
+        "{summary}"
+    );
+    assert!(!summary.contains("regressed"), "{summary}");
+    assert_eq!(lesson_passages(&dir), 1);
+}
+
+/// Review of 2026-12-22: with other fixes to show, each failure changed the summary and so the store; and the summary
+/// said "the error came back" about a fix nobody had tried.
+#[test]
+fn an_untried_fix_is_not_called_failed_and_a_storm_stays_bounded() {
+    let dir = store("reteach_more");
+    let mut db = open(&dir);
+    let lim = LessonLimits::default();
+    let e = "connection refused to <host>:5432";
+    let sig = db.lesson_record_failure("psql", e, "", T0, &lim).unwrap().signature;
+    let first = "restart the vpn client";
+    db.lesson_record_fix(&sig, first, "agent", T0 + 1).unwrap();
+    db.lesson_verify(&sig, T0 + 2).unwrap();
+    let other = "open port 5432 in the firewall";
+    db.lesson_record_fix(&sig, other, "person", T0 + 3).unwrap();
+    assert!(db.lesson_record_failure("psql", e, "", T0 + 4, &lim).unwrap().regressed);
+    let summary = db.lesson_get(&sig).unwrap().unwrap().summary.unwrap();
+    assert!(
+        summary.contains(other) && summary.contains("not tried yet: an earlier fix failed"),
+        "{summary}"
+    );
+    assert!(!summary.contains("the error came back"), "{summary}");
+    let generation = |dir: &Path| Store::open(dir, 64).unwrap().generation();
+    let regressed = generation(&dir);
+    for i in 0..40 {
+        db.lesson_record_failure("psql", e, "", T0 + 5 + i, &lim).unwrap();
+    }
+    // One forget and one teach when the other fix failed too, then nothing more.
+    assert!(generation(&dir) <= regressed + 2, "{}", generation(&dir));
+    let summary = db.lesson_get(&sig).unwrap().unwrap().summary.unwrap();
+    assert!(summary.contains("the error came back"), "{summary}");
+    assert_eq!(lesson_passages(&dir), 1);
+}
+
+/// Review of 2026-12-22: a lessons partition that cannot be edited made the whole call fail, so the failure was not
+/// counted and the fix kept its trust.
+#[test]
+fn a_failure_is_counted_when_the_store_cannot_be_edited() {
+    let dir = store("reteach_damaged");
+    let mut db = open(&dir);
+    let lim = LessonLimits::default();
+    let e = "connection refused to <host>:5432";
+    let sig = db.lesson_record_failure("psql", e, "", T0, &lim).unwrap().signature;
+    db.lesson_record_fix(&sig, "start postgres first", "agent", T0 + 1)
+        .unwrap();
+    let before = db.lesson_verify(&sig, T0 + 2).unwrap();
+    // The newest partition holds the taught summary: one changed byte in it.
+    let newest = std::fs::read_dir(dir.join("parts"))
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .max()
+        .unwrap();
+    let good = std::fs::read(&newest).unwrap();
+    let mut bad = good.clone();
+    let at = bad.windows(7).position(|w| w == b"Lesson ").unwrap();
+    bad[at] ^= 1;
+    std::fs::write(&newest, &bad).unwrap();
+    drop(db);
+    let mut db = open(&dir);
+    let out = db.lesson_record_failure("psql", e, "", T0 + 3, &lim).unwrap();
+    assert!(out.regressed && out.occurrences == 2, "{out:?}");
+    let l = db.lesson_get(&sig).unwrap().unwrap();
+    assert_eq!((l.status.as_str(), &l.summary), ("regressed", &before.summary));
+    // With the file back, the next failure corrects the taught summary.
+    std::fs::write(&newest, &good).unwrap();
+    drop(db);
+    let mut db = open(&dir);
+    db.lesson_record_failure("psql", e, "", T0 + 4, &lim).unwrap();
+    let l = db.lesson_get(&sig).unwrap().unwrap();
+    assert!(l.summary.unwrap().contains("status regressed"));
+    assert_eq!(lesson_passages(&dir), 1);
+}
+
+/// Review of 2026-12-22: a lesson forgot its old summary by its number alone. When a person had forgotten that summary
+/// and compacted the store, the number belonged to the next document they taught, and the next failure removed it.
+#[test]
+fn a_stale_passage_number_never_removes_another_document() {
+    let dir = store("reteach_stale");
+    let mut db = open(&dir);
+    let lim = LessonLimits::default();
+    let e = "connection refused to <host>:5432";
+    let sig = db.lesson_record_failure("psql", e, "", T0, &lim).unwrap().signature;
+    db.lesson_record_fix(&sig, "start postgres first", "agent", T0 + 1)
+        .unwrap();
+    db.lesson_verify(&sig, T0 + 2).unwrap();
+    drop(db);
+    // The summary is the newest document, so its number is free after the compact.
+    let mut st = Store::open(&dir, 64).unwrap();
+    let old = (0..100).rev().find(|id| st.forget(*id).is_ok()).unwrap();
+    drop(st);
+    nxdb::store::compact(&dir, false).unwrap();
+    let mut st = Store::open(&dir, 64).unwrap();
+    let mine = st
+        .teach("Base/Things/fruit", "the blue plum is a person's own note", None)
+        .unwrap();
+    assert_eq!(mine.id, old, "the test needs the same number");
+    drop(st);
+    let has_mine = |dir: &Path| all_bytes(dir).contains("blue plum");
+    assert!(has_mine(&dir) && lesson_passages(&dir) == 0);
+    let mut db = open(&dir);
+    assert!(db.lesson_record_failure("psql", e, "", T0 + 3, &lim).unwrap().regressed);
+    assert!(has_mine(&dir), "the person's document is gone");
+    assert_eq!(lesson_passages(&dir), 1);
+    // The same holds for a success and for deleting the lesson.
+    db.lesson_verify(&sig, T0 + 4).unwrap();
+    db.lesson_delete(&sig).unwrap();
+    assert!(has_mine(&dir));
+    assert_eq!(lesson_passages(&dir), 0);
+}
+
+/// Review of 2026-12-22: a fix recorded between two failures sets the lesson to `learned`, and then the taught summary
+/// was never corrected again.
+#[test]
+fn a_fix_recorded_after_a_regression_does_not_hide_the_failures() {
+    let dir = store("reteach_learned");
+    let mut db = open(&dir);
+    let lim = LessonLimits::default();
+    let e = "connection refused to <host>:5432";
+    let sig = db.lesson_record_failure("psql", e, "", T0, &lim).unwrap().signature;
+    db.lesson_record_fix(&sig, "start postgres first", "agent", T0 + 1)
+        .unwrap();
+    db.lesson_verify(&sig, T0 + 2).unwrap();
+    db.lesson_record_failure("psql", e, "", T0 + 3, &lim).unwrap();
+    let l = db
+        .lesson_record_fix(&sig, "raise the timeout", "agent", T0 + 4)
+        .unwrap();
+    assert_eq!(
+        (l.status.as_str(), l.fix.as_deref()),
+        ("learned", Some("raise the timeout"))
+    );
+    let generation = |dir: &Path| Store::open(dir, 64).unwrap().generation();
+    let before = generation(&dir);
+    for i in 0..30 {
+        db.lesson_record_failure("psql", e, "", T0 + 5 + i, &lim).unwrap();
+    }
+    let summary = db.lesson_get(&sig).unwrap().unwrap().summary.unwrap();
+    assert!(
+        summary.contains("the error came back") && !summary.contains("not tried yet"),
+        "{summary}"
+    );
+    assert!(generation(&dir) <= before + 4, "{} {before}", generation(&dir));
+    assert_eq!(lesson_passages(&dir), 1);
+}
+
+/// Review of 2026-12-22: in a full memory, a summary that could not be forgotten stopped every new failure.
+#[test]
+fn a_full_memory_records_new_failures_when_the_store_cannot_be_edited() {
+    let dir = store("evict_damaged");
+    let mut db = open(&dir);
+    let lim = LessonLimits {
+        max_lessons: 2,
+        ..LessonLimits::default()
+    };
+    let e = "connection refused to <host>:5432";
+    let sig = db.lesson_record_failure("psql", e, "", T0, &lim).unwrap().signature;
+    db.lesson_record_fix(&sig, "start postgres first", "agent", T0 + 1)
+        .unwrap();
+    db.lesson_verify(&sig, T0 + 2).unwrap();
+    let newest = std::fs::read_dir(dir.join("parts"))
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .max()
+        .unwrap();
+    let mut bad = std::fs::read(&newest).unwrap();
+    let at = bad.windows(7).position(|w| w == b"Lesson ").unwrap();
+    bad[at] ^= 1;
+    std::fs::write(&newest, &bad).unwrap();
+    drop(db);
+    let mut db = open(&dir);
+    // Each new error takes the place of the one before it; the lesson with the summary stays.
+    for (i, tool) in ["curl", "tar", "make"].iter().enumerate() {
+        let out = db
+            .lesson_record_failure(tool, "no such file", "", T0 + 3 + i as i64, &lim)
+            .unwrap();
+        assert_eq!(out.occurrences, 1);
+        assert!(db.lesson_get(&out.signature).unwrap().is_some());
+    }
+    assert!(db.lesson_get(&sig).unwrap().is_some());
+    assert_eq!(db.lessons_stats().lessons, 2);
+}
 
 #[test]
 fn failed_fix_loses_to_a_new_candidate_and_success_keeps_it() {

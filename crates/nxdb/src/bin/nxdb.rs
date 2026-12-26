@@ -996,10 +996,17 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             print(&plan).map_err(rt)
         }
         Some("bound") => {
-            let bpp = num::<f64>(args, "--bpp").map_err(|e| usage(&e))?.unwrap_or(0.5625);
+            let bpp = num::<f64>(args, "--bpp").map_err(|e| usage(&e))?;
             let m = flag(args, "--model").ok_or_else(|| usage("bound needs --model"))?;
-            let model = match feasibility::model_preset(m, bpp) {
+            let model = match feasibility::model_preset(m, bpp.unwrap_or(0.5625)) {
                 Some(x) => x,
+                // A model file holds its own bytes_per_param; a --bpp beside it changed nothing, without a word.
+                None if bpp.is_some() => {
+                    return Err(usage(
+                        "--bpp works only with the built-in models deepseek-v3 and twil-8b; for a model file change \
+                         bytes_per_param in the file and leave --bpp out",
+                    ))
+                }
                 None => serde_json::from_str(&read_json_file(m).map_err(rt)?)
                     .map_err(|e| rt(format!("invalid model: {e}")))?,
             };
@@ -3268,6 +3275,21 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 }
                 None => Vec::new(),
             };
+            // A folder without a usable store would answer every question with an error: say so now (CWE-636). A
+            // tenant's damaged store must not stop the others, so it only gives a warning. With tenants, packs, records
+            // or lists to serve, the server's own folder may be without a store.
+            let other = !tenants.is_empty()
+                || ["--packs", "--embodied", "--receipt-log-key", "--revocations-key"]
+                    .iter()
+                    .any(|o| args.iter().any(|a| a == o));
+            if let Some(w) = serve::check_root(root, other).map_err(rt)? {
+                eprintln!("nxdb serve: warning: {w}");
+            }
+            for t in &tenants {
+                if let Some(w) = serve::check_root(&t.root, true).unwrap_or_else(Some) {
+                    eprintln!("nxdb serve: warning: tenant {}: {w}", t.name);
+                }
+            }
             let cfg = serve::ServeConfig {
                 root: root.to_path_buf(),
                 tokens,
@@ -3756,10 +3778,17 @@ fn run_notebook(args: &[String]) -> Result<(), (u8, String)> {
         Some(q) => notebook::prepare_ask(&st, &sources, q, model),
         None => notebook::prepare_overview(&st, &sources, model),
     }
-    .map_err(rt)?;
+    .map_err(|e| match e.as_str() {
+        // The code stays first, for programs; the rest says what a person can do about it.
+        "source_unreadable" => rt(format!(
+            "{e}: a file that may hold a part of the picked sources is damaged or archived; check the files with \
+             `nxdb verify {dir}/parts/FILE`, list archived ones with `nxdb store tiers {dir} status`, or pick other sources"
+        )),
+        _ => rt(e),
+    })?;
     if sub == Some("prompt") {
         let text = notebook::prompt(&prepared.question, &prepared.shown);
-        return print(&serde_json::json!({
+        let mut v = serde_json::json!({
             "format": "nxdb-notebook-prompt-v1",
             "question": prepared.question,
             // Nothing shown: answer "Not in the sources." without asking a model.
@@ -3767,8 +3796,12 @@ fn run_notebook(args: &[String]) -> Result<(), (u8, String)> {
             "shown": prepared.shown,
             "shown_digest": prepared.shown_digest,
             "prompt": text,
-        }))
-        .map_err(rt);
+        });
+        // As in the answer of `check`: only named when some file was left out.
+        if prepared.partitions_unreadable > 0 {
+            v["partitions_unreadable"] = prepared.partitions_unreadable.into();
+        }
+        return print(&v).map_err(rt);
     }
     let src = answer_src.ok_or((2u8, "notebook check needs --answer-file FILE (or -)".to_string()))?;
     if let Some(want) = flag(args, "--expect") {

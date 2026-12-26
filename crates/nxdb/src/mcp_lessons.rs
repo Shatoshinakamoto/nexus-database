@@ -29,7 +29,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Map, Value};
 
 use crate::compose::{self, ComposeCfg};
-use crate::lessons::{LessonError, LessonLimits, Lessons, STATUSES};
+use crate::lessons::{scrub, LessonError, LessonLimits, Lessons, MAX_FIX_BYTES, STATUSES};
 use crate::mcp::McpError;
 use crate::store::Store;
 
@@ -92,8 +92,9 @@ pub(crate) fn defs() -> Vec<LessonToolDef> {
           schema(json!({"tool": tool, "error": {"type": "string", "maxLength": 16384},
                         "context": {"type": "string", "maxLength": 4096}}), &["tool", "error"])),
         d("lesson_record_fix", true,
-          "Record what fixed a failure (by signature). It stays unverified until lesson_verify.",
-          schema(json!({"signature": sig, "fix": {"type": "string", "maxLength": 4096}}), &["signature", "fix"])),
+          "Record what fixed a failure (by signature, at most 4,096 bytes). It stays unverified until lesson_verify.",
+          schema(json!({"signature": sig, "fix": {"type": "string", "maxLength": MAX_FIX_BYTES}}),
+                 &["signature", "fix"])),
         d("lesson_verify", true,
           "Call after the same kind of call succeeded with the fix. The lesson is summarized, taught to the store \
            and its stored errors are cleared.",
@@ -199,6 +200,8 @@ impl LessonTools {
                 Ok(json!({"lessons": enc(serde_json::to_value(v))?}))
             }
             "lessons_context" => {
+                // The store may have changed since: through this server's store tools or by another program.
+                l.refresh_store().map_err(code)?;
                 let st = l.store().ok_or(McpError("lessons_unavailable"))?;
                 let cfg = ComposeCfg {
                     budget_tokens: args.get("budget").and_then(Value::as_u64).unwrap_or(1024) as usize,
@@ -222,10 +225,18 @@ impl LessonTools {
                 .map_err(code)?,
             )),
             // SECURITY: the source is fixed to `agent` (low confidence); a model cannot claim to be the person.
-            "lesson_record_fix" => enc(serde_json::to_value(
-                l.lesson_record_fix(s("signature").unwrap_or(""), s("fix").unwrap_or(""), "agent", now())
-                    .map_err(code)?,
-            )),
+            "lesson_record_fix" => {
+                let fix = s("fix").unwrap_or("");
+                // The schema counts characters, the store bytes, and it cuts the text after secrets were replaced, which
+                // can make it longer. A fix that would be cut is refused: half a fix is worse than none.
+                if fix.len().max(scrub(fix).len()) > MAX_FIX_BYTES {
+                    return Err(McpError("bad_arguments"));
+                }
+                enc(serde_json::to_value(
+                    l.lesson_record_fix(s("signature").unwrap_or(""), fix, "agent", now())
+                        .map_err(code)?,
+                ))
+            }
             "lesson_verify" => enc(serde_json::to_value(
                 l.lesson_verify(s("signature").unwrap_or(""), now()).map_err(code)?,
             )),
