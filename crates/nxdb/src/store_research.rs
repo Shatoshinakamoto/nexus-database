@@ -246,7 +246,9 @@ fn opens_nothing(name: &str, value: &str) -> bool {
 /// Security: CWE-522, CWE-598. Returns the NAME, never the value, so the answer can be shown and logged (CWE-532).
 /// Best effort: a secret in the path, under an ordinary name, or inside another link that is itself a value is not
 /// seen.
-pub(crate) fn link_secret(link: &str) -> Option<&str> {
+///
+/// Public so that a program which notes links outside a store (nexus-engine's site learner) refuses the same ones.
+pub fn link_secret(link: &str) -> Option<&str> {
     // The host part follows `scheme://`, or `//` alone at the start of the link.
     for (at, _) in link.match_indices("//") {
         if at != 0 && !link[..at].ends_with(':') {

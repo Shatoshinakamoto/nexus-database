@@ -86,6 +86,9 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - **`nxdb body skill runs`** lists the skill runs that were cut, and **`nxdb body skill step-done`** lets the person say that the step a run
   waits at was done. It is needed for a step that sends, pays or deletes and does not change the screen: `skill_resume` asks a person about it,
   and there was no way to answer. In Rust: `Body::skill_step_done`. There is no tool for agents.
+- Rust programs that keep links and document numbers beside a store can call the store's own two checks: `store::link_secret` names the
+  part of a link that lets its holder in, and `EditStore::forget_from` / `Store::forget_from` forget a document only when it came from the
+  named source. Both are held by `tests/shared_checks.rs`.
 - A page for engram tables, which had commands and no page ([features/engram-table.md](features/engram-table.md), plan row
   NXDB-103). `nxdb snapshot serve` sends the seconds to wait (`Retry-After`) with 429 and 503 `busy`.
 

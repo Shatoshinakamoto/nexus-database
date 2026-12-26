@@ -3025,7 +3025,7 @@ impl Store {
     /// CWE-639).
     ///
     /// Errors: as for [`Store::forget`]; "no document with id ..." when it has another source.
-    pub(crate) fn forget_from(&mut self, id: u64, source: Option<&str>) -> Result<EditReport, String> {
+    pub fn forget_from(&mut self, id: u64, source: Option<&str>) -> Result<EditReport, String> {
         let t0 = Instant::now();
         let _lock = self.begin_edit()?;
         // NXDB-38b: an edit-only handle reads the topic counts now (the forget checks the words against them).
@@ -3180,8 +3180,8 @@ impl EditStore {
         self.st.forget(id)
     }
 
-    /// [`Store::forget_from`].
-    pub(crate) fn forget_from(&mut self, id: u64, source: Option<&str>) -> Result<EditReport, String> {
+    /// [`Store::forget_from`]: for a program that forgets its own documents by a number it noted earlier.
+    pub fn forget_from(&mut self, id: u64, source: Option<&str>) -> Result<EditReport, String> {
         self.st.forget_from(id, source)
     }
 
