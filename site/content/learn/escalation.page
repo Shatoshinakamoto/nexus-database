@@ -28,7 +28,8 @@ separate program `nexus-runtime` writes such files, and so can a script of your 
 ```
 
 `probs` are the chances and must add up to 1. `logprobs` are their natural logarithms. `answer` is the right option, if
-you know it. `kind` is `choice`, `score` or `yes_no`.
+you know it. `kind` is `choice`, `score` or `yes_no`. A line whose numbers cannot be true, such as a chance of 5, is
+never used and counted under `invalid_records`.
 
 ## Try it
 
@@ -102,8 +103,9 @@ one.
 
 :::secure How it is kept safe
 - For a model or kind without a stored temperature, `nxdb escalate decide` writes `error` in place of a step for that
-  decision. The command itself still ends normally, so let your program look for `error`. `--raw` uses the model's own
-  number, and only when you ask for it.
+  decision. It does the same when the numbers of a decision cannot be true (CWE-20). The other decisions still get their
+  step, and the command ends with exit code 1, also when a line could not be read at all.
+- `--raw` uses the model's own number, and only when you ask for it.
 - With `--attempt 1` the answer is never `escalate`, so a request cannot go round in circles (CWE-835). The program does
   not remember requests: your own program must give `--attempt 1` for the second answer.
 - `temps.json` is written to a new file first and then renamed (CWE-367). On Linux only you can read it. Temperatures

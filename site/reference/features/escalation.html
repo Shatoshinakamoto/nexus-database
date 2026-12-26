@@ -58,7 +58,8 @@ kept at &quot;&gt;= 0.9&quot; are right about 90 % of the time instead of 86 %).
 <li><code>nxdb escalate fit</code> fits one temperature per (model, kind) by negative log-likelihood on answered decisions
 (at least 20) and stores it in an <code>nxdb-temperatures-v1</code> file (<a href="../files/nxdb-temperatures.html">format</a>).</li>
 <li><code>nxdb escalate decide</code> applies the policy to decision records: per record <code>chosen</code>, <code>confidence</code>, <code>temperature</code>
-and <code>step</code> (<code>accept</code>, <code>escalate</code>, <code>uncertain</code>). <code>--attempt 1</code> marks answers that already came from the escalated
+and <code>step</code> (<code>accept</code>, <code>escalate</code>, <code>uncertain</code>). A record whose numbers cannot be true gets <code>{id, kind, error}</code> and no
+step, so a caller sees that this question was not decided. <code>--attempt 1</code> marks answers that already came from the escalated
 model, so they can only be accepted or marked uncertain.</li>
 <li><code>nxdb escalate eval</code> measures the policy: per kind a temperature is fitted on the first half, the second halves
 are pooled, and escalation precision / recall / kept accuracy are reported at fixed rates and thresholds, raw vs
@@ -104,6 +105,11 @@ tempered, with a paired-bootstrap interval for the difference.</li>
 <td>Log injection through model names</td>
 <td>names allow-listed <code>[A-Za-z0-9._:/-]</code>, 1..128; output is JSON-escaped</td>
 <td>CWE-117</td>
+</tr>
+<tr>
+<td>Impossible numbers in a decision record (a probability of 5, a sum that is not 1, an option that does not exist) read as &quot;confident&quot;</td>
+<td>the record is never used: <code>fit</code> and <code>eval</code> leave it out, <code>decide</code> answers with an error for it, and all three count it in <code>invalid_records</code> (<code>decision::is_valid</code>)</td>
+<td>CWE-20, CWE-754, NIST SI-10</td>
 </tr>
 <tr>
 <td>Decision files</td>

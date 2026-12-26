@@ -86,7 +86,8 @@ nxdb <span class="hljs-built_in">cat</span> recipes.nxdbp notes/bread --offset 4
 <p><code>ok</code> means that every block fits its hash. The two other lines say what that does not tell: who made the file. For that
 you need <a href="integrity-and-signatures.html">a signature</a>.</p>
 <p>We changed one character of the text inside the file and asked again. Both <code>nxdb verify</code> and <code>nxdb cat</code> refused:</p>
-<div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: integrity check failed: segment chunk 0 does not match its hash</code></pre></div>
+<div class="code" data-lang="text" data-title="answer to verify"><div class="code-title">answer to verify</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: integrity check failed: segment chunk 0 does not match its hash</code></pre></div>
+<p><code>cat</code> says the same and adds <code>the output up to here is not the whole segment</code>.</p>
 <h2 id="what-is-in-the-file">What is in the file</h2>
 <figure class="diagram"><a class="only-dark" href="../diagrams/5385f94a51362358-dark.svg" title="Open the diagram at full size"><img src="../diagrams/5385f94a51362358-dark.svg" alt="A partition file from start to end: a short header, a list of the segments, then the segments cut into blocks. Each block has a hash, the hashes of a segment give one root for the segment, and the segments together give one root for the file." loading="lazy"></a><a class="only-light" href="../diagrams/5385f94a51362358-light.svg" title="Open the diagram at full size"><img src="../diagrams/5385f94a51362358-light.svg" alt="A partition file from start to end: a short header, a list of the segments, then the segments cut into blocks. Each block has a hash, the hashes of a segment give one root for the segment, and the segments together give one root for the file." loading="lazy"></a></figure>
 <ul>
@@ -123,9 +124,11 @@ running, such as the <a href="../api/mcp.html">tool server for agents</a> with <
 word search: <code>nxdb store query</code>, and the tool <code>nxdb_store_query</code> of the tool server. <code>nxdb compose</code> reads its files
 without it. If several questions want the same file at the same moment, one reads it and the others wait. When the cache
 is full, a new file is kept only if it is asked for more often than the one it would push out.</p>
+<p>The cache keeps the first 200 characters of each text, because the answer shows them. If the words you asked for stand
+further back, the program opens the file once more to show that place, so such a question gains less.</p>
 <div class="table-wrap"><table><thead><tr><th>4 agents asking 240,942 texts</th><th>Questions per second</th><th>Study</th></tr></thead><tbody><tr><td>Exact words, no cache</td><td>1,053</td><td><a href="../reference/research/nxdb18-partition-cache.html">research/nxdb18-partition-cache</a></td></tr><tr><td>Exact words, 64 MiB cache</td><td>3,190</td><td><a href="../reference/research/nxdb18-partition-cache.html">research/nxdb18-partition-cache</a></td></tr><tr><td>Broad topics, no cache</td><td>8.9</td><td><a href="../reference/research/nxdb18-partition-cache.html">research/nxdb18-partition-cache</a></td></tr><tr><td>Broad topics, 64 MiB cache</td><td>14.8</td><td><a href="../reference/research/nxdb18-partition-cache.html">research/nxdb18-partition-cache</a></td></tr><tr><td>Broad topics, 64 MiB, first version of the cache</td><td>6.7, slower than no cache; the rule for a full cache fixed it</td><td><a href="../reference/research/nxdb18-partition-cache.html">research/nxdb18-partition-cache</a></td></tr></tbody></table></div>
 <p>These runs used a Linux computer with 4 cores, and the files were already in memory. The gain is saved computing, not a
-faster drive.</p>
+faster drive. They were made before the program opened a file again for words that stand further back.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -173,7 +176,8 @@ faster drive.</p>
 <li>A block is compared with its hash before it is handed out (NIST SI-7).</li>
 <li>A new file is written under another name, synced to the drive and only then given its real name. <code>nxdb pack</code> and
 <code>nxdb cat --out</code> refuse a name that is already taken.</li>
-<li>Only checked files enter the cache, and nobody can change them there.</li>
+<li>Only checked files enter the cache, and nobody can change them there. When another program changes the store, a running
+tool server empties its cache, so a forgotten text is not answered from it.</li>
 </ul>
 </div></aside>
 <aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
@@ -181,8 +185,9 @@ faster drive.</p>
 <li>A hash shows that content changed. It does not show who made the file, and a person who changes a file can also compute
 new hashes. <code>nxdb verify</code> says so in its answer.</li>
 <li>The check covers the list and every block. The empty space between segments is never read and not checked.</li>
-<li><code>nxdb cat</code> checks block by block. If a later block is damaged, it ends with an error, but the good ones before it were
-already written. With <code>--out</code>, delete that unfinished file.</li>
+<li><code>nxdb cat</code> checks block by block. If a later block is damaged, it ends with an error, but the good ones before it are
+already on the screen or in the next program. With <code>--out</code> this cannot happen: the new file appears only when every
+block that was asked for passed its check.</li>
 <li>Nothing is encrypted. Anyone who can open the file can read it.</li>
 <li>The cache counts the text it holds, not every byte of memory around it. <code>nxdb serve</code> has no such option.</li>
 </ul>

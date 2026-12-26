@@ -70,7 +70,10 @@ names the tools; it does not run them or talk to a model. Your own program passe
 | `lean` | Tools with at least half of the best score | 3 to 12 |
 | `all` | Every tool, to compare with | no choice made |
 
-A last limit of 64 tools applies in every mode. `--max-tools` changes it, and `--max-tools 0` turns it off.
+Tools with the same score as the last one that fits stay as well, so it can be more than 40 or 12.
+
+A last limit of 64 tools applies in every mode. `--max-tools` changes it, and `--max-tools 0` turns it off. When this
+limit leaves tools out, the answer says `"capped": true` and `"all_kept": false`, so your program can notice it.
 
 | Part | State | How to use it |
 |---|---|---|
@@ -110,8 +113,8 @@ All tools | 120.0 | 8,973 tokens for each request || | all (baseline) | 79/79 | 
 :::honest What goes wrong
 - **It compares words, not meaning.** With `lean`, "Write to Anna that the train is late" kept `calendar_add`,
   `train_times` and `shopping_add`. The tool that sends the email was missing. `recall` kept it.
-- **With more than 64 tools the right one can be missing.** If no word fits, you get the first 64 of your list. Put the
-  important ones first, or use `--max-tools 0`.
+- **With more than 64 tools the right one can be missing.** If no word fits, you get the first 64 of your list, and
+  `capped` is true in the answer. Put the important ones first, or use `--max-tools 0`.
 - The table of actions and the word endings are English.
 - With few tools there is little to gain: of the ten above, `recall` dropped only two.
 - The made-up list was tidy. Real lists are vaguer, so expect less.

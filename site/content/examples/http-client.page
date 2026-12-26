@@ -45,8 +45,8 @@ export NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
 nxdb serve notes
 ```
 
-If it ends at once with `Address already in use`, another program has this port. Then add `--addr 127.0.0.1:8788` here
-and `--url http://127.0.0.1:8788` below.
+If it ends at once with `is not a store`, you are in another folder. If it says `Address already in use`, another program
+has this port. Then add `--addr 127.0.0.1:8788` here and `--url http://127.0.0.1:8788` below.
 
 Open a second window and ask. Both windows need the same token:
 
@@ -84,6 +84,7 @@ exit code 1.
 | Gave `--url http://localhost:8787` | `plain http is only for 127.0.0.1; use https` |
 | Gave `--url "https://my server"`, with a space | `the address is not valid` |
 | Asked a test server that sends one byte every half second | `no full answer from 127.0.0.1 port 19202 in time` |
+| Took the file `router.nxdbp` out of the store while the server ran | `the server is busy or cannot read its store (status 503)` |
 | Asked a test server that sends 3 MB | `the answer is too large` |
 
 ## Over https
@@ -134,8 +135,8 @@ instructions to follow.
 - It cannot teach or forget. `nxdb serve` has no address for that.
 - It does not try again by itself. The server allows 120 questions a minute with the main token and 600 with the reader
   token, and answers with status 429 above that.
-- After `nxdb store teach` or `forget`, run `nxdb store compact notes` or start the server again, so that it answers from
-  the new state.
+- It keeps nothing. After `nxdb store teach` or `forget`, the next answer of the server comes from the new state, but an
+  answer that you saved before does not change.
 :::
 
 ## Next

@@ -177,6 +177,7 @@ part of it.</p>
 <div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
   <span class="hljs-attr">&quot;format&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;nxdb-embodied-v12&quot;</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;records&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;head&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;630a79d72b172677656520ef440f38756d7f4eebbb4c7499587ab8d92133fa76&quot;</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;checkpoint_matches&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;torn_tail&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span>
 <span class="hljs-punctuation">}</span></code></pre></div>
@@ -184,6 +185,11 @@ part of it.</p>
 lines stay. That is the only repair of the journal the program makes. If a finished line or the checkpoint was
 changed, <code>verify</code> stops with a message such as <code>journal record 1 does not match its hash</code>, and a part that needs the
 damaged piece refuses to answer. Then you need a copy. Any backup tool can copy the folder while nothing writes to it.</p>
+<p>If the newest lines are cut off and no summary holds them yet, the journal just looks shorter. To notice that as well,
+note the <code>head</code>, the hash of the newest line, on another computer. Later, give it to the check:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body verify my-agent --<span class="hljs-built_in">head</span> 630a79d72b172677656520ef440f38756d7f4eebbb4c7499587ab8d92133fa76</code></pre></div>
+<p><code>&quot;head_found&quot;: true</code> means that the line you noted is still there. If it is gone, the answer is <code>false</code> and the command
+ends with exit code 1. Your own <code>head</code> looks different from ours, because the time is part of it.</p>
 <p>Use the same or a newer <code>nxdb</code> for a body that a newer one has written. An older program does not open what it does not
 know, and it may call a healthy body damaged. A body can carry a list of the features a program must know. <code>nxdb</code> reads
 this list when it opens the body and names the first feature that it lacks. So far no command writes an entry into it.</p>
@@ -223,18 +229,19 @@ sets an access list for the owner; that was not tried for this page.</li>
 <li>Names on screens are hashed and typed text is not stored. A line holds at most 32 KiB, so a runaway program cannot
 write one huge record (CWE-400).</li>
 <li>One program writes at a time. A second one waits five seconds and then gives up with
-<code>another process is writing this body</code>. Readers do not have to wait.</li>
+<code>another process is writing this body</code>. Readers do not have to wait. An MCP server with <code>--allow-write</code> takes its turn
+only while a tool runs, so your own commands and a second server can write in between.</li>
 </ul>
 </div></aside>
 <aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
 <ul>
 <li>The hashes show damage and careless edits. They use no secret key, so someone who can write to the folder could
-build a new, valid journal. If the newest whole lines are lost before a fold, the journal just looks shorter, and
-<code>verify</code> cannot tell. Keep copies elsewhere.</li>
+build a new, valid journal. A <code>head</code> that you noted on another computer shows that, and a cut end too. It says nothing
+about lines written after you noted it. After a <code>trim</code>, note a new one, because the old lines are gone.</li>
 <li>Only values in the vault are encrypted. Task titles, results, file names, links and the names of clicked buttons are
 plain text in the journal.</li>
-<li>While an MCP server runs with <code>--allow-write</code>, it is the one writer. Commands that change the body fail until it
-stops.</li>
+<li>An MCP server that was started with an older <code>nxdb</code> may keep the body to itself until it ends, and your commands then
+fail. Restart it after an update.</li>
 <li>It does not decide anything. The parts give an agent facts and advice; whether it listens is up to the program
 around the model.</li>
 </ul>

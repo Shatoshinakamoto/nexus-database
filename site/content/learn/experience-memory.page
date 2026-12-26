@@ -83,8 +83,13 @@ flowchart LR
    to the store under the topic `lessons/npm`, and deletes the stored error texts. One of them stays in the summary as
    an example.
 4. **In answers.** Because the summary is in the store, `nxdb compose` finds it like any other text. A question such
-   as "npm Cannot find module what to do" brings up the fix. The summary is written at `verify`; `nxdb lessons lookup`
-   shows how much a lesson is trusted now.
+   as "npm Cannot find module what to do" brings up the fix. When the error comes back after `verify`, the program
+   writes the summary anew at once, with the lower confidence and the words `status regressed: the error came back`. So an
+   answer does not go on praising a fix that failed. `nxdb lessons lookup` also shows a fix that you have just written
+   down and nobody has tried yet.
+
+```gen consts names=MAX_ERROR_BYTES,MAX_FIX_BYTES,MAX_FIXES_PER_LESSON file=crates/nxdb/src/lessons.rs
+```
 
 ## How a lesson earns trust, and loses it
 
@@ -133,8 +138,9 @@ These errors were made for the test. How often a fix helps with real errors was 
   `password: <redacted>` (CWE-532). This works from a list of known patterns, so an unusual one can slip through.
 - A fix is only text. The program never runs it, and an agent is told to check it first (OWASP LLM01).
 - Agents can write only with `--allow-write` (OWASP LLM06).
-- Long texts are cut, and there are limits for texts for each lesson and in all, so a flood of errors cannot fill the
-  drive (CWE-400).
+- Long error texts are cut, and there are limits for texts for each lesson and in all, so a flood of errors cannot fill
+  the drive (CWE-400). A fix that is too long is refused and not cut, because its last step may be the one that makes it
+  safe. The command says `text_too_long`, the tool for agents `bad_arguments`.
 - Every line in the lesson files carries a hash. A changed file is refused (CWE-345).
 :::
 

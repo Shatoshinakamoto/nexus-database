@@ -89,12 +89,23 @@ nxdb store build corpus.jsonl counted --wear-ledger wear.json
 nxdb wear status wear.json .
 ```
 
-Afterwards the status shows `"operator": 172223` under `used_today`: the bytes of the new store. Step by step:
+Afterwards the status shows `"operator": 172223` under `used_today`: the bytes of the new store. Later changes to the
+store take the same ledger. `filter.txt` holds one sentence, `Clean the filter once a month.`:
+
+```sh
+nxdb store teach counted --leaf home/kitchen/coffee --file filter.txt --wear-ledger wear.json
+```
+
+That one sentence added about 30 kB, because the file of its topic is written again as a whole, with its search data
+and its hashes, and the logs of the store are written too. Teaching the same sentence once more adds nothing.
+
+What happens in each of these jobs:
 
 1. Before the job writes, the program looks up the drive and notes the planned bytes.
 2. The job runs.
 3. The plan is replaced by the bytes that were really written. If the job breaks off, the planned bytes stay noted, so
-   the ledger counts too much rather than too little.
+   the ledger counts too much rather than too little. This is also so for a mistake: `forget` with a number that does
+   not exist noted about 2 MB here.
 
 The day starts at midnight UTC. The ledger keeps the last 31 days.
 
@@ -121,19 +132,21 @@ no budget it could keep to. The difference between warning and refusing is meant
 | You start it with `--enforce-wear` | It is refused before it writes |
 | A store moves files between drives (`nxdb store tiers`) | Each move that does not fit is refused; the files stay where they are |
 
-If a move you asked for with `nxdb store tiers notes move` is refused, the command ends with exit code 1. So a script
-that goes on to delete something can stop. `apply` moves by the store's own rules. It ends with 0 and tries again the
-next time you run it. In the ledger, these moves are counted under `background`, jobs you start by hand under `operator`.
+If even one move is refused, the command ends with exit code 1, and the other moves are done all the same. So a script
+that goes on to delete something can stop. This is so for `move`, where you name the files, and for `apply`, which moves
+by the store's own rules and tries the refused moves again the next time you run it. In the ledger, these moves are
+counted under `background`, jobs you start by hand under `operator`.
 
 ## Which commands take the ledger
 
 | Command | Ledger |
 |---|---|
 | `nxdb pack`, `nxdb store build`, `nxdb store slice` | `--wear-ledger`, and `--enforce-wear` if you want |
+| `nxdb store` with `teach`, `forget`, `import`, `research-remember` or `compact` | the same |
 | `nxdb gguf import`, `nxdb gguf export`, `nxdb model import`, `nxdb model export` | the same |
 | `nxdb convert import`, `nxdb convert export` | the same |
 | `nxdb probe-write` | the same |
-| `nxdb store tiers` with `apply` or `move` | `--wear-ledger` is required, unless you use `--dry-run` |
+| `nxdb store tiers` with `apply` or `move` | `--wear-ledger` is required, unless you use `--dry-run`. `--enforce-wear` is not needed and not accepted: these moves always keep to the budget |
 | `nxdb store tiers` with `attach` | `--wear-ledger` if you want |
 
 ## Limits of the ledger
@@ -151,13 +164,14 @@ next time you run it. In the ledger, these moves are counted under `background`,
 
 :::honest What it does not do
 - It counts only jobs that got `--wear-ledger`. Other programs, and `nxdb` jobs without it, are not in the ledger.
-- What `nxdb store teach`, `forget`, `import`, `research-remember` and `compact` write is not counted. The help text names
-  the ledger for them too, but with it they stop without a change. For now, use it with the commands in the table above.
+- Commands that are not in the table above take no ledger. So it does not count what `nxdb serve` or an assistant through
+  `nxdb mcp` teaches the store, nor what `nxdb snapshot create` or `nxdb roles import` write.
 - It is a limit you set for yourself, not protection against someone else. Whoever can edit the ledger can change it.
 - It counts the bytes that `nxdb` hands to the computer. The file system and the drive write some more by themselves, so
   the real wear is higher. The small share leaves room for that.
 - The ratings are guesses until you enter those of your drive.
-- On Windows the status does not show what other programs wrote.
+- On Windows the status does not show what other programs wrote. The ledger with `teach`, `forget`, `import`,
+  `research-remember` and `compact` was not tried there.
 - Do not share one ledger between two computers. The lock works on one computer only.
 :::
 

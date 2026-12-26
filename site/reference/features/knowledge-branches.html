@@ -80,8 +80,12 @@ STUB). Code: <code>crates/nxdb/src/knowledge_branch.rs</code>; command: <a href=
 (<code>&quot;&lt;topic&gt;#&lt;doc id&gt;&quot;</code> -&gt; text digest). A partition that fails its check refuses the snapshot.</li>
 <li><strong>Three-way merge:</strong> the merge base is the common ancestor nearest to both heads. Per key: a side that did not
 change it takes the other side's version (including a delete); identical changes are kept; different changes are
-conflicts. With <code>--strategy fail</code> (default) a conflict refuses the merge and writes nothing; <code>ours</code> / <code>theirs</code>
-resolve it. A fast-forward moves the ref; merging an ancestor reports <code>up_to_date</code>.</li>
+conflicts. Two keys that no store can hold together are conflicts too: one document number in two topics, or the same
+text under two numbers of one topic. That is normal when both sides taught something new, because <code>store teach</code> takes
+the next free number on each side. With <code>--strategy fail</code> (default) a conflict refuses the merge and writes nothing;
+<code>ours</code> / <code>theirs</code> resolve it: of such a pair the key of the other side is dropped, or goes back to the text it had. A document
+that one side only moved to another topic or number keeps its old key when its new one loses, so a merge never drops a text
+that no side deleted. A fast-forward moves the ref; merging an ancestor reports <code>up_to_date</code>.</li>
 <li><strong>Ancestry proof:</strong> a commit id hashes its parents' ids, so one id pins the whole history; <code>verify</code> re-checks it.</li>
 </ul>
 <h2 id="how-it-is-secure">How it is secure</h2>
@@ -191,6 +195,18 @@ snapshot of the applied store with <code>nxdb snapshot create --key-dir DIR</cod
 <tr>
 <td><code>nothing changed</code></td>
 <td>the commit would not change the catalog</td>
+</tr>
+<tr>
+<td><code>N conflicting keys; nothing merged</code></td>
+<td><code>conflicts</code> lists them. Keep one side with <code>--strategy ours</code> or <code>theirs</code>. To keep both of two new documents with the same number: forget one in its store, teach it again with another <code>--id</code>, take a new snapshot of that store, merge again</td>
+</tr>
+<tr>
+<td><code>two catalog keys use id N</code> or <code>would hold the same text twice</code> on apply</td>
+<td>a catalog merged before 2026-12-26 or written by hand; remove one of the two keys with <code>nxdb branch commit REPO BRANCH --delete KEY</code>. Keys like <code>notes#5</code> made by hand with <code>commit --put</code> count as document 5 of topic <code>notes</code></td>
+</tr>
+<tr>
+<td><code>no source store holds the text of KEY</code> on apply</td>
+<td>add <code>--from STORE</code> with the store that branch was snapshotted from</td>
 </tr>
 </tbody>
 </table></div>

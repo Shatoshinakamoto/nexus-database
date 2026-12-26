@@ -100,7 +100,7 @@ PROTOCOL = <span class="hljs-string">&quot;2025-06-18&quot;</span>  <span class=
 STORE_NAME = <span class="hljs-string">&quot;notes&quot;</span>  <span class="hljs-comment"># the name the tools use for the folder we hand over</span>
 TOOL = <span class="hljs-string">&quot;nxdb_store_query&quot;</span>
 MAX_LINE_BYTES = <span class="hljs-number">8</span> * <span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>  <span class="hljs-comment"># longest answer we accept</span>
-MAX_QUESTION_BYTES = <span class="hljs-number">4096</span>  <span class="hljs-comment"># the server refuses longer questions</span>
+MAX_QUESTION_CHARS = <span class="hljs-number">4096</span>  <span class="hljs-comment"># the server refuses longer questions</span>
 STOP_SECONDS = <span class="hljs-number">5</span>  <span class="hljs-comment"># how long the server may take to end by itself</span>
 
 
@@ -298,8 +298,8 @@ STOP_SECONDS = <span class="hljs-number">5</span>  <span class="hljs-comment"># 
     parser.add_argument(<span class="hljs-string">&quot;--nxdb&quot;</span>, default=<span class="hljs-string">&quot;nxdb&quot;</span>, <span class="hljs-built_in">help</span>=<span class="hljs-string">&quot;path of the nxdb program&quot;</span>)
     parser.add_argument(<span class="hljs-string">&quot;--timeout&quot;</span>, <span class="hljs-built_in">type</span>=<span class="hljs-built_in">float</span>, default=<span class="hljs-number">20.0</span>, <span class="hljs-built_in">help</span>=<span class="hljs-string">&quot;seconds per answer (1 to 600)&quot;</span>)
     args = parser.parse_args()
-    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> args.question.strip() <span class="hljs-keyword">or</span> <span class="hljs-built_in">len</span>(args.question.encode(<span class="hljs-string">&quot;utf-8&quot;</span>, <span class="hljs-string">&quot;replace&quot;</span>)) &gt; MAX_QUESTION_BYTES:
-        parser.error(<span class="hljs-string">&quot;the question must hold text, at most 4096 bytes&quot;</span>)
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> args.question.strip() <span class="hljs-keyword">or</span> <span class="hljs-built_in">len</span>(args.question) &gt; MAX_QUESTION_CHARS:
+        parser.error(<span class="hljs-string">&quot;the question must hold text, at most 4096 characters&quot;</span>)
     <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-number">1</span> &lt;= args.timeout &lt;= <span class="hljs-number">600</span>:
         parser.error(<span class="hljs-string">&quot;--timeout must be between 1 and 600 seconds&quot;</span>)
     store = os.path.abspath(args.store)
@@ -381,8 +381,8 @@ gives up after 20 seconds, or after <code>--timeout</code>.</li>
 </ol>
 <p>If the server could not read one of its files, a warning says so, because texts may be missing then.</p>
 <p>The tool <code>nxdb_store_query</code> finds texts that hold your words in the same order. For a plain question it looks for the
-rarest group of neighbouring words, here <code>the backup of the shop server</code>. It returns the first 200 characters of each
-text.</p>
+rarest group of neighbouring words, here <code>the backup of the shop server</code>. It returns up to 200 characters of each text:
+its beginning, or the place around the words when that is further behind.</p>
 <aside class="callout secure"><p class="callout-title">What protects you here</p><div class="callout-body">
 <ul>
 <li>No shell is involved, so no character in a folder name can become a command (CWE-78). Folder and program are made
@@ -403,6 +403,8 @@ and give it the command <code>nxdb mcp --store notes=/path/to/notes</code>.</li>
 <li>The order of the words matters. The question <code>tomatoes frost</code> finds nothing, although the note says &quot;Plant tomatoes
 after the last frost&quot;. Over HTTP, <a href="http-client.html">the other client</a> gets text that was ranked and shortened. None of
 the tools that this client gets does that.</li>
+<li>It asks one question and ends. A program that keeps the server running gets answers from the new state after another
+program changed the store; the server looks before each answer.</li>
 <li>A refused call gives only a short code such as <code>bad_arguments</code>. The reason in detail is not sent.</li>
 </ul>
 </div></aside>

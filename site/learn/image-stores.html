@@ -45,7 +45,7 @@
 <p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Pictures and their embeddings</span></p>
 <article class="content prose">
 <h1 id="pictures-and-their-embeddings">Pictures and their embeddings</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">The three commands shown were run with the real program in a Linux container. The picture parts are library code with no command, so they could not be tried from a terminal. Resuming a half-made picture was also tested on Windows, by NEXUS Engine; nothing else here was tried there.</span></p><p class="meta-links"><a class="pill" href="../reference/features/image-vision-stores.html">Full document: Image generation stores and vision inputs</a><a class="pill" href="../reference/research/nxdb41-42-image-vision.html">Full document: NXDB-41 / NXDB-42 measurements (synthetic data, Linux cloud box, release build, shared 4 cores)</a></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">The commands shown were run with the real program in a Linux container. The picture parts are library code with no command, so they could not be tried from a terminal. Resuming a half-made picture was also tested on Windows, by NEXUS Engine; nothing else here was tried there.</span></p><p class="meta-links"><a class="pill" href="../reference/features/image-vision-stores.html">Full document: Image generation stores and vision inputs</a><a class="pill" href="../reference/research/nxdb41-42-image-vision.html">Full document: NXDB-41 / NXDB-42 measurements (synthetic data, Linux cloud box, release build, shared 4 cores)</a></p></div>
 
 <aside class="callout plain"><p class="callout-title">In plain words</p><div class="callout-body">
 <p>Think of a shoebox of photographs where each photo is filed under a number worked out from the photo itself, so
@@ -88,8 +88,10 @@ nxdb verify style.nxdbp</code></pre></div>
 bytes: a stored file has a fixed part that only matters when the content is this small.</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb <span class="hljs-built_in">cat</span> style.nxdbp tensor/lora.up.weight --out up.f32</code></pre></div>
 <p>This writes the 32 bytes of one table. After one byte of the stored table was changed, the same command answered
-<code>integrity check failed: segment chunk 0 does not match its hash</code>. None of the bytes were written, but an empty file with
-the new name was left behind.</p>
+<code>integrity check failed: segment chunk 0 does not match its hash</code>, ended with an error and made no file. The new file
+appears only when every byte has passed its check, and a file that is there already is never replaced.</p>
+<p>To get the whole original file back, byte for byte:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb convert <span class="hljs-built_in">export</span> style.nxdbp style-again.safetensors</code></pre></div>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -135,9 +137,9 @@ the new name was left behind.</p>
 <td><code>import_diffusers</code></td>
 </tr>
 <tr>
-<td>Checking, listing or reading one table</td>
+<td>Checking, listing or reading one table, getting the file back</td>
 <td>works from the command line</td>
-<td><code>nxdb verify</code>, <code>nxdb ls</code>, <code>nxdb cat</code></td>
+<td><code>nxdb verify</code>, <code>nxdb ls</code>, <code>nxdb cat</code>, <code>nxdb convert export</code></td>
 </tr>
 <tr>
 <td>Decoding, showing or making a picture</td>
@@ -182,7 +184,7 @@ entries.</li>
 </div></aside>
 <aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
 <ul>
-<li><strong>There is no command for any of the picture parts.</strong> The three commands above are about weights, not pictures.</li>
+<li><strong>There is no command for any of the picture parts.</strong> The commands above are about weights, not pictures.</li>
 <li>Nothing here runs a model or makes a picture. It stores bytes, keeps results and compares rows of numbers.</li>
 <li>Pictures and results are not encrypted. Whoever can read the folder can read them.</li>
 <li>Search speed was tried with 10,000 rows only. The feature document expects it to be fine up to about a million; that
@@ -192,8 +194,10 @@ was not measured. A faster kind of index was studied and not built.</li>
 leaves most requests without one.</li>
 <li>A picture model loaded from these files drew exactly the same pictures as from the original files, in tests of NEXUS
 Engine with one model, SD 2.1. Other picture models were not compared.</li>
-<li>The library's own reader for picture models does not open a file made with the <code>convert</code> commands. The two lay out
-the same tables under different names.</li>
+<li>The library's own reader for picture models does not open a file made with <code>nxdb convert import</code>. The two lay out the
+same tables under different names, and the message says how to go on: rebuild the original with <code>nxdb convert export</code>
+and import that. The other way round works: <code>nxdb convert export</code> and <code>nxdb convert tensor</code> also read the files that the
+picture parts make.</li>
 </ul>
 </div></aside>
 <aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">

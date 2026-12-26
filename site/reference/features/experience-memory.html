@@ -52,13 +52,24 @@ hook bring it into prompts) and the raw error samples are deleted. Code: <code>c
 <code>lessons_text.rs</code>, <code>mcp_lessons.rs</code>. (<code>lessons::quick</code> is the older single-folder note store the runtime's
 <code>/v1/nexus/nxdb/lessons/op</code> route uses; it is unchanged.)</p>
 <h2 id="how-it-works">How it works</h2>
-<figure class="diagram"><a class="only-dark" href="../../diagrams/9700dc1fa9da108b-dark.svg" title="Open the diagram at full size"><img src="../../diagrams/9700dc1fa9da108b-dark.svg" alt="Diagram" loading="lazy"></a><a class="only-light" href="../../diagrams/9700dc1fa9da108b-light.svg" title="Open the diagram at full size"><img src="../../diagrams/9700dc1fa9da108b-light.svg" alt="Diagram" loading="lazy"></a></figure>
+<figure class="diagram"><a class="only-dark" href="../../diagrams/533f32d5a4b677ae-dark.svg" title="Open the diagram at full size"><img src="../../diagrams/533f32d5a4b677ae-dark.svg" alt="Diagram" loading="lazy"></a><a class="only-light" href="../../diagrams/533f32d5a4b677ae-light.svg" title="Open the diagram at full size"><img src="../../diagrams/533f32d5a4b677ae-light.svg" alt="Diagram" loading="lazy"></a></figure>
 <ul>
 <li>Shape and signature: the error is scrubbed of secrets, numbers, paths, ids and quoted values are replaced by
 placeholders (test and symbol names kept), and the signature is SHA-256 over tool + shape (same rules as catdb).</li>
 <li>Files in the store folder: <code>lessons.nxdbp</code> (checkpoint partition, every chunk SHA-256 checked, Merkle root),
 <code>lessons.journal</code> (hash-chained changes since the checkpoint, folded at 256 KiB), <code>lessons-samples.journal</code>
 (scrubbed raw samples, rewritten without a lesson's samples when it is consolidated).</li>
+<li>When a verified fix fails again, the lesson becomes <code>regressed</code> and its taught summary is written anew at once: its first
+sentence names the lower confidence and says &quot;status regressed: the error came back&quot;, so composed context does not go on
+praising the fix. When another fix is shown from then on that did not fail itself, the sentence says &quot;not tried yet&quot; (or
+&quot;not tried since&quot;) and that an earlier fix failed; when a fix recorded after that fails too, it says &quot;failed: the error
+came back&quot;. Further failures write the summary again at most once for each untried fix and once more. When the store
+cannot be edited, the failure is counted all the same and the summary follows at the next one.</li>
+<li>A lesson forgets only a document whose source is this lesson (<code>lesson:&lt;signature&gt;</code>). When its summary was forgotten by
+hand and the number now belongs to another document, that document stays.</li>
+<li>At <code>max_lessons</code> the least useful lesson makes room for a new failure. One whose summary cannot be forgotten at that
+moment (its partition is archived or damaged) is passed over; without another one the memory goes over the limit for a
+while.</li>
 <li>Fix candidates carry success / failure counts; the best by posterior mean is shown. Shapes of one tool that share
 a fix merge into a family; near shapes are offered as hints (off by default in MCP, as in catdb).</li>
 </ul>
@@ -123,6 +134,8 @@ nxdb mcp --lessons STORE [--allow-write]      # lesson_lookup, lessons_list, les
 <li><code>not_a_store</code>: the folder has no NXDB store (<code>nxdb store build</code> first).</li>
 <li><code>damaged</code>: the journal or checkpoint failed its check; restore from backup; nothing is guessed.</li>
 <li><code>no_fix</code>: verify needs a recorded fix first.</li>
+<li><code>store_needs_two_topics</code>: the store has one topic. Such a store cannot route, and nothing can be taught to it. Build a
+new store from a corpus with two or more topics (<code>nxdb store build</code> refuses fewer since 2026-12-22).</li>
 </ul>
 <h2 id="evidence">Evidence</h2>
 <p><a href="../research/nxdb55-lessons-vs-catdb.html">research/nxdb55-lessons-vs-catdb.md</a>; tests <code>crates/nxdb/tests/lessons.rs</code>.</p>

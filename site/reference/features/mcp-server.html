@@ -86,12 +86,12 @@ with <code>isError: true</code> and the text <code>{&quot;error&quot;: &quot;&lt
 <tr>
 <td><code>nxdb_store_list</code></td>
 <td>none</td>
-<td><code>{stores: [{name, partitions, topics, sketch_mb, sketches_in_ram, drive_class}]}</code></td>
+<td><code>{stores: [{name, partitions, topics, sketch_mb, sketches_in_ram, drive_class}]}</code>, or <code>{name, error: &quot;store_unavailable&quot;}</code> for a store that does not open any more</td>
 </tr>
 <tr>
 <td><code>nxdb_store_query</code></td>
-<td><code>store</code> (one of the configured names), <code>query</code> (&lt;= 4,096 bytes), <code>k</code> 1..100 (20), <code>max_sketch</code> 1..1,000 (64), <code>limit</code> 1..50 (10), <code>read_topics</code> (false)</td>
-<td>Same report as <code>nxdb store query</code>: path (<code>sketch</code>, <code>topics</code>, <code>sketch+topics</code>, or <code>span</code> with <code>span_words</code> since NXDB-38c, when a plain question's rarest run of words is found as written), read order, partitions and bytes read, route / read / modelled ms, matches with 200-character snippets</td>
+<td><code>store</code> (one of the configured names), <code>query</code> (&lt;= 4,096 characters), <code>k</code> 1..100 (20), <code>max_sketch</code> 1..1,000 (64), <code>limit</code> 1..50 (10), <code>read_topics</code> (false)</td>
+<td>Same report as <code>nxdb store query</code>: path (<code>sketch</code>, <code>topics</code>, <code>sketch+topics</code>, or <code>span</code> with <code>span_words</code> since NXDB-38c, when a plain question's rarest run of words is found as written), read order, partitions and bytes read, route / read / modelled ms, matches with up to 200 characters of each text: its beginning, or the text around the match with <code>... </code> in front when that is further behind</td>
 </tr>
 <tr>
 <td><code>nxdb_partition_ls</code></td>
@@ -159,7 +159,7 @@ with <code>isError: true</code> and the text <code>{&quot;error&quot;: &quot;&lt
 </tr>
 <tr>
 <td><code>nxdb_import</code> (write)</td>
-<td><code>store</code>, <code>topic</code>, <code>name</code> (<code>[A-Za-z0-9._-]{1,64}</code>), <code>markdown</code> (&lt;= 1 MiB), optional <code>chunk_chars</code></td>
+<td><code>store</code>, <code>topic</code>, <code>name</code> (<code>[A-Za-z0-9._-]{1,64}</code>), <code>markdown</code> (&lt;= 1 MiB in bytes), optional <code>chunk_chars</code></td>
 <td>parts taught, new / unchanged</td>
 </tr>
 </tbody>
@@ -465,14 +465,22 @@ codes (NXDB-58.5) <code>skill_exists</code>, <code>no_route</code>, <code>not_pr
 <code>unknown_task_type</code>, <code>criteria_unmet</code>, <code>proof_required</code>, <code>task_type_mismatch</code>, <code>bad_proof</code>, <code>history_trimmed</code>
 (NXDB-58.34: <code>explain_task</code> <code>at</code> before the last trim), <code>body_damaged</code> (NXDB-58.5b: the checkpoint chunks or
 journal-tail records of the faculty a tool needed do not check; other tools still answer), and <code>read_only</code>, <code>body_poisoned</code>,
-<code>record_too_large</code>, <code>journal_full</code>, <code>io</code>; any other faculty error is answered <code>refused</code>.</p>
+<code>record_too_large</code>, <code>journal_full</code>, <code>io</code>, <code>body_busy</code> (another program was writing the body for more than 5 seconds;
+nothing was changed, call again); any other faculty error is answered <code>refused</code>.</p>
 <p>Skill runs live in the writing server's memory only (as in embodb): the text an agent types reaches the run through
 <code>args</code> and comes back in the step that types it, and is never written to the journal, a checkpoint or a log
-(CWE-359). The tool texts tell the model to replay a skill one step at a time in its executor rather than paste whole
+(CWE-359). A run goes on after another program wrote the body, as long as its skill is unchanged; a run of a skill that was
+removed or changed answers <code>unknown_run</code>. The tool texts tell the model to replay a skill one step at a time in its executor rather than paste whole
 skills into a prompt.</p>
 <p>Without <code>--allow-write</code> the body is opened <strong>read-only</strong> (no writer lock, no journal write) and reopened whenever its
 checkpoint or journal changes on disk, so a read-only server sees what another writer (the CLI, the runtime) did.
-With <code>--allow-write</code> the server holds the body's writer lock until it exits; a second writer is refused meanwhile.
+With <code>--allow-write</code> the server takes the body's writer lock for each tool call and gives it back when the call is done.
+Between two calls others can write: the person's <code>nxdb body journal approve</code>, <code>body task add</code> or <code>db commit</code>, and a second
+writing server. Each call first looks whether the checkpoint or the journal changed and reads the body again if so. All
+writers add to one hash chain, one at a time. A call waits up to 5 seconds for another writer and then answers
+<code>body_busy</code>. (Until 2026-12-26 the server kept the lock until it ended, so an approval meant stopping the agent.) Taking
+turns costs about 0.1 ms for a reading call and 0.2 to 0.3 ms for a writing one (release build in the cloud, 1,500 tasks:
+<code>task_add</code> 0.55 to 0.8 ms, <code>atlas_stats</code> 0.3 to 0.4 ms at the median).
 The code root is indexed at start (as embodb does), into memory or into <code>--code-index FILE</code>.</p>
 <h3 id="store-tools-nxdb-584b-2026-12-19">Store tools (NXDB-58.4b, 2026-12-19)</h3>
 <p>35 more tools of nexus-embodb's MCP server (its wave 3 stores; 6 more since wave 2 rows 58.7 / 58.28 / 58.29 / 58.33) under the <strong>same names, descriptions, arguments and
@@ -591,7 +599,8 @@ changed since it was indexed (a writer re-indexes it on its next read). <code>jo
 the enum), <code>unknown_tool</code>, <code>unknown_store</code>, <code>bad_file_name</code>, <code>outside_folder</code> (a symlink leads out of the folder), <code>not_found</code>,
 <code>no_partition_folder</code>, <code>bad_partition</code>,
 <code>integrity_failed</code>, <code>no_trusted_keys</code>, <code>root_mismatch</code>, the <a href="../files/nxdb-partition-signature.html">signature codes</a>,
-<code>unknown_model</code>, <code>unknown_machine</code>, <code>store_damaged</code> (NXDB-38i: <code>nxdb_store_query</code> met a router word-table chunk
+<code>unknown_model</code>, <code>unknown_machine</code>, <code>store_unavailable</code> (the store changed on disk and does not open again; the old state
+is not used, because it could show a forgotten text), <code>store_damaged</code> (NXDB-38i: <code>nxdb_store_query</code> met a router word-table chunk
 or block, or since NXDB-38j an edit word-table block, that failed its hash or checks, read lazily after open; the store answers no query until it is reopened
 from good files), <code>internal</code>.</p>
 <h2 id="3-how-it-is-secure">3. How it is secure</h2>
@@ -630,7 +639,7 @@ availability. The operator who starts the process is trusted.</p>
 </tr>
 <tr>
 <td>Bounded work and output</td>
-<td>4 MiB lines, 4,096-byte queries, k &lt;= 100, at most 50 matches of 200 characters, 1,000 segments listed, 64 stores</td>
+<td>4 MiB lines, 4,096-character queries, k &lt;= 100, at most 50 matches of 200 characters, 1,000 segments listed, 64 stores</td>
 <td>CWE-400, NIST SC-5</td>
 </tr>
 <tr>
@@ -644,13 +653,18 @@ availability. The operator who starts the process is trusted.</p>
 <td>CWE-347, NIST SI-7</td>
 </tr>
 <tr>
+<td>Two writers of one body</td>
+<td>each call holds the OS lock on <code>body.lock</code> and starts from the state on disk, never from an old one in memory; a skill run is dropped when its skill changed meanwhile, so a skill that the person removed is not replayed any further</td>
+<td>CWE-362, CWE-667, OWASP LLM06</td>
+</tr>
+<tr>
 <td>Integrity of data served</td>
 <td>Store router state and partition chunks are read only through the chunk-verified reader</td>
 <td>NIST SI-7</td>
 </tr>
 <tr>
 <td>Audit trail</td>
-<td>Each refused call writes one JSON line to stderr: <code>ts_ms</code>, <code>event: nxdb_mcp_tool_refused</code>, the tool (our own name or <code>unknown</code>) and the code; never arguments, paths or query text</td>
+<td>Each refused call writes one JSON line to stderr: <code>ts_ms</code>, <code>event: nxdb_mcp_tool_refused</code>, the tool (our own name or <code>unknown</code>) and the code; never arguments, paths or query text. A refused store write (<code>nxdb_teach</code>, <code>nxdb_forget</code>, <code>nxdb_research_remember</code>, <code>nxdb_import</code>) leaves one <code>nxdb_mcp_store_write</code> line instead, with the store name and the code in <code>refused</code></td>
 <td>NIST AU-2, AU-3; CWE-117, CWE-532</td>
 </tr>
 <tr>
@@ -712,11 +726,12 @@ texts, at most <code>--max-writes</code> times (1000) per session, and nobody is
 write tools exist only with <code>--allow-write</code>; give the narrowest code root that covers the task.</li>
 <li>A read-only body server does not return expired leases to pending (it cannot write): a step whose lease expired
 shows again after a writer's <code>task_next</code> or <code>nxdb body task recover</code>.</li>
-<li>A writing body server holds the body's lock for its whole life: stop it before using <code>nxdb body ...</code> write
-commands or <code>nxdb db commit</code> on that body.</li>
+<li>A writing body server and other writers of the same body take turns, one call at a time. While another program holds the
+lock for long (a big <code>body trim</code>, a <code>db commit</code> of a large body), the server's calls answer <code>body_busy</code>.</li>
 <li>Guard evaluation is not a tool yet: locked guards fail closed without classifier scores, which an MCP caller cannot
 be trusted to supply. NXDB-9c adds the classifier, after which <code>nxdb_guards_eval</code> can run on the server side.</li>
-<li>Stores are opened at start; a store rebuilt on disk needs a server restart.</li>
+<li>Stores are opened at start and opened again when another program taught, forgot, compacted or rebuilt them (the server
+looks at three files before each call). The memory of a store's cache starts empty then.</li>
 <li>Matches are snippets of stored documents. If a store holds injected instructions, the client model sees them as
 text; keep untrusted corpora in their own store and tell the client what each store holds.</li>
 <li>One request at a time (the stdio model). A slow <code>nxdb_partition_verify</code> on a multi-GB partition (8.9 s for the

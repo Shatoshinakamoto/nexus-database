@@ -78,9 +78,11 @@ you need [a signature](integrity-and-signatures.html).
 
 We changed one character of the text inside the file and asked again. Both `nxdb verify` and `nxdb cat` refused:
 
-```text title="answer"
+```text title="answer to verify"
 nxdb: integrity check failed: segment chunk 0 does not match its hash
 ```
+
+`cat` says the same and adds `the output up to here is not the whole segment`.
 
 ## What is in the file
 
@@ -155,6 +157,9 @@ word search: `nxdb store query`, and the tool `nxdb_store_query` of the tool ser
 without it. If several questions want the same file at the same moment, one reads it and the others wait. When the cache
 is full, a new file is kept only if it is asked for more often than the one it would push out.
 
+The cache keeps the first 200 characters of each text, because the answer shows them. If the words you asked for stand
+further back, the program opens the file once more to show that place, so such a question gains less.
+
 ```gen measured head="4 agents asking 240,942 texts|Questions per second"
 Exact words, no cache | 1,053 || 1,053 || docs/research/nxdb18-partition-cache.md
 Exact words, 64 MiB cache | 3,190 || 3,190 (3.0x) || docs/research/nxdb18-partition-cache.md
@@ -164,7 +169,7 @@ Broad topics, 64 MiB, first version of the cache | 6.7, slower than no cache; th
 ```
 
 These runs used a Linux computer with 4 cores, and the files were already in memory. The gain is saved computing, not a
-faster drive.
+faster drive. They were made before the program opened a file again for words that stand further back.
 
 | Part | State | How to use it |
 |---|---|---|
@@ -180,15 +185,17 @@ faster drive.
 - A block is compared with its hash before it is handed out (NIST SI-7).
 - A new file is written under another name, synced to the drive and only then given its real name. `nxdb pack` and
   `nxdb cat --out` refuse a name that is already taken.
-- Only checked files enter the cache, and nobody can change them there.
+- Only checked files enter the cache, and nobody can change them there. When another program changes the store, a running
+  tool server empties its cache, so a forgotten text is not answered from it.
 :::
 
 :::honest What it does not do
 - A hash shows that content changed. It does not show who made the file, and a person who changes a file can also compute
   new hashes. `nxdb verify` says so in its answer.
 - The check covers the list and every block. The empty space between segments is never read and not checked.
-- `nxdb cat` checks block by block. If a later block is damaged, it ends with an error, but the good ones before it were
-  already written. With `--out`, delete that unfinished file.
+- `nxdb cat` checks block by block. If a later block is damaged, it ends with an error, but the good ones before it are
+  already on the screen or in the next program. With `--out` this cannot happen: the new file appears only when every
+  block that was asked for passed its check.
 - Nothing is encrypted. Anyone who can open the file can read it.
 - The cache counts the text it holds, not every byte of memory around it. `nxdb serve` has no such option.
 :::

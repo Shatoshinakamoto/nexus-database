@@ -88,8 +88,8 @@ Other rules ask for a command that ended with code 0, a setting read back, a rec
 computer.
 
 A run that fails goes back to the list. After three failed tries, the default, the task counts as failed. If a program
-dies while it holds a task, the lease runs out, after 10 minutes from the command line and 30 minutes over MCP unless
-you say otherwise. Then `nxdb body task recover` puts the task back.
+dies while it holds a task, the lease runs out, after 30 minutes unless you say otherwise. Then `nxdb body task recover`
+puts the task back.
 
 ## Skills: routes that worked
 
@@ -117,6 +117,9 @@ nxdb body skill compile my-agent open-menu --from MAIN --goal MENU
 An agent runs a skill over MCP, one step at a time. `skill_begin` gives the first click. The agent does it, looks at
 the screen and calls `skill_observe`. The answer is the next click, `done`, or `diverged` when a different screen
 came up, together with a new route if the map has one. Each whole run counts for or against the skill.
+
+You can write to the same body in a terminal while a run is open, and the run goes on. If you remove or change the skill
+meanwhile, the run ends: the next call answers `unknown_run`.
 
 **A run that was interrupted.** The MCP server keeps a run in its memory only. A program of your own can note the place
 in the body with the Rust library: `save_run_checkpoint` stores the skill's hash, the step number, a hash of the

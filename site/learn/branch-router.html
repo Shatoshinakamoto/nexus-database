@@ -64,8 +64,9 @@ short notes in four files.</p>
   <span class="hljs-attr">&quot;partitions_read&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;matches&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;work/server/backup/s0&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span>
 <span class="hljs-punctuation">}</span></code></pre></div>
-<p>One of the four files was opened. <code>path</code> tells which way the router took. <code>nxdb compose</code> uses the same router and also
-<a href="focal-composer.html">picks the sentences</a>.</p>
+<p>One of the four files was opened. <code>path</code> tells which way the router took. The full answer also has a <code>snippet</code> for each
+match: up to 200 characters of the text, from the beginning, or around the matching words when they come later.
+<code>nxdb compose</code> uses the same router and also <a href="focal-composer.html">picks the sentences</a>.</p>
 <h2 id="the-three-ways">The three ways</h2>
 <figure class="diagram"><a class="only-dark" href="../diagrams/3d16deade97c9d6f-dark.svg" title="Open the diagram at full size"><img src="../diagrams/3d16deade97c9d6f-dark.svg" alt="The question&#39;s word pairs are compared with the sketch of each file. If 1 to 64 files fit, they are read. Otherwise the router chooses the 20 most likely topics. If the whole question is not found as written, it looks for the rarest run of words." loading="lazy"></a><a class="only-light" href="../diagrams/3d16deade97c9d6f-light.svg" title="Open the diagram at full size"><img src="../diagrams/3d16deade97c9d6f-light.svg" alt="The question&#39;s word pairs are compared with the sketch of each file. If 1 to 64 files fit, they are read. Otherwise the router chooses the 20 most likely topics. If the whole question is not found as written, it looks for the rarest run of words." loading="lazy"></a></figure>
 <ol>
@@ -131,7 +132,8 @@ uses it.</p>
 changed or swapped file is left out and named under <code>partitions_unreadable</code> (CWE-345, NIST SI-7).</li>
 <li>If a row of the sliced sketch fails its check, no file is ruled out by it.</li>
 <li>Building sets limits on the input: 4 GiB, a million lines, 64 KiB for one line (CWE-400). Topic names may hold only
-letters, digits, <code>_</code> and <code>/</code> (CWE-20).</li>
+letters, digits, <code>_</code> and <code>/</code> (CWE-20). Texts of only one topic are refused before anything is written, because a
+router has nothing to choose between then.</li>
 <li>A hash shows that a file is unchanged, not who made it. For that, <a href="integrity-and-signatures.html">sign it</a>.</li>
 </ul>
 </div></aside>

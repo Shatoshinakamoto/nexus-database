@@ -106,6 +106,13 @@ is dangerous; <code>--expect</code> should always be passed in automation.</p>
 the sentence that best matches the question (NXDB-91, 2026-12-22); <code>passage &lt;id&gt;</code> prints the whole stored text.
 The shown part is in <code>shown_digest</code>, so <code>check</code> must get the same question from the same build as <code>prompt</code>, or
 <code>--expect</code> answers <code>sources_changed</code>.</p>
+<p><code>check</code> prints <code>{question, refused, sentences: [{text, cite, passage_id}], shown, shown_digest, model, markdown}</code>.
+Each item of a list, table row, heading and paragraph of the answer is one entry of <code>sentences</code>. <code>cite</code> is set only when a
+shown passage holds every value of the sentence as an equal value (<a href="../features/notebook-and-roles.html#how-it-works">the rule</a>,
+<a href="../features/notebook-and-roles.html#limitations-and-known-risks">what it does not see</a>).
+<code>partitions_unreadable</code> (also in the output of <code>prompt</code>) is there only when damaged or archived files were left out. They
+are in topics where no part of the picked documents was found, but may hold another document or part under the same name,
+so <code>markdown</code> says it too. A file in a topic that holds a part refuses the call with <code>source_unreadable</code>.</p>
 <p>Example: see <a href="../features/notebook-and-roles.html">features/notebook-and-roles.md</a>.</p>
 
 </article>

@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>nxdb lessons (NXDB-55) · NEXUS Database</title>
-<meta name="description" content="nxdb lessons (NXDB-55) Experience memory of one store. Runs as the normal user (writes only inside the store folder). Output: JSON on stdout; errors: one line on stderr, exit 1 (ru…">
+<meta name="description" content="nxdb lessons (NXDB-55) Experience memory of one store. Runs as the normal user (writes only inside the store folder). Output: JSON on stdout; errors: one line on stderr, exit 1 (wh…">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="nxdb lessons (NXDB-55)">
-<meta property="og:description" content="nxdb lessons (NXDB-55) Experience memory of one store. Runs as the normal user (writes only inside the store folder). Output: JSON on stdout; errors: one line on stderr, exit 1 (ru…">
+<meta property="og:description" content="nxdb lessons (NXDB-55) Experience memory of one store. Runs as the normal user (writes only inside the store folder). Output: JSON on stdout; errors: one line on stderr, exit 1 (wh…">
 <meta property="og:type" content="website">
 <link rel="icon" href="../../favicon.png" type="image/png">
 <link rel="icon" href="../../favicon.ico" sizes="any">
@@ -45,7 +45,8 @@
 <article class="content prose">
 <h1 id="nxdb-lessons-nxdb-55"><code>nxdb lessons</code> (NXDB-55)</h1>
 <p>Experience memory of one store. Runs as the normal user (writes only inside the store folder). Output: JSON on
-stdout; errors: one line on stderr, exit 1 (runtime) or 2 (usage).</p>
+stdout; errors: one line on stderr, exit 1 (what the store refuses, for example <code>store_needs_two_topics</code>) or 2 (a missing
+argument or an unknown sub-command; the help follows).</p>
 <div class="code" data-lang="text" data-title="text"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb lessons &lt;sub&gt; &lt;store-dir&gt; ...</code></pre></div>
 <div class="table-wrap"><table>
 <thead>
@@ -64,7 +65,7 @@ stdout; errors: one line on stderr, exit 1 (runtime) or 2 (usage).</p>
 <tr>
 <td><code>record-fix</code></td>
 <td><code>&lt;signature&gt; &lt;fix&gt; [--source LABEL]</code></td>
-<td>add a fix candidate; LABEL is 1-16 lower-case letters: <code>person</code> starts at confidence 0.6, <code>peer</code> 0.2, anything else (e.g. <code>agent</code>) 0.3</td>
+<td>add a fix candidate; LABEL is 1-16 lower-case letters: <code>person</code> starts at confidence 0.6, <code>peer</code> 0.2, anything else (e.g. <code>agent</code>) 0.3. A fix over the size limit is refused (<code>text_too_long</code>), not cut: the end of a fix is often the step that makes it safe</td>
 </tr>
 <tr>
 <td><code>verify</code></td>

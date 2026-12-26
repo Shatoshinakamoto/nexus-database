@@ -89,13 +89,17 @@ whole history behind it.</li>
 <li><strong>A branch</strong> is a file with one commit id in it.</li>
 <li><strong>A merge</strong> looks for the last commit that both branches share and compares both sides with it. If only one side
 changed a document, that change is taken, also if it was removed. If both made the same change, it is kept once.</li>
-<li><strong>A conflict</strong> is a document that both sides changed in different ways. Then nothing is merged, and you see the names:</li>
+<li><strong>A conflict</strong> is a document that both sides changed in different ways. Two new documents with the same number are
+one too, also in different topics, and so is the same text under two numbers of one topic: a store cannot hold both.
+With a conflict nothing is merged, and you see the names:</li>
 </ul>
 <div class="code" data-lang="text" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">  "outcome": "conflicts",
   "conflicts": [ "home/kitchen/bread#6" ]
-nxdb: 1 conflicting keys; nothing merged</code></pre></div>
+nxdb: 1 conflicting keys; nothing merged. ...</code></pre></div>
 <p>You decide with <code>--strategy ours</code> (keep the side you merge into) or <code>--strategy theirs</code> (take the other side). It
-counts for every conflict of this merge, so read the list first. In our conflict the other branch was <code>new-oven</code>; the
+counts for every conflict of this merge, so read the list first. Of two new documents with the same number, only the one
+of the chosen side is kept. If the other side had not written a new text but moved an old one to another topic, that text
+stays in its old place. In our conflict the other branch was <code>new-oven</code>; the
 <a href="../tutorials/knowledge-branches.html">tutorial</a> makes one step by step:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb branch merge <span class="hljs-built_in">history</span> new-oven main --strategy theirs -m <span class="hljs-string">&quot;keep the new oven&quot;</span></code></pre></div>
 <ul>
@@ -178,12 +182,12 @@ nxdb branch apply &lt;repo&gt; &lt;branch|commit&gt; &lt;store&gt; [--from STORE
 <aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
 <ul>
 <li>The history cannot bring back a text that no store holds any more. Keep the store you recorded, or a copy of it.</li>
-<li>Two copies that learn on their own give their new texts the same numbers. Within one topic a merge then shows a
-conflict; in two topics the merge passes and <code>apply</code> refuses with a line like <code>two catalog keys use id 7</code>. Choose
-the numbers yourself with <code>--id</code> when you teach in two places.</li>
+<li>Two copies that learn on their own give their new texts the same numbers, and the merge then shows a conflict. To
+keep both texts, forget one in its store, teach it again with a number of its own (<code>--id</code>), record that store with a
+new <code>snapshot</code> and merge again. Better: choose the numbers yourself when you teach in two places.</li>
 <li><code>apply</code> makes the store match exactly: what is not on the branch is forgotten. Try <code>--dry-run</code> first. If you mistype
 it, the command stops and changes nothing.</li>
-<li>Single words of a text that <code>apply</code> forgot stay in the store's journal until you run <code>nxdb store compact</code>. If the text
+<li>Single words of a text that <code>apply</code> forgot stay in the store's own files until you run <code>nxdb store compact</code>. If the text
 itself may still be readable in an older copy, for example in an archive, the answer names the place under
 <code>text_may_remain_in</code>.</li>
 <li><code>apply</code> makes many small edits, not one. If it is cut off, run it again; <code>&quot;matches&quot;</code> tells you when it is done.</li>

@@ -1,6 +1,6 @@
 /**
  * File: site/assets/lab/specs/nxdb-fast-open-v2.js
- * Purpose: Visual Lab spec for opening a store. It follows `read_router` and `Store::open_inner` in
+ * Purpose: Visual Lab spec for opening a store. It follows `read_router` and `Store::open_once` in
  *          crates/nxdb/src/store.rs. A v2 router (`ROUTER_FORMAT`) keeps its words in blocks with a block index
  *          and lists every partition (`PartRecord`), so an open parses the index (`parse_index`, `load_lazy`) and
  *          the list only. A v1 router is decoded word by word (`TopicCounts::decode`), turned around (`table_of`)
@@ -35,7 +35,7 @@ export default {
   status: 'on',
   statusNote: 'On by default: nxdb store build and nxdb store compact write router format nxdb-router-v2. A v1 store still opens, in full. nxdb store compact STORE rewrites it as v2.',
   sources: [
-    { path: 'crates/nxdb/src/store.rs', symbols: ['ROUTER_FORMAT', 'read_router', 'read_leaves_and_parts', 'PartRecord', 'open_inner', 'load_sketches', 'list_parts'] },
+    { path: 'crates/nxdb/src/store.rs', symbols: ['ROUTER_FORMAT', 'read_router', 'read_leaves_and_parts', 'PartRecord', 'open_once', 'load_sketches', 'list_parts'] },
     { path: 'crates/nxdb/src/words.rs', symbols: ['BLOCK_ENTRIES', 'MAX_WORDS', 'WordTable', 'parse_index', 'load_lazy', 'get'] },
     { path: 'crates/nxdb/src/router.rs', symbols: ['TopicCounts', 'decode', 'table_of', 'from_counts', 'MAX_VOCAB'] },
     { path: 'crates/nxdb/src/store_edit.rs', symbols: ['compact'] },
@@ -67,7 +67,7 @@ export default {
     const blocks = Math.ceil(p.words / BLOCK_ENTRIES);
     // v2 parses one first word per block (parse_index). v1 decodes every word (TopicCounts::decode).
     const parsed = refused ? 0 : v1 ? p.words : blocks;
-    // Store::open_inner: a v2 router lists its partitions, so no file is opened for its topic and sizes.
+    // Store::open_once: a v2 router lists its partitions, so no file is opened for its topic and sizes.
     // Without a sliced sketch file the per-partition sketches are loaded (load_sketches), one file each.
     // A v1 router lists none, so every file is read.
     const opened = refused ? 0 : v1 || !sliced ? p.parts : 0;
@@ -148,7 +148,7 @@ export default {
             ['Partitions', num(p.parts)],
             ['Listed in the router', v1 ? 'no' : 'yes'],
             ['Partition files opened', num(opened), refused ? 'bad' : v1 ? 'warn' : 'good'],
-            // Store::open_inner: `keep &= sketch_bytes <= cap`. The sketch size is not an input of this lab.
+            // Store::open_once: `keep &= sketch_bytes <= cap`. The sketch size is not an input of this lab.
             ...(!refused && !v1 && !sliced ? [['Assumed', 'sketches fit the RAM cap']] : []),
           ],
           meter: fileMeter,
@@ -164,7 +164,7 @@ export default {
     };
   },
 
-  // Worked by hand from parse_index, load_lazy, TopicCounts::decode and Store::open_inner.
+  // Worked by hand from parse_index, load_lazy, TopicCounts::decode and Store::open_once.
   // A) v2, 500,000 words: 500,000 / 64 = 7,812.5, so 7,813 blocks: 7,813 first words parsed. Open.
   // B) v1, 500,000 words: every word decoded: 500,000. Open, older format.
   // C) v2, 100,000 words: 100,000 / 64 = 1,562.5, so 1,563.

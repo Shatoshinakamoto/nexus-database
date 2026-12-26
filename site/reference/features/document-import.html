@@ -69,7 +69,7 @@ and the edits file committed once. The result equals teaching the parts one by o
 </li>
 <li>
 <p><strong>Re-import fast path</strong> (<code>imports.nxdbp</code>, layout in
-<a href="../files/nxdb-store-edits.html#importsnxdbp">files/nxdb-store-edits.md</a>): after a committed import the record
+<a href="../files/nxdb-store-edits.html#importsnxdbp-nxdb-imports-v1-nxdb-38b">files/nxdb-store-edits.md</a>): after a committed import the record
 <code>key -&gt; (topic, name, ids, added ids, parts, truncated)</code> is saved, bound to the router root, at most 10,000
 records (oldest dropped). The key is SHA-256 over length-prefixed fields: topic, citation name, part size, format
 label, converter identity (<code>text</code> for files read directly; else the converter's path, size and modification
@@ -87,7 +87,8 @@ forget, a compaction, a new router, a damaged record file) runs a normal import.
 holds a quarter of the part size; a part that would exceed the size is closed at a line boundary; one over-long
 line is cut. Each part starts with <code>title › heading</code> and <code>Source: name</code>, so a part says where it came from when
 shown alone and two documents never share a part (the duplicate rule cannot merge them). At most 1,024 parts
-(<code>truncated</code> reports a longer document). Part size 500 to 12,000 characters (default 4,000): at most 48,000
+(<code>truncated</code> is true only when text was left out; the command then warns and names the last document, so that you can
+import the rest as a second document). Part size 500 to 12,000 characters (default 4,000): at most 48,000
 bytes of text plus the context lines, under the 64 KiB document cap, so no part is ever cut (catdb allows 64,000
 characters and cuts parts at its 256 KiB cap).</p>
 </li>

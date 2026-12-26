@@ -79,7 +79,9 @@ topical results are not lower (<a href="../research/nxdb38c-plain-questions.html
 (stop words removed), with document frequencies from the documents read. <code>--scoring read-order</code> keeps file order
 (the plain store read, for comparison).</li>
 <li><strong>Compress</strong> (the <code>compress</code> slot): the first sentence and every sentence sharing a content word with the question,
-in order, joined with <code>...</code>. A model-based compressor (LLMLingua-class, NTI) can replace it later.</li>
+in order. <code>...</code> stands exactly where text was left out, also at the start and at the end; neighbouring sentences are
+joined with a space (since 2026-12-22; before, every joint had the mark and a cut end had none). A model-based
+compressor (LLMLingua-class, NTI) can replace it later.</li>
 <li><strong>Budget</strong>: chunks are added best first while they fit (estimate: characters / 4); at most <code>--chunks</code> chunks; only
 the top 4 x <code>--chunks</code> ranked documents are considered.
 <ul>
@@ -181,7 +183,8 @@ run was found; a message without an asking run (a pasted passage) is not searche
 </tr>
 </tbody>
 </table></div>
-<p>Read-only: the composer writes nothing.</p>
+<p>Read-only: the composer writes nothing into the store. With <code>--count-uses</code> it writes one small file of use counts for the
+<a href="tiers.html#which-readers-count">tiers</a> (<code>tiers-uses.json</code>).</p>
 <h2 id="4-how-to-use-it">4. How to use it</h2>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-comment"># basic: JSON with chunks and costs</span>
 nxdb compose STORE_DIR <span class="hljs-string">&quot;Which river flows through the Rio Grande Valley?&quot;</span>

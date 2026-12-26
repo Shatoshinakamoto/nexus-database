@@ -176,6 +176,22 @@ A signature belongs to one file. For a whole store, make a signed snapshot: it h
 sizes and lists of contents, and says so under `not_checked`. After every change the lists and files are written again,
 and the old signature no longer fits. Then you sign again.
 
+## Files that only grow
+
+A log grows line by line, so a seal over the whole file would never fit for long. There each line carries the hash of the
+line before. A changed line in the middle breaks this chain, and the check says so. Lines cut off the end
+leave a shorter chain that is fine by itself. To notice that as well, something outside the log has to remember how far
+it went:
+
+| Log | Check | What notices a cut end |
+|---|---|---|
+| Edits of a store | `nxdb store log notes` | The store counts its edits itself: `missing_edits` is above 0 |
+| Requests to `nxdb serve` | `nxdb serve-audit verify notes/audit.jsonl --head HASH` | A hash that you noted earlier: `head_found` is `false` |
+| What an agent did (its [body](embodied-faculties.html)) | `nxdb body verify my-agent --head HASH` | The same: `head_found` is `false` |
+
+Without `--head` the last two commands print the newest hash under `head`. Note it on another computer from time to time.
+All three commands end with exit code 1 when the chain is broken, and when they notice in this way that the end is gone.
+
 :::secure How it is kept safe
 - Without a key you list, no signature is accepted (CWE-347).
 - The private key file is made for your account only, on Linux and on Windows (CWE-732). It is never printed (CWE-522).
@@ -195,6 +211,11 @@ and the old signature no longer fits. Then you sign again.
 - Your friends learn about a stolen key only when you send them the new list. The program asks nobody on the internet.
 - There is no end date for a signature.
 - Ed25519 is not made to withstand future quantum computers.
+- The hash chain of a log has no key. Someone who can write to the log can make a new chain that fits. A noted hash shows
+  that, but it says nothing about lines that were written after you noted it. `nxdb store log` takes no noted hash, so
+  keep a copy of that log on another computer.
+- Between the blocks of a file lies unused space that no hash covers. A changed byte there goes unnoticed. It is not part
+  of the content, and no command reads it as content.
 :::
 
 :::code Where this lives in the code
