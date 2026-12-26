@@ -604,7 +604,7 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
           "List what could not be done yet, per app and intent, most counted first, and whether a skill tagged with that intent exists now.",
           schema(json!({"app": app}), &[])),
         d("gap_reports", false, "gaps",
-          "Build the ready gap reports of an app for the network's gap board: cannot_do per open gap, and a11y from the atlas counts when reachability was measured. Nothing is sent.",
+          "Build the ready gap reports of an app for the network's gap board: cannot_do per open gap, and a11y from the atlas counts (with unreachable only when it was measured). Nothing is sent.",
           schema(json!({"app": app, "app_version": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$"},
                         "min_count": {"type": "integer", "minimum": 1, "maximum": 1_000_000}}), &["app", "app_version"])),
     ]

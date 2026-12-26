@@ -191,7 +191,7 @@ const COMMANDS: &[Command] = &[
     c("body skill forget", 2, 2, ""),
     c("body gap list", 1, 1, "--app="),
     c("body gap note", 1, 1, "--app= --intent= --reason="),
-    c("body gap reports", 1, 1, "--app= --app-version= --min-count="),
+    c("body gap reports", 1, 1, "--app= --app-version= --min-count= --key-dir="),
     c("body gap forget", 1, 1, "--app= --intent="),
     c("body competence assess", 2, 2, "--at="),
     c("body competence report", 1, 1, ""),

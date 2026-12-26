@@ -1,13 +1,13 @@
 // =============================================================================
 // File: crates/nxdb/tests/embodied_network.rs
-// Purpose: End-to-end tests of NXDB-58.W2 (body directory), W3 (consensus skills and recipes), W5 (witnessed done) and
-//          W13 (reputation) over real sockets, packs and the CLI, and the vector shared with the P2P-AI Go gateway,
-//          tests/data/embodied-network-vectors.json (copied there as testdata; `NXDB_WRITE_NETWORK_VECTORS=1 cargo test
-//          -p nxdb --test embodied_network shared_vector` writes it again).
+// Purpose: End-to-end tests of NXDB-58.W2 (body directory), W3 (consensus skills and recipes), W5 (witnessed done),
+//          W13 (reputation) and NXDB-68 (gap board) over real sockets, packs and the CLI, and the vectors shared with the
+//          P2P-AI Go gateway: tests/data/embodied-{network-vectors,reputation-vector,gaps-vector}.json (copied there as
+//          testdata; `NXDB_WRITE_NETWORK_VECTORS=1 cargo test -p nxdb --test embodied_network vector` writes them again).
 // Inputs:  temporary folders, fixed test seeds (never real keys), the receipt-log and revocation vectors.
 // Security tests: reader tokens cannot report (AC-3), forged / revoked adverts (CWE-347), unwitnessed log heads (CWE-345),
-//          one receipt for two tasks (CWE-294), nothing below k publishers and no publisher keys (CWE-359), hostile
-//          queries (CWE-20), off by default (CM-7).
+//          one receipt for two tasks (CWE-294), nothing below k publishers and no publisher keys (CWE-359), nobody reports
+//          a gap for another machine (CWE-290), hostile bodies and queries (CWE-20), off by default (CM-7).
 // Dependencies: nxdb, ring, serde_json, sha2 (pinned).
 // =============================================================================
 
@@ -758,4 +758,357 @@ fn reputation_vector_with_the_p2p_ai_gateway() {
     // Pinned facts: A has 3 tasks (1 good), B one rejected task; every refusal is a short code.
     assert_eq!(held["final"]["a"]["reputation"]["good"], 1);
     assert_eq!(held["final"]["b"]["reputation"]["witness_rejected"], 1);
+}
+
+const GAP_VECTOR: &str = "tests/data/embodied-gaps-vector.json";
+
+/// Report bodies for the vector: why, the exact text, whether a board takes it.
+fn gap_bodies() -> Vec<(String, String, bool)> {
+    let mut v: Vec<(String, String, bool)> = nxdb::body_skills::SKILL_INTENTS
+        .iter()
+        .map(|i| {
+            let b = json!({"kind": "cannot_do", "app": "excel", "app_version": "16.89", "intent": i});
+            (format!("intent {i}"), b.to_string(), true)
+        })
+        .collect();
+    let gap = r#""kind":"cannot_do","app":"ed","app_version":"1""#;
+    let a11y = r#""kind":"a11y","app":"ed","app_version":"1""#;
+    let mut add = |why: &str, text: String, ok: bool| v.push((why.into(), text, ok));
+    let long = |app: usize, version: usize| {
+        let (a, v) = ("a".repeat(app), "1".repeat(version));
+        format!(r#"{{"kind":"cannot_do","app":"{a}","app_version":"{v}","intent":"wait"}}"#)
+    };
+    let padded = |n: usize| {
+        let b = format!(r#"{{{gap},"intent":"print"}}"#);
+        format!("{b}{}", " ".repeat(n - b.len()))
+    };
+    for (why, fields) in [
+        ("reachability not measured", r#""controls":10,"unlabeled":3"#),
+        (
+            "reachability measured",
+            r#""controls":10,"unlabeled":3,"unreachable":0"#,
+        ),
+        (
+            "whole numbers in other notations",
+            r#""controls":5.0,"unlabeled":1e0,"unreachable":-0"#,
+        ),
+        (
+            "the largest counts",
+            r#""controls":100000,"unlabeled":1e5,"unreachable":100000"#,
+        ),
+    ] {
+        add(why, format!("{{{a11y},{fields}}}"), true);
+    }
+    add("longest names", long(64, 40), true);
+    add("exactly 2 KiB", padded(2048), true);
+    add(
+        "order, spaces and escapes",
+        "\n{ \"intent\" : \"print\", \"app_version\":\"1\",\t\"app\":\"\\u0065d\", \"kind\":\"cannot_do\" }".into(),
+        true,
+    );
+    add(
+        "the last of two equal keys counts",
+        format!(r#"{{"kind":"a11y",{gap},"intent":"print"}}"#),
+        true,
+    );
+
+    for (why, fields) in [
+        ("an intent that is not on the menu", r#","intent":"pay""#),
+        ("no intent", ""),
+        ("a free text field", r#","intent":"print","note":"my bank""#),
+        ("a count on cannot_do", r#","intent":"print","controls":3"#),
+        (
+            "the last of two intents is not on the menu",
+            r#","intent":"print","intent":"pay""#,
+        ),
+    ] {
+        add(why, format!("{{{gap}{fields}}}"), false);
+    }
+    for (why, fields) in [
+        ("no control", r#""controls":0,"unlabeled":0"#),
+        ("too many controls", r#""controls":100001,"unlabeled":0"#),
+        ("a negative count", r#""controls":-5,"unlabeled":0"#),
+        ("a fraction", r#""controls":10.5,"unlabeled":0"#),
+        ("text for a count", r#""controls":"10","unlabeled":0"#),
+        ("null for a count", r#""controls":10,"unlabeled":null"#),
+        ("a number out of range", r#""controls":1e400,"unlabeled":0"#),
+        ("more unlabeled than controls", r#""controls":10,"unlabeled":11"#),
+        ("no unlabeled", r#""controls":10"#),
+        ("unreachable without unlabeled", r#""controls":10,"unreachable":0"#),
+        (
+            "more unreachable than controls",
+            r#""controls":10,"unlabeled":0,"unreachable":11"#,
+        ),
+        (
+            "null is not \"not measured\"",
+            r#""controls":10,"unlabeled":0,"unreachable":null"#,
+        ),
+        (
+            "text is not \"not measured\"",
+            r#""controls":10,"unlabeled":0,"unreachable":"""#,
+        ),
+        ("an intent on a11y", r#""controls":10,"unlabeled":0,"intent":"print""#),
+    ] {
+        add(why, format!("{{{a11y},{fields}}}"), false);
+    }
+    for (why, app, version, kind) in [
+        ("an unknown kind", "ed", "1", "story"),
+        ("no kind", "ed", "1", ""),
+        ("no app", "", "1", "cannot_do"),
+        ("an app with a space", "my app", "1", "cannot_do"),
+        ("an app with a line break", "ed\n", "1", "cannot_do"),
+        ("an app outside ASCII", "\u{e9}d", "1", "cannot_do"),
+        ("no version", "ed", "", "cannot_do"),
+        ("a version that starts with a dot", "ed", ".1", "cannot_do"),
+        ("a version with a slash", "ed", "1/2", "cannot_do"),
+    ] {
+        let b = json!({"kind": kind, "app": app, "app_version": version, "intent": "print"});
+        add(why, b.to_string(), false);
+    }
+    add("an app of 65 characters", long(65, 1), false);
+    add("a version of 41 characters", long(1, 41), false);
+    add("one byte over 2 KiB", padded(2049), false);
+    add(
+        "text after the object",
+        format!(r#"{{{gap},"intent":"print"}} x"#),
+        false,
+    );
+    for (why, text) in [
+        ("a list", "[]"),
+        ("null", "null"),
+        ("no text", ""),
+        ("a cut object", "{\"kind\":"),
+    ] {
+        add(why, text.into(), false);
+    }
+    v
+}
+
+/// Reports for the vector, oldest first: who sends it (a number) and the body. Fourteen reporters renew their own
+/// reports, few of them measure reachability in `ed1`, and some rows stay below k.
+fn gap_run() -> Vec<(u8, Value)> {
+    let mut x = 0x5eed_u64;
+    // xorshift64: the same run on every machine.
+    let mut next = |n: u64| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x % n
+    };
+    (0..360)
+        .map(|_| {
+            let by = next(14) as u8;
+            // `ed1` + `1` sorts before `ed` + `11.2` on the gateway: it joins kind, app and version.
+            let (app, version) = (
+                ["ed", "ed1", "browser:main"][next(3) as usize],
+                ["1", "11.2"][next(2) as usize],
+            );
+            if next(2) == 0 {
+                let i = ["print", "print", "capture", "capture", "wait", "read"][next(6) as usize];
+                return (
+                    by,
+                    json!({"kind": "cannot_do", "app": app, "app_version": version, "intent": i}),
+                );
+            }
+            let controls = 1 + next(400);
+            let mut b = json!({"kind": "a11y", "app": app, "app_version": version, "controls": controls,
+                               "unlabeled": next(controls + 1)});
+            if next(10) < if app == "ed1" { 2 } else { 7 } {
+                b["unreachable"] = json!(next(controls + 1));
+            }
+            (by, b)
+        })
+        .collect()
+}
+
+/// NXDB-68: both boards take and refuse the same bodies and list the same rows. `NXDB_WRITE_NETWORK_VECTORS=1` writes
+/// the vector again. It also pins one signed report, for programs that report to `nxdb serve`.
+#[test]
+fn gap_vector_with_the_p2p_ai_gateway() {
+    use nxdb::serve_embodied::Embodied;
+    use nxdb::serve_gaps::{message, sign, SignedGap};
+    const K: usize = 5;
+    // Signed by hand: `sign` refuses what a board would refuse.
+    let signed = |seed: u8, at: i64, report: &str| {
+        let (k, report) = (key(seed), report.to_string());
+        let node_key = public(&k);
+        let sig = hex(k.sign(&message(&node_key, at, &report)).as_ref());
+        serde_json::to_vec(&SignedGap {
+            report,
+            node_key,
+            signed_at: at,
+            sig,
+        })
+        .unwrap()
+    };
+    let bodies = gap_bodies();
+    let d = tmp("gap-bodies");
+    let e = Embodied::open(&d.0).unwrap();
+    let taken = json!({"recorded": true, "reporters_needed": K});
+    for (i, (why, text, ok)) in bodies.iter().enumerate() {
+        // One reporter per body, so no report is stale or over a daily limit.
+        let got = e.report_gap(&d.0, None, &signed(i as u8 + 1, T, text), K, T);
+        let want = if *ok {
+            (200, taken.clone())
+        } else {
+            (400, json!({"error": "bad_gap"}))
+        };
+        assert_eq!(got, want, "{why}: {text}");
+    }
+    drop(e);
+    let d = tmp("gap-run");
+    let e = Embodied::open(&d.0).unwrap();
+    let run = gap_run();
+    for (i, (by, b)) in run.iter().enumerate() {
+        let r = e.report_gap(&d.0, None, &signed(by + 1, T + i as i64, &b.to_string()), K, T);
+        assert_eq!(r, (200, taken.clone()), "{b}");
+    }
+    let some = |s: &'static str| (!s.is_empty()).then_some(s);
+    let answers: Vec<Value> = [
+        ("", ""),
+        ("a11y", ""),
+        ("cannot_do", ""),
+        ("", "ed"),
+        ("a11y", "ed1"),
+        ("cannot_do", "browser:main"),
+        ("", "unknown"),
+    ]
+    .into_iter()
+    .map(|(kind, app)| {
+        let (status, v) = e.gaps(some(kind), some(app), K, T);
+        assert_eq!(status, 200);
+        json!({"kind": kind, "app": app, "answer": v})
+    })
+    .collect();
+    for (kind, app) in [("story", ""), ("", "a b")] {
+        assert_eq!(e.gaps(some(kind), some(app), K, T).0, 400);
+    }
+    // The run must reach what it is for: rows below k, and rows with and without a reachability median.
+    let rows = answers[0]["answer"]["data"].as_array().unwrap();
+    let all: std::collections::BTreeSet<_> = run
+        .iter()
+        .map(|(_, b)| {
+            (
+                b["kind"].to_string(),
+                b["app"].to_string(),
+                b["app_version"].to_string(),
+                b["intent"].to_string(),
+            )
+        })
+        .collect();
+    let reach = |has: bool| {
+        rows.iter()
+            .filter(|r| r["kind"] == "a11y" && r.get("median_unreachable_share").is_some() == has)
+            .count()
+    };
+    assert!(
+        rows.len() < all.len() && reach(true) > 1 && reach(false) > 1,
+        "{rows:?}"
+    );
+    let gap = json!({"kind": "cannot_do", "app": "ed", "app_version": "1", "intent": "print"});
+    let one = sign(&key(1), &gap, T).unwrap();
+    // `signer` is the field `node_key`: under that name the secret scan takes the public test key for an API key.
+    let example = json!({"report": one.report, "signer": one.node_key, "signed_at": one.signed_at, "sig": one.sig});
+    let doc = json!({
+        "about": "NXDB-68 gap board vector written by nexus-database crates/nxdb/tests/embodied_network.rs. Test seeds only.",
+        "min_reporters": K,
+        "taken": taken,
+        "bodies": bodies.iter().map(|(why, text, ok)| json!({"why": why, "text": text, "ok": ok})).collect::<Vec<_>>(),
+        "reports": run.iter().map(|(by, b)| json!([by, b])).collect::<Vec<_>>(),
+        "answers": answers,
+        "signed": example,
+    });
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(GAP_VECTOR);
+    if std::env::var_os("NXDB_WRITE_NETWORK_VECTORS").is_some() {
+        // One entry per line: small, and a change shows as the lines that changed.
+        let list = |k: &str| {
+            let v: Vec<String> = doc[k].as_array().unwrap().iter().map(|x| format!("  {x}")).collect();
+            format!("[\n{}\n ]", v.join(",\n"))
+        };
+        let text = format!(
+            "{{\n \"about\": {},\n \"min_reporters\": {K},\n \"taken\": {},\n \"signed\": {},\n \"bodies\": {},\n \"reports\": {},\n \"answers\": {}\n}}\n",
+            doc["about"], doc["taken"], doc["signed"], list("bodies"), list("reports"), list("answers"),
+        );
+        std::fs::write(&path, text).unwrap();
+    }
+    let held: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(held, doc, "the vector must be written again and copied to P2P-AI");
+}
+
+/// NXDB-68 over the network: any token reports for its own machine, a row shows from the k-th machine on, and a body's
+/// reports go from the command line to the board as they are printed.
+#[test]
+fn gaps_over_the_network() {
+    let d = tmp("gaps-net");
+    let rv: Value = serde_json::from_str(include_str!("data/embodied-revocations-vector.json")).unwrap();
+    let srv = Srv::start(ServeConfig {
+        root: d.0.clone(),
+        embodied: true,
+        warn_k: 3,
+        revocations_key: Some(rv["public_key"].as_str().unwrap().into()),
+        ..Default::default()
+    });
+    let c = srv.client("reader");
+    let gap = json!({"kind": "cannot_do", "app": "ed", "app_version": "1", "intent": "print"});
+    let taken = json!({"recorded": true, "reporters_needed": 3});
+    // SECURITY: one machine, however often it reports, is one reporter (CWE-294).
+    assert_eq!(c.report_gap(&key(1), &gap).unwrap(), taken);
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    assert_eq!(c.report_gap(&key(1), &gap).unwrap(), taken);
+    assert_eq!(c.report_gap(&key(2), &gap).unwrap(), taken);
+    let empty = json!({"object": "list", "data": [], "min_reporters": 3});
+    assert_eq!(c.gaps(None, None).unwrap(), empty);
+
+    // The third machine reports what its body counted, from the command line.
+    let (body, keys) = (d.0.join("body"), d.0.join("keys"));
+    let (body, keys) = (body.to_str().unwrap(), keys.to_str().unwrap());
+    cli(&["body", "init", body]).unwrap();
+    cli(&[
+        "body", "gap", "note", body, "--app", "ed", "--intent", "print", "--reason", "no_route",
+    ])
+    .unwrap();
+    let args = ["body", "gap", "reports", body, "--app", "ed", "--app-version", "1"];
+    let plain = cli(&args).unwrap();
+    assert_eq!((&plain["reports"], plain.get("signed")), (&json!([gap]), None));
+    let signed = cli(&[&args[..], &["--key-dir", keys]].concat()).unwrap()["signed"].clone();
+    assert_eq!(signed.as_array().unwrap().len(), 1);
+    let post = |tok: &str, body: &str| {
+        use std::io::{Read, Write};
+        let mut s = std::net::TcpStream::connect(srv.addr).unwrap();
+        let n = body.len();
+        write!(s, "POST /v1/embodied/gaps HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {tok}\r\nContent-Length: {n}\r\nConnection: close\r\n\r\n{body}").unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out.split(' ').nth(1).unwrap().parse::<u16>().unwrap()
+    };
+    let text = signed[0].to_string();
+    // SECURITY: no token, another machine's name, a changed report and the unsigned shape are refused.
+    assert_eq!(post("wrong", &text), 401);
+    let key_of = signed[0]["node_key"].as_str().unwrap();
+    assert_eq!(post("reader", &text.replace(key_of, &public(&key(4)))), 400);
+    assert_eq!(post("reader", &text.replace("print", "click")), 400);
+    let unsigned =
+        json!({"reporter": public(&key(5)), "kind": "cannot_do", "app": "ed", "app_version": "1", "intent": "print"});
+    assert_eq!(post("reader", &unsigned.to_string()), 400);
+    assert_eq!(c.gaps(None, None).unwrap(), empty);
+    assert_eq!(post("reader", &text), 200);
+    let mut row = gap.clone();
+    row["reporters"] = json!(3);
+    let got = c.gaps(Some("cannot_do"), Some("ed")).unwrap();
+    assert_eq!(got["data"], json!([row]));
+    // SECURITY: no reporter is named (CWE-359).
+    assert!(![public(&key(1)), key_of.to_string()]
+        .iter()
+        .any(|k| got.to_string().contains(k.as_str())));
+    assert_eq!(post("reader", &text), 409, "the same report again");
+    assert_eq!(c.gaps(Some("a11y"), None).unwrap(), empty);
+    assert_eq!(c.gaps(Some("story"), None).unwrap_err(), "bad_filter");
+
+    // SECURITY: a revoked machine reports nothing more.
+    let list = json!({"issued_at": now(), "keys": [public(&key(6))], "scopes": [], "v": 1}).to_string();
+    let prefix = nxdb::serve_witness::REVOCATIONS_PREFIX;
+    let sig = hex(key(0x6b).sign(format!("{prefix}{list}").as_bytes()).as_ref());
+    let doc = json!({"list": list, "sig": sig}).to_string();
+    nxdb::serve_witness::post_revocations(&d.0, doc.as_bytes(), rv["public_key"].as_str().unwrap(), now()).unwrap();
+    assert_eq!(c.report_gap(&key(6), &gap).unwrap_err(), "gap report: revoked");
 }

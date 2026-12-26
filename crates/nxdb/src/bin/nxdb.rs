@@ -144,7 +144,7 @@ const USAGE: &str = "usage:
   nxdb body skill forget <body-dir> <name>
   nxdb body gap list <body-dir> [--app APP]
   nxdb body gap note <body-dir> --app APP --intent WORD --reason no_skill|no_route|diverged|gave_up
-  nxdb body gap reports <body-dir> --app APP --app-version VERSION [--min-count 1..1000000]
+  nxdb body gap reports <body-dir> --app APP --app-version VERSION [--min-count 1..1000000] [--key-dir DIR]
   nxdb body gap forget <body-dir> --app APP --intent WORD
   nxdb body competence assess <body-dir> <domain> [--at MOMENT]
   nxdb body competence report <body-dir>
@@ -2539,7 +2539,17 @@ fn body_gap_competence_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (
             let app = flag(args, "--app").ok_or_else(|| usage("body gap reports needs --app"))?;
             let ver = flag(args, "--app-version").ok_or_else(|| usage("body gap reports needs --app-version"))?;
             let min = bounded_flag(args, "--min-count", 1, 1, 1_000_000)?;
-            print(&nxdb::body_gaps::reports(&Body::open(d).map_err(rt)?, app, ver, min).map_err(rt)?).map_err(rt)
+            let r = nxdb::body_gaps::reports(&Body::open(d).map_err(rt)?, app, ver, min).map_err(rt)?;
+            let mut out = serde_json::to_value(&r).map_err(|e| rt(e.to_string()))?;
+            // NXDB-68: `nxdb serve --embodied` takes a report only when its machine signed it.
+            if let Some(kd) = flag(args, "--key-dir") {
+                let key = nxdb::body_pack::load_or_create_key(Path::new(kd), d).map_err(rt)?;
+                let now = nxdb::body_receipts::now_ms();
+                let signed: Result<Vec<_>, String> =
+                    r.reports.iter().map(|x| nxdb::serve_gaps::sign(&key, x, now)).collect();
+                out["signed"] = serde_json::json!(signed.map_err(rt)?);
+            }
+            print(&out).map_err(rt)
         }
         Some("gap forget") => {
             let app = flag(args, "--app").ok_or_else(|| usage("body gap forget needs --app"))?;
