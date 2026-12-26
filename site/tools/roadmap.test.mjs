@@ -13,16 +13,15 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CORRECTIONS, LIBRARY_ONLY, SMALL_EVIDENCE, checkLibraryOnly, countRows, loadPlan, parsePlan, plain, planHtml, statusOf } from './roadmap.mjs';
+import { LIBRARY_ONLY, SMALL_EVIDENCE, checkLibraryOnly, countRows, loadPlan, parsePlan, plain, planHtml, statusOf } from './roadmap.mjs';
 import { MEASURED, checkMeasured, countRustTests, homeHtml } from './home.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 /** A plan that holds every row the remarks need, plus the given table lines. */
 function fakePlan(extra = '') {
-  const need = Object.entries(CORRECTIONS).map(([id, c]) => `| ${id} | Guards | **done (2026-12-17):** ${c.match} | - |`)
-    .concat(Object.entries(SMALL_EVIDENCE).map(([id, [name]]) => `| ${id} | Small | **done (2026-12-17):** \`${name}\` | - |`))
-    .concat(Object.keys(LIBRARY_ONLY).map((id) => `| ${id} | Library part | **done (2026-12-17):** x | - |`));
+  const need = Object.entries(SMALL_EVIDENCE).map(([id, [name]]) => `| ${id} | Small | **done (2026-12-17):** \`${name}\` | - |`)
+    .concat(Object.keys(LIBRARY_ONLY).map((id) => `| ${id} | Library part | **library, nothing calls it yet (2026-12-26):** x | - |`));
   return `# Plan\n\n## 9. Rows\n\n| Id | Task | Status | Done when |\n|---|---|---|---|\n${need.join('\n')}\n${extra}`;
 }
 
@@ -35,6 +34,7 @@ test('the first words of the status cell decide, not a word further on', () => {
   assert.equal(statusOf('not planned'), 'no');
   assert.equal(statusOf('partly done'), 'partial');
   assert.equal(statusOf('done 2026-12-13, target not met: 5 ms'), 'missed');
+  assert.equal(statusOf('**library, nothing calls it yet (relabelled 2026-12-26):** `x`'), 'library');
   assert.equal(statusOf(''), 'open');
 });
 
@@ -61,9 +61,15 @@ test('the status is read from the column with that name; a table without one use
 });
 
 test('a plan row that no longer fits its remark stops the build (CWE-754)', () => {
-  assert.throws(() => parsePlan(fakePlan().replace(CORRECTIONS['NXDB-9b..d'].match, '/other')), /CORRECTIONS/);
+  const fix = { 'NXDB-999': { match: '/some/route', status: 'partial', note: 'Not there.' } };
+  const plan = fakePlan('| NXDB-999 | Routes | **done (2026-12-17):** /some/route | - |\n');
+  assert.deepEqual(parsePlan(plan, fix).filter((r) => r.id === 'NXDB-999').map((r) => [r.status, r.note]), [['partial', 'Not there.']]);
+  assert.throws(() => parsePlan(plan.replace('/some/route', '/other'), fix), /CORRECTIONS/);
   assert.throws(() => parsePlan(fakePlan().replace(SMALL_EVIDENCE['NXDB-8'][0], 'real_eval')), /SMALL_EVIDENCE/);
   assert.throws(() => parsePlan(fakePlan().replace('| NXDB-24 |', '| NXDB-2400 |')), /LIBRARY_ONLY/);
+  // A part that got a caller, and a new part without one: the plan and the list must say the same.
+  assert.throws(() => parsePlan(fakePlan().replace(/(\| NXDB-24 \| Library part \| \*\*)library, nothing calls it yet/, '$1done')), /no longer marks NXDB-24/);
+  assert.throws(() => parsePlan(fakePlan('| NXDB-998 | New part | library, nothing calls it yet | - |\n')), /marks NXDB-998/);
 });
 
 test('the "no command uses it" remark is refused as soon as another file uses the part', () => {
@@ -84,7 +90,7 @@ test('plan text is escaped (CWE-79), cut to a fixed length (CWE-400) and names n
 
 test("this repository's plan: every row has a status, and no total of the generated idea lists is shown", () => {
   const rows = loadPlan(REPO); const n = countRows(rows);
-  assert.equal(n.done + n.missed + n.partial + n.open + n.no, n.total);
+  assert.equal(n.done + n.library + n.missed + n.partial + n.open + n.no, n.total);
   assert.ok(n.open > 0 && n.missed > 0, 'open and missed rows exist, so the page must show some');
   assert.equal(new Set(rows.map((r) => r.id)).size, rows.length, 'no row twice');
   assert.ok(!/1,652,200|8,261,000|Pheonix/.test(planHtml(rows, 'plan.html')));

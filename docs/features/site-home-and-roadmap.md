@@ -31,17 +31,18 @@ from the column with that name. In the Windows list, which has no such column, i
 | Shown | When |
 |---|---|
 | Built | the status starts with done, built, passed or study done |
-| Built, goal missed | the same, but the cell says that a target was not met or that the result was negative |
+| Built, not used yet | the status starts with "library, nothing calls it yet" |
+| Built, goal missed | the status starts as for Built, but the cell says that a target was not met or that the result was negative |
 | Partly | the status starts with partly or partial, or some parts are named as missing |
 | Open | everything else |
 | Not planned | not planned, not needed, closed, or "RETESTED <date>, not built" |
 
-Three lists in the file add remarks where the code shows less than the plan says:
+Three lists in the file check the plan against the code or add a remark:
 
-- `LIBRARY_ONLY`: built parts that no command, server route or other module calls. `checkLibraryOnly` looks each name
-  up in the Rust sources.
+- `LIBRARY_ONLY`: the names behind each row marked "library, nothing calls it yet". The build stops when the plan and this list
+  name different rows. `checkLibraryOnly` looks each name up in the Rust sources.
 - `SMALL_EVIDENCE`: rows whose evidence is a small unit test and not a measurement.
-- `CORRECTIONS`: rows where the plan is wrong. Today that is one row (NXDB-9b..d, the guards web route).
+- `CORRECTIONS`: rows where the plan is wrong. It is empty since the plan was corrected on 2026-12-26.
 
 **Home page (`home.mjs`).** Every measured figure stands in `MEASURED` with its document and the exact text that must
 be found there. `countRustTests` counts `#[test]` functions; the page says "tests in the source", not "passed".
@@ -68,7 +69,8 @@ node --test site/tools/roadmap.test.mjs
 ```
 
 - To change a figure on the home page, change the text in `home.mjs` and the matching entry in `MEASURED`.
-- When a library-only part gets its first command, the build stops and names it. Remove its entry from `LIBRARY_ONLY`.
+- When a library-only part gets its first command, the build stops and names it. Remove its entry from `LIBRARY_ONLY` and
+  change the row of the plan.
 - Do not edit the two `index.html` files: the next build replaces them.
 
 ## 5. Dependencies
@@ -90,6 +92,7 @@ node --test site/tools/roadmap.test.mjs
 | Message | Fix |
 |---|---|
 | `home page: "..." is no longer in ...` | The study changed. Correct the sentence on the page and the entry in `MEASURED`. |
-| `... is now used in ...; take it out of LIBRARY_ONLY` | Good news: the part has a caller. Remove the name. |
+| `... is now used in ...; take it out of LIBRARY_ONLY` | Good news: the part has a caller. Remove the name and correct the row of the plan. |
+| `the plan no longer marks ... as a library`, `the plan marks ... as a library` | The plan and `LIBRARY_ONLY` differ. Look for a caller in the sources, then change the one that is wrong. |
 | `the plan row ... changed` | Read the row again and update or remove its entry in `CORRECTIONS` or `SMALL_EVIDENCE`. |
 | `the plan has too few rows or changed its form` | The tables lost their `Id` column, or the file moved. |
