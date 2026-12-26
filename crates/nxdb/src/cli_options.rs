@@ -80,6 +80,10 @@ const COMMANDS: &[Command] = &[
     c("convert import", 2, 2, "--wear-ledger= --enforce-wear"),
     c("convert export", 2, 2, "--wear-ledger= --enforce-wear"),
     c("convert tensor", 2, 2, ""),
+    c("share add", 3, 3, ""),
+    c("share list", 1, 1, ""),
+    c("share export", 3, 3, ""),
+    c("share remove", 2, 2, ""),
     c(
         "lineage merge",
         1,

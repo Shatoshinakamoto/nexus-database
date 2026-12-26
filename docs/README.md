@@ -25,6 +25,7 @@
 | [features/network-server.md](features/network-server.md) | `nxdb serve` over HTTPS (TLS 1.3), tokens, limits, audit log, verified partition fetch, `NxdbClient`, signed body pack commons (NXDB-64 / 64b, NXDB-58.40), isolated tenants with quotas (`--tenants`) |
 | [research/nxdb88-body-read-replicas.md](research/nxdb88-body-read-replicas.md) | NXDB-88 design only: body read replicas in one owner's fleet by journal shipping, and what must land first |
 | [research/nxdb24-learned-index.md](research/nxdb24-learned-index.md) | NXDB-24: a learned index pays only from about 100,000 evenly spread keys, and no lookup here is that big |
+| [research/nxdb62-shared-tensors.md](research/nxdb62-shared-tensors.md) | NXDB-62: disk saved by sharing identical tensors, measured on one model family |
 | [research/nxdb81-latent-prefix-bytes.md](research/nxdb81-latent-prefix-bytes.md) | NXDB-81: prefix files in the KV cache's own format: what was wrong, what is written now, bytes and times for each format |
 | [research/nxdb-relevance-floor.md](research/nxdb-relevance-floor.md) | `compose --min-overlap`: 0.5 keeps every on-topic hit, off-topic context 974 -> 159 tokens (PC-20 finding); runtime chat default |
 | [research/nxdb-word-variants.md](research/nxdb-word-variants.md) | Opt-in query-time word variants (`store query --variants N`): plural swaps found 179 / 175 of 200, `loader` for `loading` 136 / 150 with 8 variants and 192 / 189 with 16, exact queries unchanged, 15 to 20 ms more only on non-exact queries |
@@ -44,6 +45,7 @@
 | [commands/nxdb77-paraphrase-study.md](commands/nxdb77-paraphrase-study.md) | `scripts/bench/nxdb77_paraphrase_study.py`: the measurement behind it |
 | [commands/nxdb91-notebook-retrieval.md](commands/nxdb91-notebook-retrieval.md) | `scripts/bench/nxdb91_notebook_retrieval.py`: model-free measure of whether the notebook shows the asked fact, for one or more builds |
 | [commands/nxdb54-notebook-vs-catdb.md](commands/nxdb54-notebook-vs-catdb.md) | `scripts/bench/nxdb54_notebook_vs_catdb.py`: `nxdb notebook` against `nexus-catdb notebook` on the same passages with a mock model |
+| [commands/nxdb-share.md](commands/nxdb-share.md) | `nxdb share`: several model files with each identical tensor kept once (NXDB-62) |
 | [commands/nxdb-roles.md](commands/nxdb-roles.md) | `nxdb roles` import, pick and eval |
 | [features/experience-memory.md](features/experience-memory.md) | Experience memory of a store (catdb LRN parity) |
 | [features/tiers.md](features/tiers.md) | Hot / warm / archive tiers, sealed archives, detach and re-attach |

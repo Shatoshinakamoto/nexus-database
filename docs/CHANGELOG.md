@@ -2,6 +2,18 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — `nxdb share`: model files with each identical tensor kept once (NXDB-62)
+
+### Added
+- `nxdb share add, list, export, remove` for GGUF and safetensors files ([commands/nxdb-share.md](commands/nxdb-share.md)).
+  Three quantisations of one small model take 19.3 % less disk; a fine-tune shares nothing
+  ([research/nxdb62-shared-tensors.md](research/nxdb62-shared-tensors.md)).
+
+### Fixed
+- The shared-blob library, which no program called yet: two writers could drop each other's references, a removal
+  deleted blobs before it saved the index, registering an id twice left its old blobs for ever, and an existing blob
+  was shared without being checked.
+
 ## 2026-12-26 — Public site: a guide for tables, and skills that send stay here
 
 ### Added
