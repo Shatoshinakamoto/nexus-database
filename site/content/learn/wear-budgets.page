@@ -103,9 +103,9 @@ What happens in each of these jobs:
 
 1. Before the job writes, the program looks up the drive and notes the planned bytes.
 2. The job runs.
-3. The plan is replaced by the bytes that were really written. If the job breaks off, the planned bytes stay noted, so
-   the ledger counts too much rather than too little. This is also so for a mistake: `forget` with a number that does
-   not exist noted about 2 MB here.
+3. The plan is replaced by the bytes that were really written. This is also so when the job ends with an error: `forget`
+   with a number that does not exist costs nothing. Only when the program is killed, or when `nxdb probe-write` fails,
+   the planned bytes stay noted. Then the ledger counts too much rather than too little.
 
 The day starts at midnight UTC. The ledger keeps the last 31 days.
 
@@ -119,11 +119,11 @@ nxdb pack photo.nxdbp --seg extent photo photo.jpg --wear-ledger small.json --en
 ```
 
 ```text title="answer"
-nxdb: wear budget: drive vda has 0.00 of 0.00 GB used today and this job plans 0.00 GB (see `nxdb wear status`; drop --enforce-wear or raise --share-pct)
+nxdb: wear budget: drive vda has used 0 bytes of 54.8 KB today and this job plans 266.6 KB (see `nxdb wear status`; drop --enforce-wear or raise --share-pct)
 ```
 
-No file was made. The amounts are shown in GB, so ours round to zero. Without `--enforce-wear` the same command writes
-the file and prints a warning. With `--enforce-wear` but no ledger, a command stops before it writes, because there is
+No file was made, and nothing was noted in the ledger. Without `--enforce-wear` the same command writes the file and prints
+a warning with the same three amounts. With `--enforce-wear` but no ledger, a command stops before it writes, because there is
 no budget it could keep to. The difference between warning and refusing is meant that way:
 
 | Who writes | Over the budget |
@@ -160,6 +160,8 @@ counted under `background`, jobs you start by hand under `operator`.
 - Two jobs at the same time take turns with a lock file. The new ledger is written next to the old one and then takes
   its name, so a crash never leaves half a ledger (CWE-362).
 - A lock file that is older than ten minutes counts as left behind.
+- A job that is refused or ends with an error is charged only for what it had written. So wrong requests cannot use up the
+  budget of the day (CWE-400).
 :::
 
 :::honest What it does not do

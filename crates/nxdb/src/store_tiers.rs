@@ -760,8 +760,8 @@ pub(crate) fn refuse_if_tiered(dir: &Path) -> Result<(), String> {
     match s.placed.keys().filter(|n| !parts.join(n).exists()).count() {
         0 => Ok(()),
         n => Err(format!(
-            "{n} partitions are on the warm or archive tier: run `nxdb store tiers <store> move --to hot --all \
-             --wear-ledger FILE` first"
+            "{} on the warm or archive tier: run `nxdb store tiers <store> move --to hot --all --wear-ledger FILE` first",
+            if n == 1 { "1 partition is".into() } else { format!("{n} partitions are") }
         )),
     }
 }

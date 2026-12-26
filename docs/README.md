@@ -18,13 +18,13 @@
 | [files/site-lab-specs.md](files/site-lab-specs.md) | `site/assets/lab/specs/<id>.js`: the lab spec format, every field and limit, and every lab that has a spec |
 | [commands/site-check-labs.md](commands/site-check-labs.md) | `site/tools/check-labs.mjs`: checks every lab's model, worked examples and cited source files |
 | [roadmap/NXDB-ARCHITECTURE-PLAN.md](roadmap/NXDB-ARCHITECTURE-PLAN.md) | The architecture, honest limits, science base, TwIL-8B track, NXDB and TWL rows, PC checks |
-| [`roadmap/OMASHEET-CONCEPTS.md`](./roadmap/OMASHEET-CONCEPTS.md) | Omasheet concepts plan (OMS, 2026-12-21): this repo's rows; full plan and `.nxs` format in nexus-engine. |
+| [`roadmap/OMASHEET-CONCEPTS.md`](./roadmap/OMASHEET-CONCEPTS.md) | Omasheet concepts plan (OMS): this repo's six rows, built 2026-12-26; full plan and `.nxs` format in nexus-engine. |
 | [features/knowledge-branches.md](features/knowledge-branches.md) | Persistent knowledge branches: zero-copy branch, store snapshot, diff, three-way merge (UNXDB-1) |
 | [features/command-options.md](features/command-options.md) | How `nxdb` checks the options of every command before it starts, so that a mistyped one is never lost |
 | [features/network-server.md](features/network-server.md) | `nxdb serve` over HTTPS (TLS 1.3), tokens, limits, audit log, verified partition fetch, `NxdbClient`, signed body pack commons (NXDB-64 / 64b, NXDB-58.40), isolated tenants with quotas (`--tenants`) |
 | [research/nxdb88-body-read-replicas.md](research/nxdb88-body-read-replicas.md) | NXDB-88 design only: body read replicas in one owner's fleet by journal shipping, and what must land first |
 | [research/nxdb24-learned-index.md](research/nxdb24-learned-index.md) | NXDB-24: a learned index pays only from about 100,000 evenly spread keys, and no lookup here is that big |
-| [research/nxdb81-latent-prefix-bytes.md](research/nxdb81-latent-prefix-bytes.md) | NXDB-81: bytes and read time per prefix for f32 rows against an int8 latent form, and why such models get no prefix file today |
+| [research/nxdb81-latent-prefix-bytes.md](research/nxdb81-latent-prefix-bytes.md) | NXDB-81: prefix files in the KV cache's own format: what was wrong, what is written now, bytes and times for each format |
 | [research/nxdb-relevance-floor.md](research/nxdb-relevance-floor.md) | `compose --min-overlap`: 0.5 keeps every on-topic hit, off-topic context 974 -> 159 tokens (PC-20 finding); runtime chat default |
 | [research/nxdb-word-variants.md](research/nxdb-word-variants.md) | Opt-in query-time word variants (`store query --variants N`): plural swaps found 179 / 175 of 200, `loader` for `loading` 136 / 150 with 8 variants and 192 / 189 with 16, exact queries unchanged, 15 to 20 ms more only on non-exact queries |
 | [research/nxdb-chunk-compression.md](research/nxdb-chunk-compression.md) | Per-chunk zstd: document text 87 % smaller, f16 weights 24 %, Q8 weights ~1 %; real-docs store 43 % smaller, same 300/300 answers, same query time |
@@ -131,6 +131,7 @@
 | [features/composer.md](features/composer.md) | Focal context composer: route, rank, compress, budget, provenance (`nxdb compose`) |
 | [features/research-cache.md](features/research-cache.md) | Research cache: links already read and learned are not fetched again (`nxdb store research-lookup / research-remember`, MCP `nxdb_research_lookup`) |
 | [features/document-import.md](features/document-import.md) | Document import: office files, PDFs, e-books (via nexus-docconv) and Markdown taught as cited parts (`nxdb store import`) |
+| [features/tables.md](features/tables.md) | Tables with formulas, units and exact numbers: sheets, table files, views on CSV and Parquet, answers that keep units (`nxdb table`, `nxdb view`) |
 | [features/sliced-sketch.md](features/sliced-sketch.md) | Sliced sketch: the router's sketch test from disk or a compact RAM copy (`nxdb store slice`, `--sliced`) |
 | [features/store-edits.md](features/store-edits.md) | Teach and forget one document in a store; append-only commit journal (NXDB-38e); compaction; crash recovery (`nxdb store teach / forget / compact`) |
 | [features/explain-and-history.md](features/explain-and-history.md) | Why a question got its context (`nxdb explain`) and what a store had learned at a moment (`nxdb store history --at`) |
@@ -186,6 +187,7 @@
 | [files/nxdb-serve-tenants.md](files/nxdb-serve-tenants.md) | `nxdb serve --tenants` file: tenant folders, token SHA-256 digests, quotas; how to change it safely |
 | [files/nxdb-partition-signature.md](files/nxdb-partition-signature.md) | Partition signature (`.sig`), signing key and trust files |
 | [files/nxdb-store-layout.md](files/nxdb-store-layout.md) | Routed store folder: shard partitions, sketch and topic-count encodings |
+| [files/nxdb-table-format.md](files/nxdb-table-format.md) | Table files (`nxdb-table-v1`): a calculated sheet as a partition file |
 | [files/nxdb-sliced-sketch.md](files/nxdb-sliced-sketch.md) | Sliced sketch file (`sketch-sliced.nxdbp`, `nxdb-sliced-bloom-v1`): groups, rows, store binding |
 | [files/nxdb-research-cache.md](files/nxdb-research-cache.md) | `research.nxdbp` (v3 checkpoint: binary index + entry lines), `research.journal` and `research-hits.bin`: research cache entries (link, title, topic, document references, times, hits) and the store stamp |
 | [files/nxdb-store-edits.md](files/nxdb-store-edits.md) | Store edit files: `edits.journal` (NXDB-38e), `edits.nxdbp` checkpoint (`nxdb-edits-v2`, v1 read), `ids.nxdbp` (`nxdb-ids-v1`), `edits-log.jsonl`, `edit.lock`, `imports.nxdbp`, `.next` files |
@@ -205,6 +207,7 @@
 | [commands/nxdb38c-plain.md](commands/nxdb38c-plain.md) | `scripts/bench/nxdb38c_plain.py`: plain-question set (plus bare-name control) from the DBpedia corpus for NXDB and catdb |
 | [commands/nxdb38b-scale.md](commands/nxdb38b-scale.md) | `scripts/bench/nxdb38b_scale.py`: research remember cost as a store learns 400 pages, NXDB vs catdb |
 | [commands/nxdb38-bench.md](commands/nxdb38-bench.md) | `scripts/bench/nxdb38_bench.py`: research cache and document import, NXDB vs catdb through their CLIs |
+| [commands/nxdb-tables-bench.md](commands/nxdb-tables-bench.md) | `scripts/bench/nxdb_tables.py`: stored tables, views and answers with units; `make_table_fixtures.py`: Parquet test files |
 | [commands/nxdb36-oneshot.md](commands/nxdb36-oneshot.md) | Times one-shot NXDB and catdb commands (`scripts/bench/nxdb36_oneshot.py`) |
 | [commands/mcp-conformance-client.md](commands/mcp-conformance-client.md) | Checks `nxdb mcp` with the official MCP Python SDK |
 | [commands/fetch-rows.md](commands/fetch-rows.md) | Fetches a spread sample of a public Hugging Face dataset for `nxdb safeguards data` |

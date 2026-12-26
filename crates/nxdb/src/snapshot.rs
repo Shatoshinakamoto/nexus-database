@@ -355,7 +355,8 @@ pub fn create(store_dir: &Path, out: &Path, label: &str, key_dir: Option<&Path>)
     if !label.is_empty() && !sign::valid_label(label) {
         return Err("label: up to 128 letters, digits, space and ._:-@/".into());
     }
-    let rr = PartitionReader::open(&store_dir.join("router.nxdbp")).map_err(|_| "not an nxdb store".to_string())?;
+    // A folder without a store is said in words, as every other command does.
+    let rr = store::open_router(store_dir)?;
     if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(store::STORE_FORMAT) {
         return Err("not an nxdb store".into());
     }

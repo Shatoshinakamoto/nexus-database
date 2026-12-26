@@ -1,8 +1,8 @@
 /**
  * File: site/assets/lab/specs/nxdb-merge-grow-train.js
  * Purpose: Visual Lab spec for building a model from other models without copying what stayed the same. It follows
- *          `merge_linear_with` and `grow_depth` in crates/nxdb/src/lineage.rs (which parts are kept by reference
- *          and how many new bytes are planned) and `GrowthCaps::check` in crates/nxdb/src/growth_caps.rs (the two
+ *          `merge_exact` (behind `merge_linear_with`) and `grow_depth` in crates/nxdb/src/lineage.rs (which parts
+ *          are kept by reference and how many new bytes are planned) and `GrowthCaps::check` in crates/nxdb/src/growth_caps.rs (the two
  *          caps and the free disk floor, checked in that order before the first byte is written).
  * Scope:   one example model of the lab's own, described below. The numbers are planned bytes, worked out the way
  *          the code plans them. They are not measurements of a real model.
@@ -11,8 +11,8 @@
  * Security: pure arithmetic on bounded numbers (CWE-20 handled by the caller); text only (CWE-79).
  * Source of every constant:
  *          lineage.rs: planned new bytes of a merge = bytes of the parts that differ + metadata + 4096 x (tensors +
- *          16) + 2^20 (1 MiB); of a merge with `recipe_only` = metadata + 2^20; of a depth grow = metadata +
- *          4096 x (tensors + 16) + 2^20. KINSHIP_MIN = 0.8. `elem_size`: 2 bytes for an F16 number.
+ *          16) + 2^20 (1 MiB); of a merge with `recipe_only` = the same without the parts that differ; of a
+ *          depth grow = metadata + 4096 x (tensors + 16) + 2^20. KINSHIP_MIN = 0.8. `elem_size`: 2 bytes for an F16 number.
  *          growth_caps.rs: DEFAULT_MIN_FREE_DISK_BYTES = 10 x 2^30 (10 GiB); no parameter cap and no storage cap
  *          until one is given (GrowthCaps::default); the sliders show "not given" as 0. The command counts no earlier bytes against
  *          the storage cap (`existing_bytes: 0` in `cmd_lineage`).
@@ -54,7 +54,7 @@ export default {
   status: 'opt-in',
   statusNote: 'Separate commands: nxdb lineage merge and nxdb lineage grow. The caps --max-parameters and --max-storage-bytes are off until given. 10 GiB of free disk is kept unless --min-free-bytes says otherwise.',
   sources: [
-    { path: 'crates/nxdb/src/lineage.rs', symbols: ['merge_linear_with', 'grow_depth', 'check_caps', 'SharedPart', 'KINSHIP_MIN', 'recipe_only', 'in_new_folder', 'elem_size'] },
+    { path: 'crates/nxdb/src/lineage.rs', symbols: ['merge_exact', 'grow_depth', 'check_caps', 'SharedPart', 'KINSHIP_MIN', 'recipe_only', 'in_new_folder', 'elem_size'] },
     { path: 'crates/nxdb/src/growth_caps.rs', symbols: ['GrowthCaps', 'Planned', 'check', 'DEFAULT_MIN_FREE_DISK_BYTES', 'max_parameters', 'max_storage_bytes'] },
     { path: 'crates/nxdb/src/selftrain.rs', symbols: ['commit_generation'] },
     { path: 'crates/nxdb/src/bin/nxdb.rs', symbols: ['cmd_lineage', 'existing_bytes'] },
@@ -94,10 +94,9 @@ export default {
     const kept = parts - differing;
     const blended = differing * PARAMS_PER_BLOCK * BYTES_PER_PARAM;
     const records = PER_TENSOR * (tensors + EXTRA_RECORDS);
-    // merge_linear_with: the recipe plans metadata + 1 MiB only; a full merge adds the blended parts and the records.
+    // merge_exact: metadata + records + 1 MiB, and the blended parts only when it is not a recipe.
     // grow_depth: metadata + records + 1 MiB, no tensor bytes at all.
-    let newBytes = METADATA_BYTES + PLAN_BASE;
-    if (mode !== 'recipe') newBytes += records;
+    let newBytes = METADATA_BYTES + PLAN_BASE + records;
     if (mode === 'merge') newBytes += blended;
 
     // GrowthCaps::check, in its order. The first limit that is crossed ends the check.
@@ -145,7 +144,7 @@ export default {
         {
           title: 'Add up the new bytes',
           text: mode === 'recipe'
-            ? 'Only the recipe is kept: the sources, the mix and the checksum of the result. The mixed parts are built once in a temporary folder to get that checksum, then deleted. The plan does not count them.'
+            ? 'Only the recipe is kept: the sources, the mix and the checksum of the result. To get that checksum the mix is worked out once, but the mixed parts are never written. The list of tensors and the metadata are written for a moment, so the plan counts them.'
             : (grow
               ? 'Only the list of tensors (tables of numbers), the metadata and the build record are new.'
               : 'Parts that differ are mixed and written in full. The list of tensors (tables of numbers), the metadata and the build record come on top. Only plain numbers (F32, F16, BF16) can be mixed. A packed tensor that differs is refused.'),
@@ -206,7 +205,7 @@ export default {
   // 1) 8 blocks differ: 8 x 200 + 4.1992 = 1,604.1992 MiB. Free space needed 1.567 + 10 GiB, 14 GiB is there: written.
   // 2) 21 blocks differ: 4,204.1992 MiB is over the 4 GiB (4,096 MiB) that may be written: the disk check refuses.
   // 3) 8 blocks and a storage cap of 1.5 GiB = 1,536 MiB: 1,604.1992 is over, the storage check refuses.
-  // 4) Recipe only, 21 blocks: 2 + 1 = 3 MiB, so the same merge now passes.
+  // 4) Recipe only, 21 blocks: only the lists, 4.1992 MiB, so the same merge now passes.
   // 5) Grow by 16: 48 blocks, 435 tensors; 4096 x 451 = 1,847,296 bytes = 1.7617 MiB; 2 + 1 + 1.7617 = 4.7617 MiB.
   //    Parameters 49 x 104,857,600 = 5,138,022,400, over a cap of 5 billion: refused although almost nothing is written.
   // 6) The same grow with a cap of 5.25 billion passes.
@@ -214,7 +213,7 @@ export default {
     { params: { blocks: 8, maxParams: 0, maxStorage: 0 }, mode: 'merge', metric: 1604.1992, states: ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'] },
     { params: { blocks: 21, maxParams: 0, maxStorage: 0 }, mode: 'merge', metric: 4204.1992, states: ['ok', 'ok', 'ok', 'ok', 'ok', 'bad', 'bad'] },
     { params: { blocks: 8, maxParams: 0, maxStorage: 1.5 }, mode: 'merge', metric: 1604.1992, states: ['ok', 'ok', 'ok', 'ok', 'bad', 'bad', 'bad'] },
-    { params: { blocks: 21, maxParams: 0, maxStorage: 0 }, mode: 'recipe', metric: 3, states: ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'] },
+    { params: { blocks: 21, maxParams: 0, maxStorage: 0 }, mode: 'recipe', metric: 4.1992, states: ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'] },
     { params: { blocks: 16, maxParams: 5, maxStorage: 0 }, mode: 'grow', metric: 4.7617, states: ['ok', 'ok', 'ok', 'bad', 'bad', 'bad', 'bad'] },
     { params: { blocks: 16, maxParams: 5.25, maxStorage: 0 }, mode: 'grow', metric: 4.7617, states: ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'] },
   ],

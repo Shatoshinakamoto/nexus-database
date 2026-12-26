@@ -49,7 +49,9 @@ flowchart LR
 * **Typing that opens another screen for a moment** (2026-12-26): a list of suggestions opens under the field, one is picked, and the first
   screen is back. The route does not hold this text either, so `skill_compile` asks as above. No skill can hold it: it is listed in
   `left_out` with `to`, the screen that it opened, also with `include`, and the command warns on stderr. Make two skills then, one up to the
-  list and one from it, or fill the field in before the skill goes on. Only a list that one step leads out of is recognised.
+  list and one from it, or fill the field in before the skill goes on. When the way back has more than one step (pick, then confirm),
+  `skill_compile` does not stop, because a search that opened its results looks the same; the text is listed in `left_out` and the
+  command warns in the same way. Text that no own step led back from is another way and is not named.
 * **Suggest** (`skill_suggest`): proven multi-step routes between labelled screens of an app; nothing is stored.
   As for compile, only this machine's own counts make a route proven.
 * **Begin** (`skill_begin`): the agent must be on the start screen (`wrong_start` otherwise) and must give every
@@ -60,7 +62,9 @@ flowchart LR
   counted as a failure. **Abort** (`skill_abort`) ends a run as a failure, also one that was cut.
 * **Two programs, one body** (2026-12-26): two MCP servers can open the same body in turn. A run belongs to whoever moved it last:
   before every step the program compares its own copy with the position in the journal. When another program was handed a step of the run
-  since, also the same one again, the answer is `run_moved` and no step is handed out; when it ended there, `unknown_run`.
+  since, also the same one again, the answer is `run_moved` and no step is handed out; when it ended there, `unknown_run`. The body does
+  not know whether the other program still works: a program that takes the run over with `skill_resume` gets the step that the run waits
+  at once more, except one that sends, pays or deletes. Take a run over only when the other program has stopped.
 * **Resume** (`skill_resume`, NXDB-70, 2026-12-26): a run that was cut (the program was restarted, or the person took
   over) goes on. The body journals the position of every open run before it hands out a step: the skill, the digest of
   its content, the number of the step and the time. Typed text is never in it. `skill_list` lists `unfinished` runs when
@@ -215,8 +219,8 @@ No new dependency: `serde` / `serde_json` (=1.0.157), `sha2` (=0.10.9), `ring` (
 ## 8. Test evidence
 
 * 2026-12-26: `typing_that_does_not_change_the_screen_is_never_left_out_without_a_word`,
-  `typing_that_opens_another_screen_for_a_moment_is_named_too` and `nxdb70_the_person_ends_a_step_that_the_screen_does_not_show`
-  (`tests/body_skills.rs`, 18 / 18), and `two_servers_never_both_hand_out_the_steps_of_one_run` (`tests/mcp_body.rs`, 6 / 6).
+  `typing_that_opens_another_screen_for_a_moment_is_named_too`, `typing_that_comes_back_after_more_steps_is_named` and
+  `nxdb70_the_person_ends_a_step_that_the_screen_does_not_show` (`tests/body_skills.rs`, 19 / 19), and `two_servers_never_both_hand_out_the_steps_of_one_run` (`tests/mcp_body.rs`, 6 / 6).
 * 2026-12-26 NXDB-70: `tests/body_skills.rs` 15 / 15, five of them about cut runs (goes on at the right step after a
   restart, typed text in no body file, no second time for a step that cannot be undone, a changed or forgotten skill, the
   limit of kept positions); `tests/mcp_body.rs` 4 / 4 (38 tools); `tests/fuzz_network_records.rs` cuts and resumes runs

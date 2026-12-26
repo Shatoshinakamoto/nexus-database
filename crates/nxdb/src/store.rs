@@ -82,10 +82,9 @@ pub use import::{
     ExternalConverter, ImportReport, BIN_ENV, DEFAULT_CHUNK_CHARS, DEFAULT_TIMEOUT, DOC_LABELS, IMPORTS_FILE,
     MAX_CHUNK_CHARS, MAX_DOC_CHUNKS, MAX_DOC_INPUT_BYTES, MAX_DOC_MARKDOWN_BYTES, MIN_CHUNK_CHARS, TEXT_LABELS,
 };
-pub(crate) use research::link_secret;
 pub use research::{
-    normalize_url, research_lookup_dir, url_key, ResearchLookup, ResearchReport, MAX_PAGE_BYTES, MAX_TTL_DAYS,
-    MAX_URL_LEN, RESEARCH_FILE,
+    link_secret, normalize_url, research_lookup_dir, url_key, ResearchLookup, ResearchReport, MAX_PAGE_BYTES,
+    MAX_TTL_DAYS, MAX_URL_LEN, RESEARCH_FILE,
 };
 /// Largest document `teach` takes (NXDB-35).
 pub const MAX_TEACH_BYTES: usize = edit::MAX_TEXT_BYTES;

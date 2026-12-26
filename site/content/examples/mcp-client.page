@@ -51,7 +51,7 @@ If `nxdb` is not in a folder that your terminal searches, add its path: `--nxdb 
 A folder that is not a store gives two lines, the first from the server and the second from the client:
 
 ```text title="answer for a wrong folder"
-nxdb: i/o error: entity not found
+nxdb: --store notes=/home/me/empty: no nxdb store there: the folder is missing or holds no router.nxdbp
 mcp_client: the server has ended. Is this a store folder?
 ```
 

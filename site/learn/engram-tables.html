@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Engram tables · NEXUS Database</title>
+<meta name="description" content="One file that keeps many small texts under a number each, so that a program can fetch one of them without reading the rest. Three commands make, read and look at such a file.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Engram tables">
+<meta property="og:description" content="One file that keeps many small texts under a number each, so that a program can fetch one of them without reading the rest. Three commands make, read and look at such a file.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="learn">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html" aria-current="true">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">5</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li><li><a href="../learn/engram-tables.html" aria-current="page">Engram tables</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Engram tables</span></p>
+<article class="content prose">
+<h1 id="engram-tables">Engram tables</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">The three commands have tests and were run on Linux for this page. Nothing here was tried on Windows, and no program of this project reads such a table while a model runs.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-memory-layers.html">See it move: A key-and-value table on disk for looked-up model memory</a><a class="pill" href="../reference/features/engram-table.html">Full document: Engram tables: texts or bytes kept under a number</a></p></div>
+
+<aside class="callout plain"><p class="callout-title">The idea</p><div class="callout-body">
+<p>Think of a wall of numbered post boxes. If you know the number, you walk straight to one box and open it. You do not
+look into the others, and it does not matter how many there are. But the wall does not help you if you only remember
+what the letter was about. An engram table is such a wall in one file: a number leads to a text.</p>
+</div></aside>
+<p>The word comes from research on language models: facts that never change are
+<a href="https://arxiv.org/abs/2601.07372" rel="noopener noreferrer" class="ext">looked up instead of worked out</a> by the model. <code>nxdb</code> gives you the file and three
+commands. For finding a text by its words, use <a href="../tutorials/quickstart-store.html">a store</a> instead.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>State</th>
+<th>How to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Keep a text or a file under a number</td>
+<td>works</td>
+<td><code>nxdb engram put</code></td>
+</tr>
+<tr>
+<td>Read one record</td>
+<td>works</td>
+<td><code>nxdb engram get</code></td>
+</tr>
+<tr>
+<td>See how many records there are</td>
+<td>works</td>
+<td><code>nxdb engram inspect</code></td>
+</tr>
+<tr>
+<td>Add many records and write the file once</td>
+<td>library code, no command</td>
+<td><code>ColdNvmeEngramStore</code> in Rust</td>
+</tr>
+<tr>
+<td>Use the table while a model runs</td>
+<td>not here</td>
+<td>your own program must do it</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="try-it">Try it</h2>
+<p>The first line makes the file. The second one stores the content of a small text file; <code>@</code> stands in front of its name:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb engram put facts.nxengm 16 <span class="hljs-string">&quot;Water boils at 100 degrees Celsius at sea level.&quot;</span>
+<span class="hljs-built_in">echo</span> <span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night.&quot;</span> &gt; backup.txt
+nxdb engram put facts.nxengm 17 @backup.txt
+nxdb engram get facts.nxengm 16</code></pre></div>
+<div class="code" data-lang="json" data-title="answer to the last line"><div class="code-title">answer to the last line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;bytes_len&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">48</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;found&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;key_hash&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">16</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;utf8&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Water boils at 100 degrees Celsius at sea level.&quot;</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>key_hash</code> is the number, and <code>utf8</code> is the text. You choose the numbers yourself. They can also be written in the form
+that programmers use: <code>0x10</code> is the same number as 16. A second <code>put</code> with a number that is taken replaces its text.</p>
+<p>A number that is not in the table is a normal answer, with exit code 0:</p>
+<div class="code" data-lang="json" data-title="answer to: nxdb engram get facts.nxengm 99"><div class="code-title">answer to: nxdb engram get facts.nxengm 99</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;found&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;key_hash&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">99</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>For a record that is not text, <code>utf8</code> is <code>null</code>. The command then shows only the length, and a Rust program can read the
+bytes with <code>lookup_on_disk</code>.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb engram inspect facts.nxengm</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, two fields left out"><div class="code-title">answer, two fields left out</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;format&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;NXENGM01&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;page_align_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4096</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;record_count&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;index_offset&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">12288</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;file_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">16384</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<h2 id="how-it-works-step-by-step">How it works, step by step</h2>
+<ol>
+<li>The file begins with a header of 4,096 bytes. It says how many records there are and where the index stands.</li>
+<li>Each record starts on a new page of 4,096 bytes. That is why two short texts take 16,384 bytes: one page for the header,
+two for the texts and one for the index.</li>
+<li>The index at the end has one entry of 56 bytes for each record, sorted by number: the number, the place, the length and
+a SHA-256 hash.</li>
+<li><code>get</code> reads the header and halves the index until it finds the number. That takes at most 20 looks, also with a
+million entries. Then it reads the one record and compares its hash before it shows anything. If the number is not
+there, it first checks the records on both sides of the place where the number would be, and only then says so.</li>
+<li><code>put</code> reads and checks the whole table, writes a new file beside it and gives it the old name. If the computer stops in
+the middle, the old table is still there.</li>
+</ol>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/engram_nvme_table.rs#L31"><code>MAX_RECORDS</code></a></td><td><code>1_000_000</code></td><td></td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/engram_nvme_table.rs#L32"><code>MAX_PAYLOAD_BYTES</code></a></td><td><code>16 &lt;&lt; 20</code></td><td></td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/engram_nvme_table.rs#L33"><code>MAX_FILE_BYTES</code></a></td><td><code>512 &lt;&lt; 20</code></td><td></td></tr></tbody></table></div>
+<p>The file limit is reached first: every record takes at least one page, so a table holds about 130,000 short texts.</p>
+<p>We changed one letter of the first text inside the file and asked again:</p>
+<div class="code" data-lang="text" data-title="answer to get 16, exit code 1"><div class="code-title">answer to get 16, exit code 1</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: engram payload failed SHA-256 verification on disk (CWE-345)</code></pre></div>
+<p>Number 17 could still be read. <code>put</code> refused the whole table with <code>engram record SHA-256 mismatch on load (CWE-345)</code> and
+changed nothing. Then we asked for number 5, which was never stored. Its place is beside the damaged record, so the
+program does not say &quot;not found&quot;. The number in the index could be the damaged part:</p>
+<div class="code" data-lang="text" data-title="answer to get 5, exit code 1"><div class="code-title">answer to get 5, exit code 1</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: the key was not found beside a damaged record, so it may be there: engram payload failed SHA-256 verification on disk (CWE-345)</code></pre></div>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>A record is shown only when its hash fits (CWE-345, NIST SI-7). The hash covers the number too, so a changed number in
+the index gives an error and not a wrong &quot;not found&quot;.</li>
+<li>Sizes, counts and places are compared with the limits and with the length of the file before memory is taken (CWE-125,
+CWE-400).</li>
+<li><code>put</code> refuses a table whose records overlap or whose numbers do not rise (CWE-770).</li>
+<li>A path with <code>..</code> in it is refused, for reading and for writing (CWE-22).</li>
+<li>The new file is synced to the drive before it takes the old name (CWE-459).</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li><strong>Nothing here makes a model better or faster by itself.</strong> A converter in NEXUS Engine writes the same file format, but
+no program of this project reads such a table while a model runs.</li>
+<li>The speed was not measured, and there is no comparison with a store.</li>
+<li><strong>One writer at a time.</strong> There is no lock: of two <code>put</code> commands at the same moment, one is lost.</li>
+<li><code>put</code> writes the whole table again each time, and these writes are not counted in the
+<a href="wear-budgets.html">write ledger</a>. For many records, add them in a Rust program and save once.</li>
+<li>There is no command that removes a record.</li>
+<li><code>inspect</code> and <code>get</code> do not check the whole table. <code>inspect</code> looks at the header only, so its <code>header_sha256_hex</code> can be
+the same for two tables with different texts. <code>get</code> checks the header and the one record that it finds, or the two
+records beside the place when it finds none. <code>put</code> is the only command that checks every record and the order of the
+index.</li>
+<li>The hashes find damage. They do not show who made the file, and nothing in it is encrypted.</li>
+<li>A text that you type in the command can be seen by other users of the computer while it runs (CWE-214). Use <code>@file</code> for
+anything private.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>The file, its limits and its checks: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/engram_nvme_table.rs" rel="noopener noreferrer" class="src-link">engram_nvme_table.rs</a></li>
+<li>The feature document with the file format byte by byte: <a href="../reference/features/engram-table.html">engram-table.md</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="model-schema.html">A model as records</a> shows how <code>nxdb</code> keeps the tables of a whole model.</li>
+<li>The <a href="../lab/nxdb-memory-layers.html">memory lab</a> shows how one record is found, with numbers you can change.</li>
+<li><a href="partition-files.html">Partition files</a> are the files that a store is made of.</li>
+</ul>
+
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/engram-tables.page"><code>site/content/learn/engram-tables.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/image-stores.html"><span>Previous</span>Pictures and their embeddings</a><a class="pager-next" href="../learn/embodied-faculties.html"><span>Next</span>What an agent can remember</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#try-it">Try it</a></li><li class="toc-l2"><a href="#how-it-works-step-by-step">How it works, step by step</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (235)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

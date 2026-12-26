@@ -2,16 +2,16 @@
  * File: site/assets/lab/specs/nxdb-ssm-snapshots.js
  * Purpose: Visual Lab spec for saved model state. It follows `SsmStateStore` in crates/nxdb/src/families.rs:
  *          `save_snapshot` writes one partition file per session id and step number, `load_snapshot` reads it back
- *          whole after checking its hash, and a state is refused when its id, its size or the reader's limit does
- *          not allow it.
+ *          whole after checking the hash of every chunk, and a state is refused when its id or the reader's limit
+ *          does not allow it.
  * Inputs:  slider values (size of the state, step asked for, the reader's limit) cleaned by ../studio-model.js, and
  *          the case (plain id, id with a slash, file changed on disk).
  * Outputs: plain numbers and text for the two lab views. No page access, no network, no imports.
  * Security: pure arithmetic on bounded numbers (CWE-20 handled by the caller); text only (CWE-79).
  * Source of every constant: `valid_id` (1 to 128 characters, letters, digits, dot, underscore, dash, not "." or
- *          ".."), `write_single_seg` (chunk size = the larger of 1 << 20 bytes and the state size; 65,536 bytes kept
- *          for the manifest), both in families.rs; `MIN_CHUNK` (64 KiB), `MAX_CHUNK` (64 MiB) and the power-of-two
- *          rule in `create_inner`, `HEADER_BYTES` (24), `ALIGN` (4096) and `read_range` in partition.rs.
+ *          ".."), `write_single_seg` (chunks of `DEFAULT_CHUNK` bytes and `manifest_room(65_536, ...)`), both in
+ *          families.rs; `DEFAULT_CHUNK` (1 << 20), `manifest_room` (the base + 80 bytes for each chunk),
+ *          `create_inner`, `HEADER_BYTES` (24), `ALIGN` (4096) and `read_range` in partition.rs.
  *          The session id "sess-1", step 42 and the id-and-step file name come from the unit test
  *          `ssm_ternary_diffusion_and_vision_stores_round_trip`. The state sizes are examples: the code does not
  *          fix one. The roadmap says the key is a model hash and a document hash. The code does not do that, so this
@@ -19,22 +19,13 @@
  */
 
 const KIB = 1024;
-/** families.rs `write_single_seg`: let cb = (1u64 << 20).max(len). */
-const LEAST_CHUNK = 1024 * KIB;
-/** partition.rs `MIN_CHUNK` and `MAX_CHUNK`. */
-const MIN_CHUNK = 64 * KIB;
-const MAX_CHUNK = 64 * 1024 * KIB;
-/** partition.rs: 24 header bytes + 65,536 kept for the manifest, rounded up to a multiple of 4096. */
-const CONTENT_START = Math.ceil((24 + 65536) / 4096) * 4096;
+/** partition.rs `DEFAULT_CHUNK`, which families.rs `write_single_seg` uses for every size. */
+const CHUNK = 1024 * KIB;
+/** partition.rs `manifest_room`: 65,536 bytes (the base in `write_single_seg`) + 80 for each chunk; `create_inner` adds
+ *  the 24 header bytes and rounds up to a multiple of 4096. */
+const contentStart = (chunks) => Math.ceil((24 + 65536 + 80 * chunks) / 4096) * 4096;
 /** The unit test saves step 42. */
 const SAVED_STEP = 42;
-
-/** partition.rs `create_inner`: a power of two from 64 KiB to 64 MiB. */
-function chunkAllowed(b) {
-  let x = b;
-  while (x > 1 && x % 2 === 0) x /= 2;
-  return x === 1 && b >= MIN_CHUNK && b <= MAX_CHUNK;
-}
 
 const num = (v) => v.toLocaleString('en-US');
 
@@ -46,11 +37,11 @@ export default {
   statusNote: 'Library code only: the type SsmStateStore in families.rs. Only its unit test calls it. No nxdb command and no model in this repository saves its state this way yet.',
   sources: [
     { path: 'crates/nxdb/src/families.rs', symbols: ['SsmStateStore', 'save_snapshot', 'load_snapshot', 'valid_id', 'write_single_seg', 'read_single_seg'] },
-    { path: 'crates/nxdb/src/partition.rs', symbols: ['create_inner', 'create_replacing', 'MIN_CHUNK', 'MAX_CHUNK', 'HEADER_BYTES', 'ALIGN', 'read_range'] },
+    { path: 'crates/nxdb/src/partition.rs', symbols: ['create_inner', 'create_replacing', 'DEFAULT_CHUNK', 'manifest_room', 'HEADER_BYTES', 'ALIGN', 'read_range'] },
   ],
-  formula: 'chunk = larger of 1 MiB and the state size, and must be a power of two up to 64 MiB;  file = 68 KiB + state size;  a load needs the same id, the same step, state size ≤ the reader\'s limit and a matching hash',
+  formula: 'chunks = state size ÷ 1 MiB, rounded up;  file = 68 KiB + state size;  a load needs the same id, the same step, state size ≤ the reader\'s limit and a matching hash for every chunk',
   archetype: 'pipeline',
-  nodes: ['Session id', 'Chunk size rule', 'State file', 'Load and check'],
+  nodes: ['Session id', 'Chunks of 1 MiB', 'State file', 'Load and check'],
   controls: [
     { id: 'state', label: 'Size of the state', min: 4, max: 4096, step: 4, value: 512, unit: 'KiB' },
     { id: 'ask', label: 'Step asked for (42 is saved)', min: 40, max: 44, step: 1, value: SAVED_STEP },
@@ -71,23 +62,23 @@ export default {
     const id = mode === 'slash' ? '../sess-1' : 'sess-1';
     // valid_id: a slash is not on the list of allowed characters.
     const idOk = mode !== 'slash';
-    // write_single_seg: the whole state is one chunk, so the chunk is as large as the state above 1 MiB.
-    const chunk = Math.max(LEAST_CHUNK, bytes);
-    const chunkOk = chunkAllowed(chunk);
-    const saved = idOk && chunkOk;
-    const file = saved ? CONTENT_START + bytes : 0;
+    // write_single_seg: chunks of 1 MiB whatever the size of the state; the last one may be shorter.
+    const chunks = Math.ceil(bytes / CHUNK);
+    const start = contentStart(chunks);
+    const saved = idOk;
+    const file = saved ? start + bytes : 0;
     // load_snapshot opens the file named by the id and the step. Any other step is another name.
     const found = saved && p.ask === SAVED_STEP;
-    // read_range: the limit is checked before the bytes are read, then the chunk is compared with its hash.
+    // read_range: the limit is checked before the bytes are read, then every chunk is compared with its hash.
     const withinLimit = p.limit * KIB >= bytes;
     const loaded = found && withinLimit && mode !== 'damaged';
 
-    const noFile = !idOk ? 'The session id was refused, so no file was written.' : 'The state was refused, so no file was written.';
-    let loadText = 'The state fits the reader\'s limit and the bytes match the hash made when it was saved. The model can go on from step 42.';
+    const noFile = 'The session id was refused, so no file was written.';
+    let loadText = 'The state fits the reader\'s limit and every chunk matches the hash made when it was saved. The model can go on from step 42.';
     if (!saved) loadText = 'There is nothing to load.';
     else if (!found) loadText = 'There is nothing to load for this step. The caller gets an error and has to build the state again.';
     else if (!withinLimit) loadText = `The state is ${num(p.state)} KiB and the reader accepts at most ${num(p.limit)} KiB. The load is refused before any of it is read.`;
-    else if (!loaded) loadText = 'One byte of the state changed on disk. The bytes no longer match the hash made when it was saved, so nothing is handed over.';
+    else if (!loaded) loadText = 'One byte of the state changed on disk. Its chunk no longer matches the hash made when it was saved, so nothing is handed over.';
     let loadWord = 'Loaded';
     if (!saved || !found) loadWord = 'Nothing to load';
     else if (!withinLimit) loadWord = 'Refused, over the limit';
@@ -106,15 +97,13 @@ export default {
           kv: [['Session id', id], ['Result', idOk ? 'Allowed' : 'Refused', idOk ? 'good' : 'bad']],
         },
         {
-          title: 'Choose the chunk size',
-          text: !idOk ? 'Not reached. The save ends with an error when the session id is refused.' : (chunkOk
-            ? `The whole state is stored as one chunk with one hash. The chunk size is 1 MiB, or the state's own size when that is larger. Chunk sizes must be powers of two up to 64 MiB. ${num(chunk / KIB)} KiB is one.`
-            : `The state is over 1 MiB, so its own size becomes the chunk size. Chunk sizes must be powers of two, and ${num(p.state)} KiB is not one. The save is refused. Above 1 MiB only sizes such as 2,048 or 4,096 KiB work.`),
+          title: 'Cut it into chunks of 1 MiB',
+          text: idOk
+            ? `Each chunk gets its own SHA-256 hash. The last chunk may be shorter. ${chunks === 1 ? 'This state fits in one chunk.' : `This state takes ${chunks} chunks.`} A state may have any size, and the room for the list of hashes grows with it.`
+            : 'Not reached. The save ends with an error when the session id is refused.',
           node: 1,
-          state: idOk && chunkOk ? 'ok' : 'bad',
-          kv: idOk
-            ? [['State', `${num(p.state)} KiB`], ['Chunk size', `${num(chunk / KIB)} KiB`], ['Power of two', chunkOk ? 'yes' : 'no', chunkOk ? 'good' : 'bad']]
-            : [['State', `${num(p.state)} KiB`], ['Chunk size', 'not worked out']],
+          state: idOk ? 'ok' : 'bad',
+          kv: [['State', `${num(p.state)} KiB`], ['Chunk size', '1,024 KiB'], ['Chunks', idOk ? num(chunks) : 'none']],
         },
         {
           title: 'Write one file for this step',
@@ -124,7 +113,7 @@ export default {
           node: 2,
           state: saved ? 'ok' : 'bad',
           kv: saved
-            ? [['File', `sess-1_s${SAVED_STEP}.nxdbp`], ['Start of the file', `${CONTENT_START / KIB} KiB for the list of hashes`], ['State', `${num(p.state)} KiB`]]
+            ? [['File', `sess-1_s${SAVED_STEP}.nxdbp`], ['Start of the file', `${start / KIB} KiB for the list of hashes`], ['State', `${num(p.state)} KiB`]]
             : [['File', 'none']],
         },
         {
@@ -156,17 +145,18 @@ export default {
   },
 
   // Worked by hand from write_single_seg, create_inner and read_range.
-  // The content starts at 24 + 65,536 = 65,560 bytes, rounded up to 4,096: 17 x 4,096 = 69,632 bytes = 68 KiB.
-  // 1. 512 KiB: chunk 1 MiB, allowed. File 68 + 512 = 580 KiB. Step 42 is found, 512 is under 1,024.
-  // 2. 1,028 KiB = 1,052,672 bytes: over 1 MiB (1,048,576) and not a power of two, so the save is refused.
-  // 3. 2,048 KiB = 2,097,152 bytes = 2 to the power 21: allowed. File 68 + 2,048 = 2,116 KiB.
+  // The content starts at 24 + 65,536 + 80 for each chunk, rounded up to 4,096. For 1 to 4 chunks that is 65,640 to
+  // 65,880 bytes, so 17 x 4,096 = 69,632 bytes = 68 KiB.
+  // 1. 512 KiB: 1 chunk. File 68 + 512 = 580 KiB. Step 42 is found, 512 is under 1,024.
+  // 2. 1,028 KiB: 2 chunks, 1,024 and 4 KiB. File 68 + 1,028 = 1,096 KiB.
+  // 3. 2,048 KiB: 2 chunks. File 68 + 2,048 = 2,116 KiB.
   // 4. Step 43 was never saved: the file is there (580 KiB) but the load finds nothing.
   // 5. Limit 256 KiB is under 512 KiB: found, then refused.
   // 6. An id with a slash is refused before anything is written.
   // 7. A changed byte: found and within the limit, but the hash is wrong.
   checks: [
     { params: { state: 512, ask: 42, limit: 1024 }, mode: 'plain', metric: 580, states: ['ok', 'ok', 'ok', 'ok', 'ok'] },
-    { params: { state: 1028, ask: 42, limit: 4096 }, mode: 'plain', metric: 0, states: ['ok', 'bad', 'bad', 'bad', 'bad'] },
+    { params: { state: 1028, ask: 42, limit: 4096 }, mode: 'plain', metric: 1096, states: ['ok', 'ok', 'ok', 'ok', 'ok'] },
     { params: { state: 2048, ask: 42, limit: 4096 }, mode: 'plain', metric: 2116, states: ['ok', 'ok', 'ok', 'ok', 'ok'] },
     { params: { state: 512, ask: 43, limit: 1024 }, mode: 'plain', metric: 580, states: ['ok', 'ok', 'ok', 'bad', 'bad'] },
     { params: { state: 512, ask: 42, limit: 256 }, mode: 'plain', metric: 580, states: ['ok', 'ok', 'ok', 'ok', 'bad'] },

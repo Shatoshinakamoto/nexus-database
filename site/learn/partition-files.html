@@ -37,7 +37,7 @@
 <details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html" aria-current="page">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
 <details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
 <details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
-<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">5</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li><li><a href="../learn/engram-tables.html">Engram tables</a></li></ul></details>
 <details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
 <details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
 <main id="main" class="main">
@@ -83,11 +83,14 @@ nxdb <span class="hljs-built_in">cat</span> recipes.nxdbp notes/bread --offset 4
   <span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;signature_checked&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span>
 <span class="hljs-punctuation">}</span></code></pre></div>
-<p><code>ok</code> means that every block fits its hash. The two other lines say what that does not tell: who made the file. For that
-you need <a href="integrity-and-signatures.html">a signature</a>.</p>
+<p><code>ok</code> means that every block fits its hash and that the room outside the segments is empty. The two other lines say what
+that does not tell: who made the file. For that you need <a href="integrity-and-signatures.html">a signature</a>.</p>
 <p>We changed one character of the text inside the file and asked again. Both <code>nxdb verify</code> and <code>nxdb cat</code> refused:</p>
 <div class="code" data-lang="text" data-title="answer to verify"><div class="code-title">answer to verify</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: integrity check failed: segment chunk 0 does not match its hash</code></pre></div>
-<p><code>cat</code> says the same and adds <code>the output up to here is not the whole segment</code>.</p>
+<p><code>cat</code> says the same and adds <code>the output up to here is not the whole segment</code>. Then we took a good copy and wrote five
+letters behind its end:</p>
+<div class="code" data-lang="text" data-title="answer to verify"><div class="code-title">answer to verify</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: integrity check failed: byte 273728 of the file belongs to no segment and is not empty: something was added to the file</code></pre></div>
+<p>What <code>nxdb</code> reads from such a file is still right, so <code>nxdb cat</code> gives the text as before.</p>
 <h2 id="what-is-in-the-file">What is in the file</h2>
 <figure class="diagram"><a class="only-dark" href="../diagrams/5385f94a51362358-dark.svg" title="Open the diagram at full size"><img src="../diagrams/5385f94a51362358-dark.svg" alt="A partition file from start to end: a short header, a list of the segments, then the segments cut into blocks. Each block has a hash, the hashes of a segment give one root for the segment, and the segments together give one root for the file." loading="lazy"></a><a class="only-light" href="../diagrams/5385f94a51362358-light.svg" title="Open the diagram at full size"><img src="../diagrams/5385f94a51362358-light.svg" alt="A partition file from start to end: a short header, a list of the segments, then the segments cut into blocks. Each block has a hash, the hashes of a segment give one root for the segment, and the segments together give one root for the file." loading="lazy"></a></figure>
 <ul>
@@ -174,6 +177,8 @@ faster drive. They were made before the program opened a file again for words th
 <ul>
 <li>The reader sets limits for the list, the names and the sizes before it takes memory (CWE-400).</li>
 <li>A block is compared with its hash before it is handed out (NIST SI-7).</li>
+<li><code>nxdb verify</code>, <code>nxdb sign</code> and every other check of a whole file also look for data between and behind the segments,
+which no hash covers (CWE-354).</li>
 <li>A new file is written under another name, synced to the drive and only then given its real name. <code>nxdb pack</code> and
 <code>nxdb cat --out</code> refuse a name that is already taken.</li>
 <li>Only checked files enter the cache, and nobody can change them there. When another program changes the store, a running
@@ -184,7 +189,8 @@ tool server empties its cache, so a forgotten text is not answered from it.</li>
 <ul>
 <li>A hash shows that content changed. It does not show who made the file, and a person who changes a file can also compute
 new hashes. <code>nxdb verify</code> says so in its answer.</li>
-<li>The check covers the list and every block. The empty space between segments is never read and not checked.</li>
+<li>Commands that read one segment do not look at the empty room around it. Zeros added at the end of a file are not
+reported.</li>
 <li><code>nxdb cat</code> checks block by block. If a later block is damaged, it ends with an error, but the good ones before it are
 already on the screen or in the next program. With <code>--out</code> this cannot happen: the new file appears only when every
 block that was asked for passed its check.</li>
@@ -217,7 +223,7 @@ block that was asked for passed its check.</li>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (235)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

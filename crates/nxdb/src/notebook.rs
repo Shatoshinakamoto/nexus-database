@@ -749,7 +749,7 @@ fn in_topic(leaf: &str, pick: &str) -> bool {
 }
 
 /// True when document source `src` is the picked name or one of its `#part-N` parts.
-fn is_doc(src: &str, name: &str) -> bool {
+pub(crate) fn is_doc(src: &str, name: &str) -> bool {
     src == name || src.strip_prefix(name).is_some_and(|r| r.starts_with("#part-"))
 }
 

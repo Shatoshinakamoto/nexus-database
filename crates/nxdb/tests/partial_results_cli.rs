@@ -633,6 +633,8 @@ fn a_copy_without_the_parts_of_other_tiers_is_refused() {
             let out = nxdb(args);
             assert_eq!(out.status.code(), Some(1), "{args:?}");
             assert!(err_of(&out).contains("move --to hot"), "{args:?}: {}", err_of(&out));
+            // One is not "1 partitions" (point 70).
+            assert!(err_of(&out).contains("1 partition is on the warm or archive tier"), "{}", err_of(&out));
         }
         assert!(!snap.exists() && !t.0.join("x").exists());
         assert!(query(&some).status.success(), "{}", err_of(&query(&some)));
@@ -709,17 +711,26 @@ fn a_missing_store_folder_is_named() {
         (vec!["body", "log", g], body),
         (vec!["body", "task", "add", s(&t.0), "x"], body),
         (vec!["mcp", "--body", g], body),
+        (vec!["mcp", "--body", g, "--allow-write"], body),
+        (vec!["snapshot", "create", g, s(&t.0.join("snap"))], store),
         (vec!["code", "find", g, "main"], folder),
         (vec!["mcp", "--code-root", g], folder),
         (vec!["mcp", "--body", s(&mind), "--stores", "saga", "--journal-root", g], folder),
         (vec!["mcp", "--body", s(&mind), "--stores", "saga", "--doctwin-root", g], folder),
+        (vec!["mcp", "--partitions", g], folder),
+        (vec!["mcp", "--body", s(&mind), "--allow-write", "--pack-inbox", g], folder),
     ] {
         let out = with_input(&args, "");
         let e = err_of(&out);
         assert_eq!(out.status.code(), Some(1), "{args:?}: {e}");
         assert!(e.contains(want), "{args:?}: {e}");
+        // Which folder is said, and for `mcp`, which takes several, also which option named it (point 69).
         if want == folder {
-            assert!(e.contains(g), "which folder is said: {e}");
+            assert!(e.contains(g), "{e}");
+        }
+        if args[0] == "mcp" {
+            let named = args.iter().position(|a| *a == g).unwrap();
+            assert!(e.contains(&format!("{} {g}: ", args[named - 1])), "{e}");
         }
         assert!(!gone.exists(), "{args:?}");
     }
