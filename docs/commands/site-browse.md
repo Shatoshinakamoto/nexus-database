@@ -27,7 +27,7 @@ node site/tools/browse.mjs [--only <page>[,<page>...]] [--size desktop|phone|bot
 | `--only` | pages or folders of the site, separated by commas: `learn/credits.html`, `lab/` | every page | Opens only these | The value must match a fixed pattern without `..`, so it can never be a path or an address outside the site (CWE-22) |
 | `--size` | `desktop`, `phone` or `both` | `both` | Picks the screen size | None |
 | `--shots` | a folder; it is created | no pictures | Saves one PNG of the whole page per view | File names are built from the page name with letters, digits and `_` only |
-| `--live` | `engine`, `database`, `p2p` or `ide` | off | Opens the pages in the site map of that public site instead of the local files | The address comes from `site/tools/ecosystem.json`, never from the command line (CWE-918). This is the only mode that uses the network |
+| `--live` | `engine`, `database`, `p2p` or `ide` | off | Opens the pages in the site map of that public site instead of the local files | The address comes from `site/tools/ecosystem.json`, never from the command line (CWE-918). This is the only mode that uses the network. One page at a time with a pause of two seconds, because the host of the sites refuses a fast row of requests. A refused page (403 or 429) is reported as `refused`, not as a fault of the page, and after three refusals in a row the tool stops (CWE-400) |
 | `--json` | none | off | Prints `{pages, views, labs, problems: [{page, size, kind, msg}]}` | Messages are cut to 200 characters and lose control characters (CWE-117) |
 
 There are no short forms and no dangerous flags. Environment variables read: `APPDATA` (Windows, to find Playwright) and,
@@ -52,6 +52,7 @@ with `--live`, `HTTPS_PROXY`.
 | `page` | No `<main>`, no title, not exactly one main heading, or the page could not be opened |
 | `lab` | A Visual Lab does not run, or a label is cut off or covers another one. Both views, every case and both ends of every slider are tried |
 | `steps` | A step-by-step picture (IDE site) shows the same text for two steps, has a dead button, or text that runs out of its box |
+| `refused` | With `--live` only: the host of the site did not answer the visit (403 or 429), so the page was not looked at |
 | `controls` | On the home page: search does not find a page by its title, or the menu or theme button does nothing |
 
 It does not judge whether the text is true. That is the job of `check-pages.mjs`, `check-labs.mjs` and of the reader.
