@@ -1112,3 +1112,107 @@ fn gaps_over_the_network() {
     nxdb::serve_witness::post_revocations(&d.0, doc.as_bytes(), rv["public_key"].as_str().unwrap(), now()).unwrap();
     assert_eq!(c.report_gap(&key(6), &gap).unwrap_err(), "gap report: revoked");
 }
+
+/// A skills segment with one skill that carries an intent tag, as a pack that answers a gap must (NXDB-104).
+fn tagged_skill(app: &str, name: &str, intent: &str) -> String {
+    json!({"skills": [{"sha256": "0".repeat(64), "skill": {"app": app, "goal_state": "g", "name": name,
+        "kind": "nexus-embodb-skill-v1", "params": [], "start_state": "s0", "intent": intent,
+        "steps": [{"action": {"kind": "click", "target": "File"}, "expect_from": "s0", "expect_to": "s1",
+                   "param": null}]}}]})
+    .to_string()
+}
+
+/// NXDB-104: the gap board says which asked skill a published pack has answered, and only k agreeing machines can
+/// say so. The rules are the gateway's (embodied_gap_board.go), with reports signed by the node's own key.
+#[test]
+fn the_gap_board_names_the_pack_that_closed_a_gap() {
+    let d = tmp("enw29-board");
+    let srv = Srv::start(ServeConfig {
+        root: d.0.clone(),
+        packs: true,
+        embodied: true,
+        warn_k: 3,
+        ..Default::default()
+    });
+    let c = srv.client("admin");
+    // A pack of publisher key(9) with one signed skill: app "ed", intent "print".
+    let bytes = pack(9, T, "ed", "skills", &tagged_skill("ed", "print-file", "print"));
+    let published = c.publish_pack(&bytes).unwrap();
+    let id = published["pack"]["sha256"].as_str().unwrap().to_string();
+    // The pack list shows the pair, read from the verified segment at publish.
+    let listed = c.list_packs(None, 10).unwrap();
+    assert_eq!(published["pack"]["pairs"], json!(["ed|print"]), "{published}");
+    assert_eq!(listed["packs"][0]["pairs"], json!(["ed|print"]), "{listed}");
+
+    // Three machines ask for the same thing: "my agent cannot print in ed 1".
+    let gap = json!({"kind": "cannot_do", "app": "ed", "app_version": "1", "intent": "print"});
+    for seed in 11..14u8 {
+        c.report_gap(&key(seed), &gap).unwrap();
+    }
+    let board = c.gap_board(None, None, None).unwrap();
+    assert_eq!(board["data"][0]["status"], "open", "{board}");
+    assert_eq!(board["data"][0]["reporters"], 3, "{board}");
+    assert_eq!(board["data"][0]["answers"], json!([]), "{board}");
+
+    // SECURITY: the publisher cannot close its own gap, and no report can name a pair the pack has no signed skill
+    // for (self-promotion, CWE-345).
+    let own = c.replay_intent(&key(9), &id, "ed", "1", "print", 3, 0).unwrap_err();
+    assert!(own.contains("own_pack"), "{own}");
+    let other = c.replay_intent(&key(11), &id, "ed", "1", "scroll", 3, 0).unwrap_err();
+    assert!(other.contains("no_such_pair"), "{other}");
+
+    // Two machines replayed it: below k, so the gap stays open and the board already shows who tried.
+    for seed in 11..13u8 {
+        c.replay_intent(&key(seed), &id, "ed", "1", "print", 4, 0).unwrap();
+    }
+    let board = c.gap_board(Some("ed"), Some("print"), None).unwrap();
+    assert_eq!(board["data"][0]["status"], "open", "{board}");
+    assert_eq!(board["data"][0]["answers"][0]["ok_reporters"], 2, "{board}");
+    assert_eq!(board["data"][0]["answers"][0]["pack"], json!(id), "{board}");
+    assert!(board["data"][0]["answers"][0]["closed_since"].is_null(), "{board}");
+
+    // The third agreeing machine closes it, and the board names the pack and when it was closed.
+    let a = c.replay_intent(&key(13), &id, "ed", "1", "print", 2, 1).unwrap();
+    assert_eq!(
+        (a["ok_reporters"].as_u64(), a["fail_reporters"].as_u64()),
+        (Some(3), Some(0))
+    );
+    assert!(a["closed_since"].as_i64().is_some(), "{a}");
+    let board = c.gap_board(None, None, Some("closed")).unwrap();
+    assert_eq!(board["data"][0]["status"], "closed", "{board}");
+    assert_eq!(
+        board["data"][0]["answers"][0]["publisher"],
+        json!(public(&key(9))),
+        "{board}"
+    );
+    assert_eq!(c.gap_board(None, None, Some("open")).unwrap()["data"], json!([]));
+    // A key is one voice however often it reports: the same machine again does not add a reporter.
+    c.replay_intent(&key(13), &id, "ed", "1", "print", 9, 0).unwrap();
+    let board = c.gap_board(None, None, None).unwrap();
+    assert_eq!(board["data"][0]["answers"][0]["ok_reporters"], 3, "{board}");
+
+    // An app update broke the skill: three machines report it failing, so the gap opens again (the keys that say it
+    // works no longer outnumber them).
+    for seed in 21..24u8 {
+        c.replay_intent(&key(seed), &id, "ed", "1", "print", 0, 5).unwrap();
+    }
+    let board = c.gap_board(None, None, None).unwrap();
+    assert_eq!(board["data"][0]["status"], "open", "{board}");
+    assert_eq!(board["data"][0]["answers"][0]["fail_reporters"], 3, "{board}");
+    assert!(board["data"][0]["answers"][0]["closed_since"].is_null(), "{board}");
+
+    // A report about another app version says nothing about this one.
+    c.replay_intent(&key(31), &id, "ed", "2", "print", 5, 0).unwrap();
+    let board = c.gap_board(None, None, None).unwrap();
+    assert_eq!(board["data"][0]["answers"][0]["ok_reporters"], 3, "{board}");
+
+    // Filters are checked; a word that is not on the menu is refused before anything is read.
+    assert!(c.gap_board(None, Some("pay"), None).unwrap_err().contains("bad_filter"));
+    assert!(c
+        .gap_board(None, None, Some("maybe"))
+        .unwrap_err()
+        .contains("bad_filter"));
+    // The pack's own page lists the pairs that have reports, with counts only.
+    let rows = c.gaps(Some("cannot_do"), Some("ed")).unwrap();
+    assert_eq!(rows["data"][0]["intent"], "print", "{rows}");
+}

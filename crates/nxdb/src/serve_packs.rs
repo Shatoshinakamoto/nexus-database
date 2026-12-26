@@ -58,6 +58,12 @@ pub struct PackSummary {
     pub apps: Vec<String>,
     /// Segment names present in the file.
     pub segments: Vec<String>,
+    /// NXDB-104: the `<app>|<intent>` pairs the pack's signed skills answer, sorted, at most
+    /// [`body_pack::MAX_PAIRS`]. The gap board reads this instead of opening every pack. Older summaries, written
+    /// before 2026-12-26, have no such field and are read as "no pairs known"; the next publish of the same pack
+    /// writes the summary again (the repair path below), so nothing has to be migrated.
+    #[serde(default)]
+    pub pairs: Vec<String>,
 }
 
 /// The commons folder of a store.
@@ -186,6 +192,17 @@ pub fn publish(root: &Path, body: &[u8], policy: Policy) -> Result<(PackSummary,
         created_at: head.created_at,
         apps: head.apps.clone(),
         segments: p.segments.keys().cloned().collect(),
+        // SECURITY: read from the VERIFIED segment only, and only for apps the signed head lists, so a pack cannot
+        // claim a gap it has no signed skill for (CWE-345). A segment that cannot be read leaves the list empty
+        // (fail closed): the pack is still served, it simply answers no gap on the board.
+        pairs: match p.segments.get("skills") {
+            Some(seg) => body_pack::skill_pairs(seg, &head.apps)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(a, i)| format!("{a}|{i}"))
+                .collect(),
+            None => Vec::new(),
+        },
     };
     let d = dir(root);
     fs::create_dir_all(&d).map_err(|_| "io")?;

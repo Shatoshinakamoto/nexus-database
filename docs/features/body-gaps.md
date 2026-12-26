@@ -97,6 +97,43 @@ for 90 days. k is the server's `--warn-k` (5 unless set, at least 3).
 
 The board is a body of its own under `<store>/embodied/gaps`; its rows are records of the kind `gapboard`.
 
+### Which pack closed a gap (NXDB-104, 2026-12-26)
+
+An asked row is only half the story: the other half is whether a published pack now answers it. A node that replayed
+a pack's skill for one asked intent reports whether it worked, and a gap counts as **closed** once at least k distinct
+keys say it worked on that app version and the keys that say it failed do not outnumber them. The rules are the
+gateway's (`embodied_gap_board.go`, ENW-29); as everywhere on this server, a report is signed by the node's own key,
+because one server token is held by many machines.
+
+| Route | Token | Answer |
+|---|---|---|
+| `POST /v1/packs/{id}/replays` | any | The tally of the pair named: `{"pack","publisher","ok_reporters","fail_reporters","closed_since"}` |
+| `GET /v1/packs/{id}/replays` | any | The pairs of that pack that have reports, with counts only |
+| `GET /v1/embodied/gaps/board?app=&intent=&status=` | any | `{"object":"list","data":[...],"min_reporters":k}`: the asked `cannot_do` rows with their answers |
+
+A report body is `{"pack","app","app_version","intent","ok","fail","signed_at","voter","signature"}`, signed over
+`nxdb-intent-replay-v1\n<pack>\n<app>\n<app_version>\n<intent>\n<ok>\n<fail>\n<signed_at>`. A board row holds
+`app, app_version, intent, reporters, status` (`open` or `closed`) and at most five `answers`, the pack that closed it
+first in front. `closed_since` is the moment the k-th key called it working: repeating a report does not move it, and
+changing the answer resets it.
+
+Why a report must name the intent: a pack holds many skills, and its overall replay score (`/votes`) says nothing
+about one of them. In the gateway's simulation, closing gaps on overall votes closed 13 to 23 of 100 gaps with a
+skill that does not work; closing them on reports that name the intent closed none.
+
+A pack can only be reported on for a pair its **publisher signed**: the intent tag sits inside the skill, inside the
+signed segment, and the skill's app must be one the head lists (`body_pack::skill_pairs`, kept in the pack summary as
+`pairs`). Summaries written before this date have no `pairs` field and answer no gap until the pack is published
+again, which rewrites the summary.
+
+| Refusal | Status | Meaning |
+|---|---:|---|
+| `bad_report` | 400 | not a report this board takes, a signature that does not fit, a word off the intent menu, or a time more than 30 days back or 5 minutes ahead |
+| `no_such_pair` | 409 | the pack carries no signed skill for that app and intent |
+| `own_pack` | 409 | the pack's publisher key cannot close its own gap |
+| `stale_report` | 409 | this machine already reported on that pair at that time or later |
+| `limit_reached` | 409 | 32 entries per machine and pack, 4,096 per pack, 200,000 in all |
+
 ## 3. How it is secure
 
 Threat model: the agent (a model) and the screens it reads are untrusted, so every argument of a note is
@@ -203,6 +240,11 @@ audit status in [SECURITY-LOG](../SECURITY-LOG.md)).
   of the bodies, only measured numbers, silence about reachability is not sent as 0, forged rows and the row cap.
 * `serve_gaps::tests` 6 / 6: k machines and one entry each, no report for another machine or twice, the daily limit and a
   full board, retention on disk, a damaged entry stops the board, medians rounded as in the gateway.
+* `tests/embodied_network.rs`: `the_gap_board_names_the_pack_that_closed_a_gap` over real sockets: the pairs kept at
+  publish, a row open below k and closed at k with the pack and the moment named, the publisher refused (`own_pack`),
+  a pair the pack has no skill for refused (`no_such_pair`), one key one voice however often it reports, three
+  failing reports reopening the gap, a report about another app version counting for that version only, and both
+  filters refused for a word off the menu.
 * `tests/embodied_network.rs`: `gap_vector_with_the_p2p_ai_gateway` (the shared file `tests/data/embodied-gaps-vector.json`,
   which the Go gateway's test `TestNXDBGapsVector` in P2P-AI reads too) and `gaps_over_the_network` (server and client).
 * `tests/mcp_body_stores.rs` `gap_tools_count_and_report_and_keep_the_gates` (MCP gates, schema refusals, the CLI) and

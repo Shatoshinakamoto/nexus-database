@@ -34,6 +34,7 @@ crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:365
 crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:385
 crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:410
 crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:453
+
 # partial_results_cli.rs in one commit of branch claude/project-thread-4qaj48: a made-up server token of a test
 # ("0123456789abcdef" twice). It opens nothing; the file no longer holds it (reviewed 2026-12-26).
 0c2a06154b66142eef86ed19e458ef1d792a477f:crates/nxdb/tests/partial_results_cli.rs:generic-api-key:614

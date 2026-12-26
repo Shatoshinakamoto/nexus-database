@@ -76,6 +76,43 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - A store whose journal was damaged in a way that was silent before does not open now. Restore it from a copy; the edits
   after the damaged record were already missing.
 
+## 2026-12-26 — The gap board says which pack closed a gap (NXDB-104)
+
+### Added
+- `nxdb serve --embodied --packs` answers `GET /v1/embodied/gaps/board?app=&intent=&status=open|closed`: the asked
+  "cannot do yet" rows (NXDB-68) with the published packs that answer them, counts only, at most five answers per row.
+- `POST /v1/packs/{id}/replays`: a replay report that names one app, app version and intent of that pack, signed with
+  the node's Ed25519 key (`nxdb-intent-replay-v1`). A gap counts as closed once k distinct keys say the pair worked on
+  that app version and the keys that say it failed do not outnumber them. `GET` on the same route lists the pairs of
+  that pack that have reports. The pack's own score (`/votes`) is untouched: a pack's overall vote says nothing about
+  one of its skills.
+- `body_pack::skill_pairs(segment, apps)`: the `(app, intent)` pairs a publisher signed. The pack summary keeps them
+  as `pairs`, so the board does not open every pack, and a report can only name a pair the pack really carries.
+- Client calls `NxdbClient::gap_board` and `NxdbClient::replay_intent`; module `serve_intents.rs`.
+  Page: [features/body-gaps.md](features/body-gaps.md) section 2. Plan row NXDB-104.
+
+### Changed
+- `PackSummary` has a `pairs` field. Summaries written before today have none and are read as "no pairs known"; the
+  next publish of the same pack writes the summary again, so nothing has to be migrated.
+
+## 2026-12-26 — A decision file that was already escalated is refused by `escalate fit`
+
+### Changed
+- `nxdb escalate fit` refuses a decision file in which a record carries a top-level `escalation` field, names the
+  file and the lines (at most 8), and writes nothing. Such a record is the output of `nxdb escalate decide`, where
+  the second model has already answered, so its probabilities say nothing about the first model's confidence:
+  fitting a temperature on it measures the policy against its own output and stores a temperature that looks better
+  than it is. Asked for by the benchmark thread for NXDB-74. `escalate eval` and `escalate decide` are unchanged.
+  New: `decision::escalated_lines` and `decision::MAX_ESCALATED_REPORTED`.
+  Pages: [features/escalation.md](features/escalation.md), [commands/nxdb.md](commands/nxdb.md).
+
+### Fixed
+- `site/content/learn/notebook-and-roles.page`: the word-forms row quoted "`readable_first` rose from `55 -> 57` of
+  88", which the research page no longer says since the measurement was redone; it now quotes "the 88 questions
+  written by people it came first 58 times instead of 55" and reads 58 with, 55 without
+  ([docs/research/nxdb97-notebook-inflections.md](research/nxdb97-notebook-inflections.md)). Reported by the sites
+  thread, whose checker compares every quoted result with the page it names.
+
 ## 2026-12-26 — Public site: every page and lab compared with the program after the fixes of the day
 
 ### Changed

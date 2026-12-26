@@ -872,6 +872,24 @@ fn enw29_intent_tag_in_packs() {
     ] {
         assert_eq!(body_pack::skill_intents(bad).unwrap_err(), "bad_skills_segment", "{bad}");
     }
+    // NXDB-104: the same skills as (app, intent) pairs, which the gap board uses to say that a pack answers a gap.
+    // Only a skill whose app the signed head lists counts: otherwise a publisher could claim another app's gap.
+    let apps = body_pack::verify(&p, &pk, None, OFF).unwrap().0.apps;
+    assert_eq!(
+        body_pack::skill_pairs(&p.segments["skills"], &apps).unwrap(),
+        vec![("ed".to_string(), "create_file".to_string())]
+    );
+    let pairs = r#"{"skills":[{"skill":{"app":"ed","intent":"print"}},{"skill":{"app":"other","intent":"print"}},
+        {"skill":{"app":"ed","intent":"print"}},{"skill":{"app":"ed"}},{"skill":{"intent":"print"}}]}"#;
+    let ed = vec!["ed".to_string()];
+    assert_eq!(
+        body_pack::skill_pairs(pairs, &ed).unwrap(),
+        vec![("ed".to_string(), "print".to_string())]
+    );
+    assert_eq!(body_pack::skill_pairs("{}", &ed).unwrap(), Vec::new());
+    for bad in ["not json", r#"{"skills":[{"skill":{"app":"ed","intent":7}}]}"#] {
+        assert_eq!(body_pack::skill_pairs(bad, &ed).unwrap_err(), "bad_skills_segment", "{bad}");
+    }
     let lib = b.skills().unwrap();
     let names = |v: Vec<nxdb::body_skills::Skill>| v.into_iter().map(|k| k.name).collect::<Vec<_>>();
     assert_eq!(names(lib.list_by(None, Some("create_file")).unwrap()), ["save-as"]);
