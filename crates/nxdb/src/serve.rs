@@ -861,25 +861,31 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
 }
 
 /// Takes one signed write (`what`: vote, advert) from the token's hourly budget; false when it is used up.
+fn hourly_budget(sh: &Shared, what: &str, policy: &TokenPolicy, now: u64) -> bool {
+    budget(sh, what, policy, now, VOTES_PER_HOUR, 3_600_000)
+}
+
+/// Takes one write of the kind `what` from the token's budget of `most` in `window_ms`; false when it is used up. Kept in
+/// memory: a restart of the server starts it again.
 ///
 /// SECURITY: per token and kind (CWE-770), keyed by the token's digest (CWE-316).
-fn hourly_budget(sh: &Shared, what: &str, policy: &TokenPolicy, now: u64) -> bool {
+fn budget(sh: &Shared, what: &str, policy: &TokenPolicy, now: u64, most: usize, window_ms: u64) -> bool {
     let mut st = sh.state.lock().unwrap_or_else(|e| e.into_inner());
     let q = st
         .vote_windows
         .entry(format!("{what}:{}", hex(&Sha256::digest(policy.token.as_bytes()))))
         .or_default();
-    while q.front().is_some_and(|&t| t + 3_600_000 < now) {
+    while q.front().is_some_and(|&t| t + window_ms < now) {
         q.pop_front();
     }
-    if q.len() >= VOTES_PER_HOUR {
+    if q.len() >= most {
         return false;
     }
     q.push_back(now);
     true
 }
 
-/// How many distinct voters / publishers a warning or consensus needs.
+/// How many distinct voters, publishers or reporters a warning, consensus or gap row needs (`--warn-k`).
 fn min_publishers(cfg: &ServeConfig) -> usize {
     use crate::serve_votes as sv;
     match cfg.warn_k {
@@ -925,8 +931,29 @@ fn embodied_route(req: &Req, sh: &Shared, e: &crate::serve_embodied::Embodied, p
         ("POST", "/v1/reputation") if policy.role != Role::Admin => return Resp::err(403, "forbidden"),
         ("POST", "/v1/reputation") => e.event(&cfg.root, cfg.receipt_log_key.as_deref(), &req.body, now as i64),
         ("GET", p) if p.starts_with("/v1/reputation/") => e.reputation(&p["/v1/reputation/".len()..]),
-        ("GET", "/v1/embodied/gaps") => e.list_gaps(crate::serve_embodied::MIN_GAP_REPORTERS),
-        ("POST", "/v1/embodied/gaps") => e.report_gap(&req.body, now as i64),
+        ("GET", "/v1/embodied/gaps") => {
+            let p = |k: &str| parse_query_param(&req.query, k).filter(|v| !v.is_empty());
+            e.list_gaps(p("kind"), p("app"), min_publishers(cfg), now as i64)
+        }
+        ("POST", "/v1/embodied/gaps") => {
+            use crate::serve_gaps as gaps;
+            if req.body.len() > gaps::MAX_REPORT_BYTES {
+                return Resp::err(413, "body too large");
+            }
+            let report = match gaps::Report::parse(&req.body) {
+                Ok(r) => r,
+                Err(c) => return Resp::err(400, &c),
+            };
+            // SECURITY (CWE-770): counted for each token, like the gateway's 200 in a day.
+            if !budget(sh, "gap", policy, now, gaps::REPORTS_PER_DAY, 86_400_000) {
+                return Resp::err(429, "gap report budget exceeded");
+            }
+            // SECURITY (CWE-345): the reporter is the token that this server has checked, never something that the request
+            // says. The short digest names it in the board's file without holding the token (CWE-316, CWE-522); it is made for
+            // this use only, so it equals no digest elsewhere.
+            let who = Sha256::digest(format!("nxdb-gap-reporter-v1\n{}", policy.token).as_bytes());
+            e.report_gap(&hex(&who[..16]), &report, min_publishers(cfg), now as i64)
+        }
         _ => return Resp::err(404, "not found"),
     };
     Resp::json(status, &v)
@@ -1789,6 +1816,22 @@ impl NxdbClient {
             "/v1/reputation",
             Some(serde_json::to_vec(e).map_err(|e| e.to_string())?),
         )
+    }
+
+    /// `POST /v1/embodied/gaps`: one report as `nxdb body gap reports` prints it (NXDB-68).
+    pub fn report_gap(&self, report: &serde_json::Value) -> Result<serde_json::Value, String> {
+        self.json("gap", "/v1/embodied/gaps", Some(report.to_string().into_bytes()))
+    }
+
+    /// `GET /v1/embodied/gaps`: what enough computers cannot do yet, of one app or of all (NXDB-68). The counts are the
+    /// server's word.
+    pub fn gaps(&self, app: Option<&str>) -> Result<serde_json::Value, String> {
+        let app = match app {
+            Some(a) if crate::serve_votes::valid_app(a) => format!("?app={a}"),
+            Some(_) => return Err("bad_app".into()),
+            None => String::new(),
+        };
+        self.json("gaps", &format!("/v1/embodied/gaps{app}"), None)
     }
 
     /// `GET /v1/reputation/{node key}` (NXDB-58.W13).

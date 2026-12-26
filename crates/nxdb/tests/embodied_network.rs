@@ -759,3 +759,147 @@ fn reputation_vector_with_the_p2p_ai_gateway() {
     assert_eq!(held["final"]["a"]["reputation"]["good"], 1);
     assert_eq!(held["final"]["b"]["reputation"]["witness_rejected"], 1);
 }
+
+const GAP_VECTOR: &str = "tests/data/embodied-gaps-vector.json";
+
+/// NXDB-68: gap reports and the board shared with the P2P-AI gateway (`embodied_gaps.go`). Each step is one
+/// `POST /v1/embodied/gaps` body, who sent it, the clock and the status; then the board with k = 3 for each filter.
+/// `NXDB_WRITE_NETWORK_VECTORS=1` writes it again.
+#[test]
+fn gap_vector_with_the_p2p_ai_gateway() {
+    use nxdb::serve_embodied::Embodied;
+    use nxdb::serve_gaps::Report;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(GAP_VECTOR);
+    let d = tmp("gap-vector");
+    let e = Embodied::open(&d.0).unwrap();
+    const DAY: i64 = 86_400_000;
+    let cannot = |app: &str, v: &str, i: &str| json!({"kind": "cannot_do", "app": app, "app_version": v, "intent": i});
+    let a11y = |app: &str, c: Value, u: Value, x: Option<Value>| {
+        let mut j = json!({"kind": "a11y", "app": app, "app_version": "11.2", "controls": c, "unlabeled": u});
+        if let Some(x) = x {
+            j["unreachable"] = x;
+        }
+        j
+    };
+    let print = cannot("notepad", "11.2", "print");
+    let mut steps: Vec<(&str, i64, Value)> = vec![
+        ("r1", T, print.clone()),
+        ("r1", T + 1, print.clone()),
+        ("r2", T + 2, print.clone()),
+        ("r3", T + 3, print.clone()),
+        ("r4", T + 4, print.clone()),
+        // Two reporters only: not listed. Another version is another row.
+        ("r1", T + 5, cannot("notepad", "11.2", "rename_file")),
+        ("r2", T + 6, cannot("notepad", "11.2", "rename_file")),
+        ("r3", T + 7, cannot("notepad", "11.3", "rename_file")),
+        // An even and an odd number of reporters, one far off, and only two that measured reachability.
+        ("r1", T + 8, a11y("notepad", json!(1000), json!(10), Some(json!(0)))),
+        ("r2", T + 9, a11y("notepad", json!(900), json!(12), Some(json!(3)))),
+        ("r3", T + 10, a11y("notepad", json!(100_000), json!(100_000), None)),
+        ("r4", T + 11, a11y("notepad", json!(1001), json!(333), None)),
+        ("r1", T + 12, a11y("browser", json!(7), json!(1), Some(json!(1)))),
+        ("r2", T + 13, a11y("browser", json!(7.0), json!(2), Some(json!(2)))),
+        ("r3", T + 14, a11y("browser", json!(9), json!(9), Some(json!(9)))),
+        // A newer report replaces the older one.
+        ("r3", T + 15, a11y("browser", json!(7), json!(3), Some(json!(3)))),
+        // Refused by both servers.
+        ("r5", T + 16, cannot("notepad", "11.2", "pay")),
+        ("r5", T + 16, cannot("no|te", "11.2", "print")),
+        ("r5", T + 16, cannot("notepad", "-1", "print")),
+        ("r5", T + 16, json!({"kind": "cannot_do", "app": "notepad", "intent": "print"})),
+        ("r5", T + 16, json!({"kind": "cannot_do", "app": "notepad", "app_version": "11.2", "intent": "print", "reporter_key": "aa"})),
+        ("r5", T + 16, a11y("notepad", json!(0), json!(0), Some(json!(0)))),
+        ("r5", T + 16, a11y("notepad", json!(3), json!(4), Some(json!(0)))),
+        ("r5", T + 16, a11y("notepad", json!(3), json!(1), Some(json!(4)))),
+        ("r5", T + 16, a11y("notepad", json!(3), json!(1), Some(Value::Null))),
+        ("r5", T + 16, a11y("notepad", json!(3), json!(0.5), None)),
+        ("r5", T + 16, a11y("notepad", json!(100_001), json!(1), None)),
+        ("r5", T + 16, a11y("notepad", json!("3"), json!(1), None)),
+        ("r5", T + 16, json!({"kind": "praise", "app": "notepad", "app_version": "11.2"})),
+        // Reports of 80 days later still see the first ones.
+        ("r6", T + 80 * DAY, print.clone()),
+    ];
+    let mut out = Vec::new();
+    for (who, now_ms, request) in steps.drain(..) {
+        let status = match Report::parse(request.to_string().as_bytes()) {
+            Ok(r) => e.report_gap(who, &r, 3, now_ms).0,
+            Err(_) => 400,
+        };
+        out.push(json!({"reporter": who, "now_ms": now_ms, "request": request, "status": status}));
+    }
+    let lists: Vec<Value> = [
+        ("", "", T + 80 * DAY),
+        ("cannot_do", "", T + 80 * DAY),
+        ("a11y", "browser", T + 80 * DAY),
+        ("", "gimp", T + 80 * DAY),
+        // 91 days after the first reports only the last one is left.
+        ("", "", T + 91 * DAY),
+    ]
+    .iter()
+    .map(|(kind, app, now_ms)| {
+        let some = |s: &'static str| Some(s).filter(|s| !s.is_empty());
+        let (status, answer) = e.list_gaps(some(kind), some(app), 3, *now_ms);
+        json!({"kind": kind, "app": app, "now_ms": now_ms, "status": status, "answer": answer})
+    })
+    .collect();
+    let doc = json!({
+        "about": "NXDB-68 gap reports written by nexus-database crates/nxdb/tests/embodied_network.rs (serve_gaps.rs). Send each request in order as its reporter (one access key each) to an empty board that needs k reporters, with the clock at now_ms; status and lists must be equal.",
+        "k": 3,
+        "steps": out,
+        "lists": lists,
+    });
+    if std::env::var_os("NXDB_WRITE_NETWORK_VECTORS").is_some() {
+        std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
+    }
+    let held: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(held, doc, "the vector must be written again and copied to P2P-AI");
+    // Pinned facts: the rows of the first list, and that nothing below three reporters shows.
+    let rows: Vec<(&str, &str, u64)> = held["lists"][0]["answer"]["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (r["kind"].as_str().unwrap(), r["app"].as_str().unwrap(), r["reporters"].as_u64().unwrap())
+        })
+        .collect();
+    assert_eq!(rows, [("cannot_do", "notepad", 5), ("a11y", "notepad", 4), ("a11y", "browser", 3)]);
+    assert!(held["lists"][0]["answer"]["data"][1].get("reach_reporters").is_none(), "two measured, three needed");
+    assert!(held["lists"][4]["answer"]["data"].as_array().unwrap().is_empty());
+}
+
+/// NXDB-68: who reports is the access token. One token holder is one reporter whatever it writes, the bodies that
+/// `nxdb body gap reports` prints are taken as they are, and a token has 200 reports in a day.
+#[test]
+fn gap_reports_count_tokens_and_not_what_the_sender_says() {
+    let d = tmp("gap-tokens");
+    let mut b = nxdb::body::Body::create(&d.0.join("agent")).unwrap();
+    nxdb::body_gaps::note(&mut b, "notepad", "print", "no_skill").unwrap();
+    let report = nxdb::body_gaps::reports(&b, "notepad", "11.2", 1).unwrap().reports.remove(0);
+    let srv = Srv::start(ServeConfig {
+        root: d.0.join("store"),
+        embodied: true,
+        warn_k: 3,
+        ..Default::default()
+    });
+    let (admin, reader) = (srv.client("admin"), srv.client("reader"));
+    assert_eq!(admin.report_gap(&report).unwrap(), json!({"recorded": true, "reporters_needed": 3}));
+    for i in 0..200 {
+        let mut r = report.clone();
+        if i % 2 == 1 {
+            // SECURITY: a key that the sender makes up is refused (CWE-345).
+            r["reporter_key"] = json!(format!("{i:064x}"));
+            assert!(reader.report_gap(&r).unwrap_err().contains("bad_gap"));
+        } else {
+            reader.report_gap(&r).unwrap();
+        }
+    }
+    let board = reader.gaps(None).unwrap();
+    assert_eq!(board, json!({"object": "list", "data": [], "min_reporters": 3}), "two tokens, not three");
+    // 100 of the 200 are used up; refused bodies do not count.
+    for _ in 0..100 {
+        reader.report_gap(&report).unwrap();
+    }
+    assert!(reader.report_gap(&report).unwrap_err().contains("budget"));
+    assert!(admin.report_gap(&report).is_ok(), "the other token has its own budget");
+    assert_eq!(reader.gaps(Some("a b")).unwrap_err(), "bad_app");
+}

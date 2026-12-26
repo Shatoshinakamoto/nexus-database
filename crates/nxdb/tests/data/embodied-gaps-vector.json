@@ -1,0 +1,462 @@
+{
+  "about": "NXDB-68 gap reports written by nexus-database crates/nxdb/tests/embodied_network.rs (serve_gaps.rs). Send each request in order as its reporter (one access key each) to an empty board that needs k reporters, with the clock at now_ms; status and lists must be equal.",
+  "k": 3,
+  "lists": [
+    {
+      "answer": {
+        "data": [
+          {
+            "app": "notepad",
+            "app_version": "11.2",
+            "intent": "print",
+            "kind": "cannot_do",
+            "reporters": 5
+          },
+          {
+            "app": "notepad",
+            "app_version": "11.2",
+            "kind": "a11y",
+            "median_controls": 1000.5,
+            "median_unlabeled_share": 0.173,
+            "reporters": 4
+          },
+          {
+            "app": "browser",
+            "app_version": "11.2",
+            "kind": "a11y",
+            "median_controls": 7,
+            "median_unlabeled_share": 0.286,
+            "median_unreachable_share": 0.286,
+            "reach_reporters": 3,
+            "reporters": 3
+          }
+        ],
+        "min_reporters": 3,
+        "object": "list"
+      },
+      "app": "",
+      "kind": "",
+      "now_ms": 1772912000000,
+      "status": 200
+    },
+    {
+      "answer": {
+        "data": [
+          {
+            "app": "notepad",
+            "app_version": "11.2",
+            "intent": "print",
+            "kind": "cannot_do",
+            "reporters": 5
+          }
+        ],
+        "min_reporters": 3,
+        "object": "list"
+      },
+      "app": "",
+      "kind": "cannot_do",
+      "now_ms": 1772912000000,
+      "status": 200
+    },
+    {
+      "answer": {
+        "data": [
+          {
+            "app": "browser",
+            "app_version": "11.2",
+            "kind": "a11y",
+            "median_controls": 7,
+            "median_unlabeled_share": 0.286,
+            "median_unreachable_share": 0.286,
+            "reach_reporters": 3,
+            "reporters": 3
+          }
+        ],
+        "min_reporters": 3,
+        "object": "list"
+      },
+      "app": "browser",
+      "kind": "a11y",
+      "now_ms": 1772912000000,
+      "status": 200
+    },
+    {
+      "answer": {
+        "data": [],
+        "min_reporters": 3,
+        "object": "list"
+      },
+      "app": "gimp",
+      "kind": "",
+      "now_ms": 1772912000000,
+      "status": 200
+    },
+    {
+      "answer": {
+        "data": [],
+        "min_reporters": 3,
+        "object": "list"
+      },
+      "app": "",
+      "kind": "",
+      "now_ms": 1773862400000,
+      "status": 200
+    }
+  ],
+  "steps": [
+    {
+      "now_ms": 1766000000000,
+      "reporter": "r1",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "intent": "print",
+        "kind": "cannot_do"
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000001,
+      "reporter": "r1",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "intent": "print",
+        "kind": "cannot_do"
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000002,
+      "reporter": "r2",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "intent": "print",
+        "kind": "cannot_do"
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000003,
+      "reporter": "r3",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "intent": "print",
+        "kind": "cannot_do"
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000004,
+      "reporter": "r4",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "intent": "print",
+        "kind": "cannot_do"
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000005,
+      "reporter": "r1",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "intent": "rename_file",
+        "kind": "cannot_do"
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000006,
+      "reporter": "r2",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "intent": "rename_file",
+        "kind": "cannot_do"
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000007,
+      "reporter": "r3",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.3",
+        "intent": "rename_file",
+        "kind": "cannot_do"
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000008,
+      "reporter": "r1",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "controls": 1000,
+        "kind": "a11y",
+        "unlabeled": 10,
+        "unreachable": 0
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000009,
+      "reporter": "r2",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "controls": 900,
+        "kind": "a11y",
+        "unlabeled": 12,
+        "unreachable": 3
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000010,
+      "reporter": "r3",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "controls": 100000,
+        "kind": "a11y",
+        "unlabeled": 100000
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000011,
+      "reporter": "r4",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "controls": 1001,
+        "kind": "a11y",
+        "unlabeled": 333
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000012,
+      "reporter": "r1",
+      "request": {
+        "app": "browser",
+        "app_version": "11.2",
+        "controls": 7,
+        "kind": "a11y",
+        "unlabeled": 1,
+        "unreachable": 1
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000013,
+      "reporter": "r2",
+      "request": {
+        "app": "browser",
+        "app_version": "11.2",
+        "controls": 7.0,
+        "kind": "a11y",
+        "unlabeled": 2,
+        "unreachable": 2
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000014,
+      "reporter": "r3",
+      "request": {
+        "app": "browser",
+        "app_version": "11.2",
+        "controls": 9,
+        "kind": "a11y",
+        "unlabeled": 9,
+        "unreachable": 9
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000015,
+      "reporter": "r3",
+      "request": {
+        "app": "browser",
+        "app_version": "11.2",
+        "controls": 7,
+        "kind": "a11y",
+        "unlabeled": 3,
+        "unreachable": 3
+      },
+      "status": 200
+    },
+    {
+      "now_ms": 1766000000016,
+      "reporter": "r5",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "intent": "pay",
+        "kind": "cannot_do"
+      },
+      "status": 400
+    },
+    {
+      "now_ms": 1766000000016,
+      "reporter": "r5",
+      "request": {
+        "app": "no|te",
+        "app_version": "11.2",
+        "intent": "print",
+        "kind": "cannot_do"
+      },
+      "status": 400
+    },
+    {
+      "now_ms": 1766000000016,
+      "reporter": "r5",
+      "request": {
+        "app": "notepad",
+        "app_version": "-1",
+        "intent": "print",
+        "kind": "cannot_do"
+      },
+      "status": 400
+    },
+    {
+      "now_ms": 1766000000016,
+      "reporter": "r5",
+      "request": {
+        "app": "notepad",
+        "intent": "print",
+        "kind": "cannot_do"
+      },
+      "status": 400
+    },
+    {
+      "now_ms": 1766000000016,
+      "reporter": "r5",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "intent": "print",
+        "kind": "cannot_do",
+        "reporter_key": "aa"
+      },
+      "status": 400
+    },
+    {
+      "now_ms": 1766000000016,
+      "reporter": "r5",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "controls": 0,
+        "kind": "a11y",
+        "unlabeled": 0,
+        "unreachable": 0
+      },
+      "status": 400
+    },
+    {
+      "now_ms": 1766000000016,
+      "reporter": "r5",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "controls": 3,
+        "kind": "a11y",
+        "unlabeled": 4,
+        "unreachable": 0
+      },
+      "status": 400
+    },
+    {
+      "now_ms": 1766000000016,
+      "reporter": "r5",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "controls": 3,
+        "kind": "a11y",
+        "unlabeled": 1,
+        "unreachable": 4
+      },
+      "status": 400
+    },
+    {
+      "now_ms": 1766000000016,
+      "reporter": "r5",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "controls": 3,
+        "kind": "a11y",
+        "unlabeled": 1,
+        "unreachable": null
+      },
+      "status": 400
+    },
+    {
+      "now_ms": 1766000000016,
+      "reporter": "r5",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "controls": 3,
+        "kind": "a11y",
+        "unlabeled": 0.5
+      },
+      "status": 400
+    },
+    {
+      "now_ms": 1766000000016,
+      "reporter": "r5",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "controls": 100001,
+        "kind": "a11y",
+        "unlabeled": 1
+      },
+      "status": 400
+    },
+    {
+      "now_ms": 1766000000016,
+      "reporter": "r5",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "controls": "3",
+        "kind": "a11y",
+        "unlabeled": 1
+      },
+      "status": 400
+    },
+    {
+      "now_ms": 1766000000016,
+      "reporter": "r5",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "kind": "praise"
+      },
+      "status": 400
+    },
+    {
+      "now_ms": 1772912000000,
+      "reporter": "r6",
+      "request": {
+        "app": "notepad",
+        "app_version": "11.2",
+        "intent": "print",
+        "kind": "cannot_do"
+      },
+      "status": 200
+    }
+  ]
+}

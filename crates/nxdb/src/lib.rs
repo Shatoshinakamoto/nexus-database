@@ -188,6 +188,7 @@ pub mod serve_packs;
 pub mod serve_consensus;
 /// NXDB-58.W2/W13 routes of `nxdb serve --embodied`: body directory and reputation.
 pub mod serve_embodied;
+pub mod serve_gaps;
 /// Audit 2026-12-19: per-tenant isolation and quotas for `nxdb serve` (tenants file of token digests).
 pub mod serve_tenants;
 pub mod serve_votes;
