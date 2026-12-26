@@ -69,6 +69,14 @@ pub const MAX_ATTR_BYTES: usize = 1024;
 pub const MIN_CHUNK: u64 = 64 << 10;
 pub const MAX_CHUNK: u64 = 64 << 20;
 pub const DEFAULT_CHUNK: u64 = 1 << 20;
+
+/// Space to keep for the manifest of a partition with `bytes` of data in chunks of `chunk` bytes: `base` for names and
+/// attributes, and for every chunk its 64-digit hash with the punctuation. With a fixed space the writer finds only at the
+/// end that a larger file does not fit.
+pub fn manifest_room(base: u64, bytes: u64, chunk: u64) -> u64 {
+    let hashes = bytes.div_ceil(chunk.max(1)).saturating_mul(80);
+    base.saturating_add(hashes).min(MAX_MANIFEST_BYTES)
+}
 /// Fixed header: magic (8) + version (4) + flags (4) + manifest length (8).
 const HEADER_BYTES: u64 = 24;
 /// Ranges of at least this many chunks are checked on several threads (NXDB-36), with at most this many threads.

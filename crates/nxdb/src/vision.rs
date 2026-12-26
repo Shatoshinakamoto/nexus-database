@@ -379,7 +379,13 @@ impl EmbeddingIndex {
 
     /// Saves the index as one partition (`meta` attrs, `ids`, `vectors`). Refuses to overwrite.
     pub fn save(&self, dest: &Path) -> Result<(), String> {
-        let mut w = PartitionWriter::create(dest, 1 << 20, 4096).map_err(|e| e.to_string())?;
+        let ids = self.ids.concat();
+        let vb: Vec<u8> = match self.precision {
+            Precision::F32 => self.f.iter().flat_map(|x| x.to_le_bytes()).collect(),
+            Precision::Int8 => self.q.iter().map(|&x| x as u8).collect(),
+        };
+        let room = crate::partition::manifest_room(4096, (ids.len() + vb.len()) as u64 + (2 << 20), 1 << 20);
+        let mut w = PartitionWriter::create(dest, 1 << 20, room).map_err(|e| e.to_string())?;
         w.set_attr("index_format", "nxdb-imgindex-v1");
         w.set_attr("dim", &self.dim.to_string());
         w.set_attr(
@@ -390,7 +396,6 @@ impl EmbeddingIndex {
                 "int8"
             },
         );
-        let ids = self.ids.concat();
         w.add_segment(
             "ids",
             SegmentKind::Meta,
@@ -399,10 +404,6 @@ impl EmbeddingIndex {
             ids.len() as u64,
         )
         .map_err(|e| e.to_string())?;
-        let vb: Vec<u8> = match self.precision {
-            Precision::F32 => self.f.iter().flat_map(|x| x.to_le_bytes()).collect(),
-            Precision::Int8 => self.q.iter().map(|&x| x as u8).collect(),
-        };
         w.add_segment(
             "vectors",
             SegmentKind::Extent,

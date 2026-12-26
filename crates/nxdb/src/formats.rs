@@ -1394,7 +1394,8 @@ pub fn declare_nxdb_in_nxm(nxdb_part: &Path, out_nxm: &Path, component_name: &st
     let orig_root = r.manifest().root.clone();
     let raw = std::fs::read(nxdb_part).map_err(|e| format!("read nxdb partition: {e}"))?;
 
-    let mut w = PartitionWriter::create(out_nxm, 65536, 4096).map_err(|e| e.to_string())?;
+    let room = crate::partition::manifest_room(4096, raw.len() as u64, 65_536);
+    let mut w = PartitionWriter::create(out_nxm, 65_536, room).map_err(|e| e.to_string())?;
     let mut attrs = BTreeMap::new();
     attrs.insert("nxm_declared_component".into(), "nxdb".into());
     attrs.insert("component_name".into(), component_name.into());
@@ -1835,11 +1836,14 @@ mod tests {
     fn nxdb44_polyglot_nxm_component_round_trips_identical_root() {
         let d = tmp("nxdb44");
         let part = d.join("part.nxdbp");
-        let mut pw = PartitionWriter::create(&part, 65536, 4096).unwrap();
+        let mut pw = PartitionWriter::create(&part, 65536, 65536).unwrap();
         let data = b"hello nxdb44 composite component";
         let mut a = BTreeMap::new();
         a.insert("role".into(), "test".into());
         pw.add_segment("meta/test", SegmentKind::Meta, a, &mut &data[..], data.len() as u64).unwrap();
+        // Over 3 MB: more chunk hashes than the 4 KiB the manifest had before 2026-12-26.
+        let big = vec![7u8; 6_000_001];
+        pw.add_segment("extent/test", SegmentKind::Extent, BTreeMap::new(), &mut &big[..], big.len() as u64).unwrap();
         let orig_root = pw.finish().unwrap().root;
 
         let nxm = d.join("composite.nxm");

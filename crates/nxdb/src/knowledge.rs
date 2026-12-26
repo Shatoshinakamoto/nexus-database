@@ -10,12 +10,12 @@
 //   - NIST SI-7: all persisted payloads live in verified `.nxdbp` partitions.
 // =============================================================================
 
-use crate::partition::{hex, PartitionReader, PartitionWriter, SegmentKind, MAX_MANIFEST_BYTES};
+use crate::families::{read_single_seg as read_seg, write_single_seg as write_seg};
+use crate::partition::{hex, SegmentKind};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 fn valid_id(id: &str) -> bool {
@@ -26,26 +26,19 @@ fn valid_id(id: &str) -> bool {
         && id != ".."
 }
 
-fn write_seg(path: &Path, seg: &str, kind: SegmentKind, attr_k: &str, attr_v: &str, data: &[u8]) -> Result<(), String> {
-    if let Some(p) = path.parent() {
-        fs::create_dir_all(p).map_err(|e| e.to_string())?;
-    }
-    let len = data.len() as u64;
-    let cb = (1u64 << 20).max(len);
-    let mut w = PartitionWriter::create_replacing(path, cb, 65_536u64.min(MAX_MANIFEST_BYTES))
-        .map_err(|e| e.to_string())?;
-    w.set_attr(attr_k, attr_v);
-    let mut cur = Cursor::new(data);
-    w.add_segment(seg, kind, BTreeMap::new(), &mut cur, len)
-        .map_err(|e| e.to_string())?;
-    w.finish().map_err(|e| e.to_string())?;
-    Ok(())
-}
+/// Largest consolidated list, documentation version, tool card and tool result, for the writer and the reader alike:
+/// what is written can be read again. SECURITY: CWE-400.
+const MAX_CONSOLIDATED: u64 = 16 << 20;
+const MAX_DOC_VERSION: u64 = 32 << 20;
+const MAX_TOOL_CARD: u64 = 1 << 20;
+const MAX_TOOL_RESULT: u64 = 4 << 20;
 
-fn read_seg(path: &Path, seg: &str, max_len: u64) -> Result<Vec<u8>, String> {
-    let mut r = PartitionReader::open(path).map_err(|e| e.to_string())?;
-    let len = r.segment(seg).ok_or("missing segment")?.length;
-    r.read_range(seg, 0, len, max_len).map_err(|e| e.to_string())
+/// Refuses `data` that is over the limit its reader has, before anything is written. `what` names it in the message.
+fn check_size(what: &str, data: &[u8], max: u64) -> Result<(), String> {
+    if data.len() as u64 > max {
+        return Err(format!("{what} is over the limit of {} MiB; nothing was changed", max >> 20));
+    }
+    Ok(())
 }
 
 // -----------------------------------------------------------------------------
@@ -91,7 +84,7 @@ impl EpisodicConsolidator {
         if !p.is_file() {
             return Ok(Vec::new());
         }
-        let bytes = read_seg(&p, "memory/consolidated", 16 << 20)?;
+        let bytes = read_seg(&p, "memory/consolidated", MAX_CONSOLIDATED)?;
         serde_json::from_slice(&bytes).map_err(|e| e.to_string())
     }
 
@@ -138,6 +131,8 @@ impl EpisodicConsolidator {
         }
         if rep.merged > 0 {
             let raw = serde_json::to_vec(&merged_list).map_err(|e| e.to_string())?;
+            // The staged files are removed below, so a list that could not be read again must stop here.
+            check_size("the consolidated list", &raw, MAX_CONSOLIDATED)?;
             write_seg(
                 &self.root.join("consolidated.nxdbp"),
                 "memory/consolidated",
@@ -174,6 +169,7 @@ impl DocVersionStore {
         }
         let map: BTreeMap<String, String> = pages.iter().map(|&(k, v)| (k.to_string(), v.to_string())).collect();
         let bytes = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
+        check_size("the documentation version", &bytes, MAX_DOC_VERSION)?;
         let p = self.root.join("docs_v").join(format!("{library}@{version}.nxdbp"));
         write_seg(&p, "docs/pages", SegmentKind::Meta, "lib_ver", &format!("{library}@{version}"), &bytes)?;
         Ok(p)
@@ -184,7 +180,7 @@ impl DocVersionStore {
             return Err("invalid library or version".into());
         }
         let p = self.root.join("docs_v").join(format!("{library}@{version}.nxdbp"));
-        let bytes = read_seg(&p, "docs/pages", 32 << 20)?;
+        let bytes = read_seg(&p, "docs/pages", MAX_DOC_VERSION)?;
         let map: BTreeMap<String, String> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         let low = q.to_ascii_lowercase();
         Ok(map
@@ -229,6 +225,8 @@ impl ToolRouter {
         }
         let p = self.root.join("tools").join(format!("{}.nxdbp", card.name));
         let bytes = serde_json::to_vec(card).map_err(|e| e.to_string())?;
+        // One card that is too long to read would stop `route` for every tool.
+        check_size("the tool card", &bytes, MAX_TOOL_CARD)?;
         write_seg(&p, "tool/card", SegmentKind::Tool, "tool_name", &card.name, &bytes)
     }
 
@@ -242,7 +240,7 @@ impl ToolRouter {
             if p.extension().and_then(|x| x.to_str()) != Some("nxdbp") {
                 continue;
             }
-            let bytes = read_seg(&p, "tool/card", 1 << 20)?;
+            let bytes = read_seg(&p, "tool/card", MAX_TOOL_CARD)?;
             let card: ToolCard = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
             let hay = format!("{} {} {}", card.name, card.description, card.tags.join(" ")).to_ascii_lowercase();
             let hits = terms.iter().filter(|&&t| hay.contains(t)).count();
@@ -267,6 +265,7 @@ impl ToolRouter {
         let p = self.root.join("tool_cache").join(format!("{k}.nxdbp"));
         let bytes = serde_json::to_vec(&CachedToolResult { expires_ms, output: output.to_string() })
             .map_err(|e| e.to_string())?;
+        check_size("the tool result", &bytes, MAX_TOOL_RESULT)?;
         write_seg(&p, "tool/result", SegmentKind::Cache, "tool_key", &k, &bytes)
     }
 
@@ -276,7 +275,7 @@ impl ToolRouter {
         if !p.is_file() {
             return Ok(None);
         }
-        let bytes = read_seg(&p, "tool/result", 4 << 20)?;
+        let bytes = read_seg(&p, "tool/result", MAX_TOOL_RESULT)?;
         let res: CachedToolResult = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         if now_ms >= res.expires_ms {
             return Ok(None);
@@ -294,6 +293,40 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// Lists over one chunk are kept, and one that its reader would refuse is not written: the staged episodes stay.
+    #[test]
+    fn long_lists_are_kept_and_one_that_cannot_be_read_again_is_refused() {
+        let d = tmp("long");
+        let ec = EpisodicConsolidator::open(&d).unwrap();
+        let ep = |id: &str, mb: usize| Episode {
+            id: id.into(),
+            topic: "t".into(),
+            text: "x".repeat((mb << 20) + 13),
+            confirmed: true,
+        };
+        ec.stage(&ep("a", 3)).unwrap();
+        assert_eq!(ec.consolidate(u64::MAX).unwrap().merged, 1);
+        assert_eq!(ec.consolidated().unwrap(), [ep("a", 3)]);
+        ec.stage(&ep("b", 15)).unwrap();
+        assert!(ec.consolidate(u64::MAX).unwrap_err().contains("over the limit of 16 MiB"));
+        assert_eq!(ec.consolidated().unwrap(), [ep("a", 3)]);
+        assert!(d.join("episodes").join("b.json").is_file(), "still staged");
+
+        let docs = DocVersionStore::open(&d).unwrap();
+        let page = "word ".repeat(500_000);
+        docs.put("lib", "1", &[("p", &page)]).unwrap();
+        assert_eq!(docs.query("lib", "1", "word").unwrap(), [("p".to_string(), page)]);
+        let tr = ToolRouter::open(&d).unwrap();
+        tr.cache_put("t", "{}", &"y".repeat(3 << 20), 10).unwrap();
+        assert_eq!(tr.cache_get("t", "{}", 1).unwrap().unwrap().len(), 3 << 20);
+        assert!(tr.cache_put("t", "{}", &"y".repeat(5 << 20), 10).is_err());
+        assert!(tr.cache_get("t", "{}", 1).unwrap().is_some(), "the earlier result stays");
+        let card = ToolCard { name: "big".into(), description: "z".repeat(2 << 20), tags: vec![], schema_json: "{}".into() };
+        assert!(tr.register_tool(&card).is_err());
+        assert!(tr.route("anything else", 4).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
