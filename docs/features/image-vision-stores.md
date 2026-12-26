@@ -11,7 +11,8 @@ runs a model.
 ## 2. How it works
 - `safetensors`: `import` validates the header, streams the file into ONE partition (`source/header` + one `t/<name>`
   extent per tensor) while hashing; `StPartition` reads one tensor with chunk verification, or `export`s the exact
-  source file and compares SHA-256 with the one recorded.
+  source file and compares SHA-256 with the one recorded. `nxdb convert export | tensor` read these partitions too; a
+  partition made by `nxdb convert import` has another layout and is refused with a message that says so.
 - `imagegen`: `KeyedCache` (one-segment `cache` partitions named by a 64-hex key, byte caps, oldest-first eviction);
   `GenCache` keys latents / frames by SHA-256 of (kind, model, prompt, seed, step|frame) and stores provenance (the
   prompt only as a hash); `AdapterStore` / `AdapterTable::pick` choose an adapter by keyword weight (rarer words weigh

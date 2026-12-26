@@ -51,7 +51,8 @@ flowchart LR
   holds a quarter of the part size; a part that would exceed the size is closed at a line boundary; one over-long
   line is cut. Each part starts with `title › heading` and `Source: name`, so a part says where it came from when
   shown alone and two documents never share a part (the duplicate rule cannot merge them). At most 1,024 parts
-  (`truncated` reports a longer document). Part size 500 to 12,000 characters (default 4,000): at most 48,000
+  (`truncated` is true only when text was left out; the command then warns and names the last document, so that you can
+  import the rest as a second document). Part size 500 to 12,000 characters (default 4,000): at most 48,000
   bytes of text plus the context lines, under the 64 KiB document cap, so no part is ever cut (catdb allows 64,000
   characters and cuts parts at its 256 KiB cap).
 * **Citation name**: the file name only (folders stripped, control characters removed, 512 characters), or

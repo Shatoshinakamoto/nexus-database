@@ -116,7 +116,8 @@ Code: `crates/nxdb/src/compose.rs`, `Store::read_docs` in `store.rs`, `router::s
 | Unbounded ranking work | only the top 4 x chunks ranked documents are considered for the budget | CWE-400 |
 | Hash misuse | SHA-256 for exact duplicates; FNV-1a for near-duplicate statistics only, never for a security decision | NIST SC-13 |
 
-Read-only: the composer writes nothing.
+Read-only: the composer writes nothing into the store. With `--count-uses` it writes one small file of use counts for the
+[tiers](tiers.md#which-readers-count) (`tiers-uses.json`).
 
 ## 4. How to use it
 

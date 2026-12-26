@@ -30,7 +30,12 @@ Routes: `GET /health` (no token), `GET /v1/snapshot/query?q=..&limit=1..20` (raw
 `render` with one `sources` entry per `[n]` marker and its partition root; the same context `nxdb compose --chat` gives;
 unknown fields and out-of-range numbers are 400; `NxdbClient::focal_context`), `POST /v1/chat/completions`
 (context service: the reply is the store's top passages; no model runs here), `GET /v1/partitions/<name>/meta`,
-`GET /v1/partitions/<name>/range?offset=O&len=L` (L at most 4 MiB).
+`GET /v1/partitions/<name>/range?offset=O&len=L` (L at most 4 MiB). `<name>` is a `.nxdbp` file that lies directly in the
+served folder, without the ending; one that is not there answers 404.
+
+The document partitions of a store lie in its `parts/` folder and are **not** served by these two routes, on purpose: a
+reader token gives answers to questions, not the whole text of the store. To copy a store to another machine, use
+`nxdb snapshot` ([snapshot-sharing.md](snapshot-sharing.md)), which has its own server and its own token.
 
 The store is opened once and shared by all connections. Before each answer the server looks at the size and time of
 `router.nxdbp`, `edits.nxdbp` and `edits.journal` and opens the store again when one of them changed. So `nxdb store
@@ -157,7 +162,7 @@ flowchart LR
 | Attacks that leave no trace | a request refused while it is read, or a TLS handshake that was begun and broke off, is logged with `"role":"none"`, its status, and `-` for a method or path that was not read; connections refused as busy are counted | CWE-778, AU-2 |
 | A client that makes the log unreadable | method and path cut to 16 and 512 characters (`...[N bytes]` gives the full length); no line over 16 KiB is written; busy refusals take one line per 10 seconds at most, with `count`. Other requests take a line each: see section 6 | CWE-400, CWE-779, AU-4 |
 | A log that cannot be written stops the server | a line for stderr that cannot be written is dropped, and the server goes on; `audit.jsonl` follows the stricter rule below | CWE-248 |
-| Audit log edited, lines deleted or reordered | every line carries `prev` = SHA-256 of the line before (`audit_chain.rs`); `nxdb serve-audit verify` names the first broken line | AU-9, AU-10 |
+| Audit log edited, lines deleted or reordered | every line carries `prev` = SHA-256 of the line before (`audit_chain.rs`); `nxdb serve-audit verify` names the first broken line, and `--head` shows a cut end against a head that was kept elsewhere | AU-9, AU-10 |
 | Audit log cannot be written | the line is written before the answer; on failure the client gets 503 `audit_unavailable`; logs that cannot be opened stop the server at start | AU-5 |
 | Information leaks | fixed error strings; OS errors and paths stay on the server | CWE-209 |
 | "Nothing found" although the store could not be read | 503, or the unreadable partitions are named (table in section 2); a folder without a usable store is refused at the start | CWE-636, SI-7 |
@@ -229,9 +234,10 @@ Rust: `NxdbClient::with_tls(addr, "nxdb.example", token, serve::tls_client_confi
 
 ## 6. Limitations and known risks
 
-* The audit chain shows edits, deletions and reordering inside the log, but not lines cut off the end or a whole
-  rewritten file. Record the `head` printed by `nxdb serve-audit verify` somewhere the server cannot write (another
-  host, a signed note) and compare later. Lines written before chaining are reported as `legacy`. A 503
+* The audit chain alone shows edits, deletions and reordering inside the log, but not lines cut off the end, a changed last
+  line or a whole rewritten file. Record the `head` printed by `nxdb serve-audit verify` somewhere the server cannot write
+  (another host, a signed note) and check later with `nxdb serve-audit verify FILE --head HEX`: exit 1 when the log no longer
+  holds that line. What was written after the head was noted is vouched for by nothing. Lines written before chaining are reported as `legacy`. A 503
   `audit_unavailable` can follow a write that already happened (teach, forget); the stderr line tells the operator.
 
 * The log does not hold client addresses, and wrong tokens are not slowed down beyond the connection cap.

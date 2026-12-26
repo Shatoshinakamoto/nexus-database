@@ -31,7 +31,8 @@ The shown part is in `shown_digest`, so `check` must get the same question from 
 
 `check` prints `{question, refused, sentences: [{text, cite, passage_id}], shown, shown_digest, model, markdown}`.
 Each item of a list, table row, heading and paragraph of the answer is one entry of `sentences`. `cite` is set only when a
-shown passage holds every value of the sentence as an equal value ([the rule](../features/notebook-and-roles.md#how-it-works)).
+shown passage holds every value of the sentence as an equal value ([the rule](../features/notebook-and-roles.md#how-it-works),
+[what it does not see](../features/notebook-and-roles.md#limitations-and-known-risks)).
 `partitions_unreadable` (also in the output of `prompt`) is there only when damaged or archived files were left out. They
 are in topics where no part of the picked documents was found, but may hold another document or part under the same name,
 so `markdown` says it too. A file in a topic that holds a part refuses the call with `source_unreadable`.

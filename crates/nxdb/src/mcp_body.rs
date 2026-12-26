@@ -802,7 +802,8 @@ impl BodyTools {
     ///
     /// # Errors
     /// `unknown_tool` without `--allow-write` (no writer, nothing may change), `not_configured` without a body,
-    /// `body_busy` while another program writes the body, and every code of [`body_pack::import`] (`untrusted_publisher`, `bad_pack`, `pq_required`, ...).
+    /// `body_busy` while another program writes the body, and every code of [`body_pack::import`] (`untrusted_publisher`,
+    /// `bad_pack`, `pq_required`, ...).
     ///
     /// Security: the pack is untrusted bytes; [`body_pack::import`] checks both signatures, the publisher against
     /// `trusted` (deny by default), every segment digest and the Merkle root, then each row, with peer counts capped

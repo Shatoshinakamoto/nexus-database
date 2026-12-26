@@ -2,14 +2,71 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
-## 2026-12-22 — Answers name only what the sources say, and running servers follow a changed store
+## 2026-12-26 — Commands that work as their help says, exit codes that tell the truth, and a body that two programs can write
+
+### Fixed
+- **`nxdb mcp --allow-write`** holds the lock of a body only while a tool runs. Before, it kept the lock until it ended, so
+  `nxdb body journal approve`, the only way to approve an irreversible step, could not run while the agent that asked for
+  it was running. Two servers can now write one body in turn. A call that waits more than 5 seconds for another writer
+  answers `body_busy`.
+- **`nxdb store build`** and **`nxdb roles import`** refuse a corpus or roster with fewer than two topics before they write
+  anything. Before, they built a store that no command could open. `nxdb lessons` says what to do about such a store.
+- **`--wear-ledger`** works for `store teach`, `forget`, `import`, `research-remember` and `compact`. Before, each of them
+  failed, because the flag asked for a new output while they change a store that is there.
+- **`nxdb replica catalog | sync`** refuse a store folder. A copy of a store held no texts, was still reported as good, and
+  a sync into a store could delete its router. The messages name `nxdb snapshot` instead. A sync also finds and repairs a
+  file of the copy whose bytes changed while its size stayed the same, and so does **`nxdb replica pull-packs`**.
+- **`nxdb body history --at`** with a moment before the last checkpoint no longer ends in a crash.
+- **`nxdb store log` and `store history`** report edits that have no entry (`missing_edits`, exit 1), so a cut or deleted
+  log no longer passes as whole. They count every entry whose edit did not take effect, and refuse a folder without a
+  store. An entry after a line that lost its line end keeps the chain, also in the logs of `nxdb serve`.
+- **`nxdb escalate fit | eval | decide`** no longer use a record with impossible numbers (a probability of 5, an option that
+  does not exist). `decide` answers with an error for it, and all three count it in `invalid_records`.
+- **`nxdb store import`** says `truncated` only when text was left out, and warns then. Before, a document of exactly
+  1,024 parts was called truncated. **`nxdb roles import`** names the roles whose text was cut (`cut`).
+- **`nxdb ... | head`** no longer ends in a crash, and neither does a full disk. `nxdb cat --out` writes the new file only when every
+  byte passed its check, so a damaged segment leaves no half file.
+- **`nxdb branch merge`** reports two new documents with the same number, and the same text under two numbers of a topic, as
+  conflicts. Before, it said `merged`, and only `branch apply` refused the result.
+- **Tiers:** the questions of `compose`, `compose-batch`, `explain`, `sweep-slices`, `serve` and `mcp` can count for the
+  planner (`--count-uses`, below). Before, only `store query` counted, so partitions that a server read every day were planned
+  for the archive. `status`, `plan` and `apply` say in `uses_counted` which programs count.
+- **`nxdb store tiers`** without tiers names the `init` command. `apply` ends with exit 1 when moves were planned and none could be made,
+  and `verify` ends with exit 1 when it found an error.
+- **`nxdb body task start`** has the same default lease as the MCP tool: 1,800 seconds instead of 600.
+- **`nxdb code outline | find | refs | callers | read | replace | bench`** without `--index` read the folder instead of
+  answering with nothing. A file given with `--index` that is missing, damaged or of another folder ends with exit 1.
+- **`nxdb convert export | tensor`** also read the partitions that the image and adapter stores make, and find a tensor whose
+  name holds a space or another unusual character.
+- **`nxdb mcp`** writes one audit line instead of two for a refused store write.
+- **`nxdb lessons`** with a missing argument ends with exit 2 and the help, like every other command.
+- **`GET /v1/partitions/<name>/range`** answers 404 for a partition that is not there.
+
+### Added
+- `--count-uses` for `compose`, `compose-batch`, `explain`, `sweep-slices`, `serve` and `mcp`: off by default, because these
+  commands promise to write nothing.
+- `--head HEX` for `nxdb serve-audit verify` and `nxdb body verify`: checks that a log or journal still holds the line whose
+  hash was noted earlier. This shows lines that were cut off the end, which the chain alone cannot.
+
+### Upgrade notes
+- Scripts can meet exit code 1 in new places: `store log` and `store history` with edits that have no entry (also of a store
+  that was edited before the log existed), `store tiers apply | verify`, `code ... --index FILE` with an unusable file,
+  `branch merge` with the conflicts above, `replica` on a store folder.
+- `escalate decide` can return entries with `error` instead of `step`. `store log`, `store history`, `body verify` and `serve-audit
+  verify` have new fields.
+- An agent's server from before this version still keeps the lock of its body until it ends.
+
+## 2026-12-26 — Answers name only what the sources say, and running servers follow a changed store
 
 ### Fixed
 - **`nxdb notebook check`** gives a sentence a source only when every value in it equals a value of the passage: numbers
   with sign, unit and currency, dates and clock times, names with digits, `code` and quotations. Before, "8 bar" and
   "1 bar" got the source of a passage that says "1.8 bar", "2 inch" that of "1/2 inch", "5 minutes" that of "5 seconds" and
-  "SHA-256" that of "AES-256". The same value in another common spelling is found: "10ms", "10 ms" and "10 milliseconds",
-  "1,200" and "1200", "$5 million" and "5 million dollars", "2026-12-22" and "22 December 2026".
+  "SHA-256" that of "AES-256". What an amount is counted by belongs to it ("5 mg per day" is not "5 mg per hour"). The same value
+  in another common spelling is found: "10ms", "10 ms" and "10 milliseconds", "1,200" and "1200", "$5 million" and "5,000,000
+  dollars", "2026-12-22", "22 December 2026", "Dec. 22, 2026" and "22.12.2026", also with months and units of time in German,
+  French and Spanish. On a hard set that we made ourselves, 122 of 130 wrong values now get no source (29 before), and 102 of
+  121 true sentences get theirs (85 before). [What it still does not see](features/notebook-and-roles.md#limitations-and-known-risks).
 - **`nxdb notebook check`** reads each item of a list, each row of a table, each heading and each paragraph of an answer as
   a sentence of its own, so one unproven item no longer takes the source from the others. The number of a list item is not
   compared.

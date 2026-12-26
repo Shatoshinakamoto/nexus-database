@@ -3,8 +3,8 @@
 ## Overview
 A store's partitions live on one of three tiers: **hot** (the store's own `parts/` folder; put the store on the
 fastest drive), **warm** (`<warm>/<tag>/`, a bigger or slower drive, still read by queries) and **archive** (sealed
-`.nxar` files in `<archive>/<tag>/`, not read until restored). `nxdb store query` counts partition uses (`compose`,
-`mcp` and `serve` do not yet); a planner turns the counts into moves; every move is charged to the destination drive's
+`.nxar` files in `<archive>/<tag>/`, not read until restored). Partition uses are counted, and a planner turns the counts
+into moves (see [Which readers count](#which-readers-count)); every move is charged to the destination drive's
 wear budget. Archives form a hash chain and can be detached to offline media and re-attached after every byte is
 checked. Matches catdb / `.dbrt` DBA-2 and DBA-4.
 Code: `crates/nxdb/src/store_tiers.rs` (module `nxdb::store::tiers`). (The separate `nxdb::tiers` module and the
@@ -28,6 +28,22 @@ It says which store the files belong to; `init` and `claim` write it. A copy of 
 reads the same tier folders, but the note names the original, so the copy never changes or deletes anything there.
 A partition moved while a reader has the store open is found again at its new place and its root checked.
 
+### Which readers count
+The planner knows only the uses that were counted. A partition that only an uncounted program reads looks unused and can go
+to the archive, where that program cannot read it any more.
+
+| Program | Counts |
+|---|---|
+| `nxdb store query` | always, when the store has tiers |
+| `nxdb compose`, `compose-batch`, `explain`, `sweep-slices`, `serve`, `mcp` | when started with `--count-uses`. Without it they write nothing into the store folder, because some callers run them where they cannot write |
+| `store batch`, the benchmarks, `notebook`, other programs that open the store through the library | no (the library: `Store::count_uses`) |
+
+So start every program that answers questions with `--count-uses` before you plan with `--archive-after`. `status`, `plan`
+and `apply` repeat the rule in `uses_counted`. A program that stays open writes its counts every 64 questions or once a
+minute; one that is killed loses at most the last 63 questions. A question that would have needed an archived partition
+counts as a use of it, so a later `apply` brings it back after `--promote-uses` of them; `move --to hot --part FILE` does it
+at once.
+
 ## How it is secure
 | Threat | Control | Reference |
 |---|---|---|
@@ -35,6 +51,7 @@ A partition moved while a reader has the store open is found again at its new pl
 | Losing data in a crash | copy to temp, fsync, publish without clobber, state replaced atomically, source removed last | CWE-459, CWE-662 |
 | Path tricks | only `pNNNNNN.nxdbp` / `aNNNNNN.nxar` names inside `<tier>/<tag>`; tier folders canonical, not links; `O_NOFOLLOW` | CWE-22, CWE-59 |
 | Drive wear | every real move charged to the wear ledger first and refused over budget; the CLI requires `--wear-ledger` | NIST SC-5 |
+| Readers write into a store that they should only read | counting is off for them unless `--count-uses` is given; it writes one file of numbers, takes the edit lock without waiting, and never holds up or refuses an answer | NIST AC-6, CWE-400 |
 | Hostile state files | size caps before parsing, strict JSON, saturating counters | CWE-400, CWE-190, CWE-20 |
 | Races with teach / forget / compact | moves, seals, detach and attach hold the store's edit lock | CWE-362 |
 | A copied store deletes partitions the original still needs | the owner note: without it naming this store, nothing in a tier folder is written or removed; `claim` needs the person's word and is refused while the original is there | CWE-459, NIST AC-3 |
@@ -45,6 +62,7 @@ A partition moved while a reader has the store open is found again at its new pl
 ```
 nxdb store tiers STORE init --warm /mnt/hdd/nxdb-warm --archive /mnt/hdd/nxdb-archive --warm-after 2000
 nxdb store query STORE "some question"              # counts uses once tiers exist
+nxdb serve STORE --count-uses                       # a server that shall count too
 nxdb store tiers STORE plan                         # dry run
 nxdb store tiers STORE apply --wear-ledger ~/.nxdb/wear.json
 nxdb store tiers STORE detach a000001.nxar --to /media/offline
@@ -90,6 +108,7 @@ serde / serde_json, sha2, ring (tag CSPRNG), libc (`O_NOFOLLOW`); all already pi
 - Cloud runs put every tier on one disk, so they show bytes moved and same answers, not the drive speed gain
   (NXDB-PC-17).
 - Counting uses in a one-shot CLI query costs about 1 ms (state read + flush).
+- Questions of programs that do not count are not known to the planner ([Which readers count](#which-readers-count)).
 - Sealed archives keep forgotten text until you delete them (see [Forgetting a document](#forgetting-a-document)).
 - `nxdb notebook` refuses an answer (`source_unreadable`) when an archived partition is in a topic that holds a part of the
   picked sources, or when a picked document was found nowhere. One in another topic is left out, and the answer says so.
@@ -97,6 +116,10 @@ serde / serde_json, sha2, ring (tag CSPRNG), libc (`O_NOFOLLOW`); all already pi
 - Split on size cap (DBA-5) is covered by `hot_max_bytes` (least-used go warm first); splitting one partition is not.
 
 ## Troubleshooting
+- `the store has no tiers`: run the `init` command in the message first.
+- `N of N moves were refused` (exit 1 of `apply`): nothing could be moved, see `refused` in the report. When only some moves
+  were refused, `apply` warns and ends with exit 0; the next one tries them again.
+- `N problems were found` (exit 1 of `verify`): see `errors` in the report.
 - `refused: wear budget`: the destination drive's daily NXDB share is used; `nxdb wear status`.
 - `the warm folder does not say which store it belongs to`: a program from before 2026-12-22 made the tiers. If no
   copy of this store uses the folder, run `nxdb store tiers STORE claim` once. Until then queries work, but nothing is

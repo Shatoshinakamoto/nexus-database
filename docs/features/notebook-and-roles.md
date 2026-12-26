@@ -34,11 +34,16 @@ flowchart LR
 - One rule decides: a value of the sentence must be equal to a value of the passage. Both texts are read in the same way,
   and nothing is searched inside a longer number or name. So "8 bar" and "1 bar" get no source from a passage that says
   "1.8 bar", "5" none from "-5" or "$5 million", "2 inch" none from "1/2 inch", "5 mg" none from "5 mg/kg", and
-  `--allow-write` none from `--allow-writes`. When in doubt the sentence stays without a source.
+  `--allow-write` none from `--allow-writes`. What the amount is counted by belongs to it: "5 mg per hour" gets none from
+  "5 mg per day". When in doubt the sentence stays without a source.
 - Other spellings of the same value are equal: "10ms" and "10 milliseconds", "1,200" and "1200", "30-second" and
-  "30 Seconds", "$5 million" and "5 million dollars", "2026-12-22" and "22 December 2026", "SHA-256" and "SHA256", "v1.25"
-  and "version 1.25". A bare number ("64 of them") may stand for a number with a unit ("64 MB"), but not the other way
-  round, and not when a word like "million" belongs to it.
+  "30 Seconds", "5 mg/day" and "5 mg per day", "-20 °C" and "minus 20 °C", "5 million" and "5,000,000", "$5 million" and
+  "5 million dollars", "EUR 200" and "200 €", "4x8 GB" and "4 modules of 8 GB", "SHA-256" and "SHA256", "v1.25" and "version
+  1.25". A bare number ("64 of them") may stand for a number with a unit ("64 MB"), but not the other way round, and not
+  when a word like "million" belongs to it.
+- Dates are compared as dates: "2026-12-22", "22 December 2026", "Dec. 22, 2026", "22. Dezember 2026" and "22.12.2026" are one
+  day. With slashes a date counts only when it can be read in one way: "12/22/2026" can, "12/05/2026" cannot, so it
+  matches only itself. The names of the months and of the units of time are known in English, German, French and Spanish.
 - Each item of a list, each row of a table, each heading and each paragraph of the answer is a sentence of its own. The
   number of a list item is shown but not compared, when the list has more than one item.
 - Only a sentence that says nothing but "not in the sources" counts as a refusal and is left out. A sentence that also
@@ -75,7 +80,7 @@ limits: [research/nxdb91-notebook-retrieval.md](../research/nxdb91-notebook-retr
 | Model invents a citation | citations come only from the system's attribution | OWASP LLM09 |
 | Caller swaps passages between prompt and check | check re-derives them; `--expect` refuses a changed digest | NIST SI-7 |
 | Changed partition bytes | chunk + root checks. An unreadable file refuses the call (`source_unreadable`) when it is in a picked topic or in a topic that holds a part of a picked document, or when a picked document was found nowhere. One in another topic is left out, counted in `partitions_unreadable` and named in the text of the answer; it may still hold another document of the same name | NIST SI-7 |
-| A number gets a source that says another number | values are compared for equality, never as a piece of a longer one; a quotation is compared also when it is open at one end | OWASP LLM09 |
+| A number gets a source that says another number | values are compared for equality, with sign, unit, currency and rate, never as a piece of a longer one; a quotation is compared also when it is open at one end | OWASP LLM09 |
 | An answer looks different from what was compared | characters that nobody sees (zero width spaces, marks of the writing direction) are dropped from the answer; digits of all scripts are read as digits | CWE-150, CWE-1007 |
 | Persona prompt injection | personas are labelled reference data; `tools` requests are reported, never granted | OWASP LLM01, NIST AC-6 |
 | Hostile roster files | no YAML library, no symlinks, `.md` only, depth/count/byte caps, SHA-256 per file | CWE-22, CWE-59, CWE-400, CWE-502 |
@@ -115,11 +120,19 @@ No new crates and no lockfile change (serde, serde_json and sha2 were already pi
 - Only values are compared exactly, not the words around them. When enough other words match, "at most 5 bar" can get the
   source of a passage that says "at least 5 bar", "< 5 bar" that of "> 5 bar", and "nine bar" (a number in words) that of
   "8 bar". Read the source where such a word decides.
+- Two values that changed places in one passage are not noticed: to "8 cores and 16 threads" the sentence "16 cores and 8
+  threads" gets the source, and so does a sentence that takes a number from the wrong column of a table. Each value is
+  there; only the words say what it belongs to.
 - Amounts are not converted: "1,000 m" gets no source from "1 km". The usual units are known in their common spellings
-  (bytes and bits, time, length, area, weight, volume, frequency, power, voltage, current, pressure, temperature, %, and
-  the larger currencies; the list is `UNITS` in `src/notebook_spans.rs`). Another unit is an ordinary word.
-- "1,800" and "1.800" are different numbers (a comma before three digits groups thousands, a point is a decimal sign), and
-  "128 256" are two numbers, while "1 200" is one.
+  (bytes and bits, time, length, area, weight, volume, amount of substance, force and torque, frequency, energy, power,
+  voltage, current, resistance, capacitance, pressure, temperature, %, and the larger currencies; the list is `UNITS` in
+  `src/notebook_spans.rs`). Another unit, or a longer spelling of one ("megawatt hours" for "MWh"), is an ordinary word.
+- "1,800" and "1.800" are different numbers (a comma before three digits groups thousands, a point is a decimal sign). So
+  "1.500" in a German text is 1.5 here, and "1500" gets no source from it. A space groups thousands only after one or two
+  digits: "2 500 mg" is 2,500 mg, while "300 000" are two numbers.
+- True sentences that stay without a source because the value is written in a rare way: "- 20 °C" (a space after the minus
+  sign), "15m" for 15 minutes, "2h 30m" for "2 hours 30 minutes", `width = 80` for `width=80`, and source marks that the
+  model writes itself ("[1]", "[Source 1]").
 - Single quotes are not compared, because the same character is the apostrophe.
 - A sentence that only repeats words of the question and holds no value gets no source: to "Is the pump red?" both "The
   pump is red." and "The pump is not red." are marked "not found in your sources", because "not" is no claim word. Ask

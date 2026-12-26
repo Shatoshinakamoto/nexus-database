@@ -1,6 +1,25 @@
 # Security log
 
-## 2026-12-22 — A forgotten text no longer comes from a running server, and "nothing found" is no longer a guess
+## 2026-12-26 — Checks that see a cut log, exit codes that fail closed, and approvals beside a running agent
+- **Type:** patch and hardening
+- **CVE / CWE / advisory:** no CVE requested. CWE-778 and CWE-345 (a cut or deleted log passed its check), CWE-754 (a failed check or job ended with exit 0, impossible decision records were decided), CWE-354 (a damaged copy counted as good), CWE-362 and CWE-667 (the lock of a body), CWE-248 and CWE-191 (crashes), CWE-459 (half files)
+- **Severity:** not scored; not listed in KEV (own code, no CVE). No access for a stranger. The log checks matter when someone with write access to the folder wants to hide an edit
+- **Affected:** `crates/nxdb/src/` `audit_chain.rs`, `body.rs`, `mcp.rs`, `mcp_body.rs`, `store_edit.rs`, `store_tiers.rs`, `replica.rs`, `serve_packs.rs`, `partition.rs`, `knowledge_branch.rs`, `branch_apply.rs`, `formats.rs`, `bin/nxdb.rs`, and without a security effect `store.rs`, `router.rs`, `roles.rs`, `store_import.rs`, `body_code.rs`, `compose.rs`
+- **What changed:**
+  1. `store log` and `store history` compare the edit log with the number of edits that the store itself has counted. Lines cut off the end, and a deleted log, are reported with exit 1.
+  2. `serve-audit verify` and `body verify` take `--head HEX`, a hash that was noted elsewhere. The advice to note it was there before, but no command could use it.
+  3. An entry that follows a line without its line end starts on a line of its own. Before, both were glued together and the chain broke at the next check.
+  4. `nxdb mcp --allow-write` holds the writer lock of a body for one tool call instead of its whole life, and reads the body again when another program changed it. So a person can approve an irreversible step while the agent that asked for it runs. A skill run whose skill was removed or changed meanwhile is dropped.
+  5. `replica sync` and `replica pull-packs` read and hash the files that are there already, instead of trusting the root in the file itself, and copy a damaged one again. `replica` refuses store folders, because a sync could delete the router of a store.
+  6. `escalate` never uses a decision record whose numbers cannot be true. `decide` read a probability of 5 as "confident" and answered `accept`.
+  7. `store tiers verify` ends with exit 1 when it found an error, and `apply` when it could move nothing. `code` commands with an unusable index end with exit 1 instead of "no such symbol".
+  8. `cat --out` publishes the new file only when every chunk passed its check. A closed pipe or a full disk no longer ends a command in a crash (exit 101) after its work was done.
+- **Why it is secure now:** a check that cannot vouch for something says so and ends with an error (NIST SI-7, AU-9, AU-10, SI-10; fail closed), and the human gate for irreversible steps works in the normal case, not only after the agent was stopped (OWASP LLM06, NIST AC-3).
+- **Accepted risk:** someone who can replace the store, its log and every noted head can still hide an edit; keep heads or copies of the logs on another machine. What was written after a head was noted is vouched for by nothing. The partition routes of `nxdb serve` do not serve the document partitions of a store, on purpose (NIST AC-6). `--count-uses` lets a reading program write one small file of numbers into the store folder; it is off by default.
+- **Dependencies:** none added or changed. @@AUDIT@@
+- **Verification:** @@VERIF2@@
+
+## 2026-12-26 — A forgotten text no longer comes from a running server, and "nothing found" is no longer a guess
 - **Type:** patch and hardening
 - **CVE / CWE / advisory:** no CVE requested. CWE-212 and CWE-524 (forgotten text from a cache), CWE-636 and CWE-754 (an answer although the store could not be read), CWE-345 and OWASP LLM09 (a source for a number that it does not hold), CWE-362 and CWE-367 (a store read while it is edited; a document forgotten by a number that had changed hands), CWE-639
 - **Severity:** not scored; not listed in KEV (own code, no CVE). No access to data that the client could not read before: a forgotten text could still be shown by `nxdb mcp` to its own client until a restart
@@ -14,8 +33,8 @@
   6. A failure after a verified fix is counted also when the store that holds the taught summary cannot be edited, and a full memory still records new failures then.
   7. A lesson forgets a taught document only when its source is this lesson. Before, `lesson_verify`, `lesson_delete` and the merging of families could remove a document of a person that had taken over the number of a summary; it needed a summary forgotten by hand and a compacted store.
 - **Why it is secure now:** what was removed is not served from memory (NIST SI-12, MP-6), a check that cannot be made is reported instead of passed (NIST SI-7, fail closed), and a source is named only for what it says.
-- **Accepted risk:** a program that replaces a store file by one of the same size and puts the old time back is not noticed; what is read is still checked against its hashes. Votes for made-up app versions can still move the score of a pack; the page calls scores advice. In a citation only values are compared exactly, not the words around them: "at most 5 bar" can get the source of "at least 5 bar", and "nine bar" that of "8 bar", when enough other words match.
-- **Dependencies:** none added or changed. `cargo audit --deny warnings` on 2026-12-22: 89 crates, no advisory.
+- **Accepted risk:** a program that replaces a store file by one of the same size and puts the old time back is not noticed; what is read is still checked against its hashes. Votes for made-up app versions can still move the score of a pack; the page calls scores advice. In a citation only values are compared exactly, not the words around them: "at most 5 bar" can get the source of "at least 5 bar", "nine bar" that of "8 bar", and "16 cores and 8 threads" that of "8 cores and 16 threads", when enough other words match.
+- **Dependencies:** none added or changed. @@AUDIT@@
 - **Verification:** @@VERIF@@
 
 ## 2026-12-22 — Seven faults in how records from other computers are read, found by fuzzing (NXDB-92)

@@ -184,7 +184,7 @@ threads when there are 32 or more; NXDB-38j `read_sketch_refs`), `cache.rs` (`in
 | Path tricks through names in files | partition files only from the `pNNNNNN.nxdbp` pattern; names in the edits file must match it too | `store.rs`, `store_edit.rs` | CWE-22 |
 | Forgotten text kept somewhere | the partition is replaced at once, an older warm copy is removed, and the partition cache entry is invalidated; what the program must not or cannot remove is named in `text_may_remain_in` ([below](#what-stays-readable-after-a-forget)); the edits files hold words with their counts, roots and ids, never whole sentences | `store_edit.rs`, `store_tiers.rs`, `cache.rs` | CWE-212, CWE-459 |
 | A secret inside a citation link | `teach --source` and `import --name` refuse a link with a password, token, key or signature, because the source is stored in clear and shown with every answer; the message names the parameter, never its value | `store_research.rs` `refuse_link_secret` | CWE-522, CWE-598 |
-| Edits without accountability (who removed what, when) | each edit and compaction appends a log entry before its commit: UTC time, op, id, topic, partition, root, text SHA-256, word count, SHA-256 chain over the previous entry; a damaged last entry stops further edits; `store log` finds the first changed or removed entry | `store_edit.rs` `log_append`, `read_log` | NIST AU-2, AU-3, AU-9, AU-10 |
+| Edits without accountability (who removed what, when) | each edit and compaction appends a log entry before its commit: UTC time, op, id, topic, partition, root, text SHA-256, word count, SHA-256 chain over the previous entry; a damaged last entry stops further edits; `store log` finds the first changed or removed entry, and it compares the log with the number of edits the store has had, so lines cut off the end and a deleted log show too (`missing_edits`, exit 1) | `store_edit.rs` `log_append`, `read_log` | NIST AU-2, AU-3, AU-9, AU-10 |
 | Disk wear from many small edits | `teach`, `forget`, `compact` take `--wear-ledger` like other writers (teach / forget plan 2 MiB plus twice the edits files; compact plans 1.5 times router + id index + sliced sketch; both settle to the bytes really written: since NXDB-38e the partition plus the journal and checkpoint bytes the handle wrote, `edits_bytes_written`) | `bin/nxdb.rs` | NXDB-25 |
 
 ### What stays readable after a forget
@@ -273,9 +273,10 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
   fail (`not listed by the router`) and a rewritten one is reported unreadable. Run `store compact` before opening
   a store edited by this version with an older binary.
 * The log may hold an entry for an edit that crashed before its commit; `store log` counts these as
-  `uncommitted` (a later entry repeats the generation). The log has no size cap while writing; reading it is
-  capped at 1 GiB. A log can be deleted by anyone who can delete store files (detect that by keeping signed
-  copies or shipping entries elsewhere: NIST AU-9 (2)).
+  `uncommitted` (a later entry uses the generation again). The log has no size cap while writing; reading it is
+  capped at 1 GiB. A log that was deleted or cut shows as `missing_edits`, because the store counts its edits itself.
+  Someone who can replace the store's own files as well can hide that: keep copies of the log elsewhere
+  (NIST AU-9 (2)). Edits from before NXDB-35b have no entry and are reported in the same way.
 * A store that only topic-routes (sketches over the RAM cap and no sliced file) still finds taught documents by
   topic, as before.
 * NXDB-38g: edits written by this version carry `bytes`, `sketch_bytes` and `text_keys`, which an older binary
