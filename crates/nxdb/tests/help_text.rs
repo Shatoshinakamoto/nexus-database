@@ -11,9 +11,11 @@
 
 use std::collections::BTreeSet;
 use std::process::Command;
+use std::sync::LazyLock;
 
-/// Source of the program; the test reads which words its code looks for.
-const SOURCE: &str = include_str!("../src/bin/nxdb.rs");
+/// Source of the program; the test reads which words its code looks for. With line feeds only: git on Windows can check
+/// the file out with carriage returns, and then the end of a function would not be found.
+static SOURCE: LazyLock<String> = LazyLock::new(|| include_str!("../src/bin/nxdb.rs").replace("\r\n", "\n"));
 
 /// Output of `nxdb help`.
 fn help() -> String {

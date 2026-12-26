@@ -973,8 +973,15 @@ fn stays_in(atlas: &crate::body_atlas::Atlas, s: &crate::body_skills::Skill, app
     chosen(&s.start_state) && chosen(&s.goal_state) && steps.all(|x| chosen(&x.expect_from) && chosen(&x.expect_to))
 }
 
-/// The skills of this machine for `apps` that [`export`] leaves out, by name: they touch a screen of an app that is not
-/// in `apps`. No import could use them without that screen.
+/// Whether [`export`] may share a skill of this machine: it stays in `apps`, and none of its steps sends, pays, publishes,
+/// deletes or touches credentials ([`target_irreversible`]). The map leaves such steps out in the same way, and a commons
+/// server refuses a pack with one (ENW-12, OWASP LLM06).
+fn may_leave(atlas: &crate::body_atlas::Atlas, s: &crate::body_skills::Skill, apps: &[String]) -> bool {
+    !s.steps.iter().any(|x| target_irreversible(&x.action.target)) && stays_in(atlas, s, apps)
+}
+
+/// The skills of this machine for `apps` that [`export`] leaves out, by name: they have a step that sends, pays or deletes,
+/// or touch a screen of an app that is not in `apps`.
 ///
 /// # Errors
 /// Load errors.
@@ -982,13 +989,14 @@ pub fn skills_left_out(body: &Body, apps: &[String]) -> Result<Vec<String>, Stri
     let (lib, atlas) = (body.skills()?, body.atlas()?);
     // By name, as the library lists them.
     let mut own = lib.list(None);
-    own.retain(|s| apps.contains(&s.app) && !lib.is_peer(&s.name) && !stays_in(atlas, s, apps));
+    own.retain(|s| apps.contains(&s.app) && !lib.is_peer(&s.name) && !may_leave(atlas, s, apps));
     Ok(own.into_iter().map(|s| s.name).collect())
 }
 
 /// Builds and signs a pack (content v1: `atlas`, `skills`) for `apps` from what THIS body learned: peer-only
 /// states, peer edges and peer skills are left out, so nothing is re-published under this machine's key (EMB-15).
-/// A skill that touches a screen of another app stays here too ([`skills_left_out`]), as the step into it does.
+/// A skill that touches a screen of another app, or that sends, pays or deletes, stays here too ([`skills_left_out`]), as
+/// such steps of the map do.
 /// An app named twice counts once.
 /// `pq`: this machine's ML-DSA-65 key; `Some` writes envelope v2 (hybrid), `None` v1.
 ///
@@ -1024,8 +1032,8 @@ pub fn export(
         for app in apps {
             for s in lib.list(Some(app)) {
                 // SECURITY: only skills compiled here; a peer's skill is never re-published under this key. And none that
-                // names a screen of an app that was not chosen (CWE-200).
-                if lib.is_peer(&s.name) || !stays_in(atlas, &s, apps) {
+                // names a screen of an app that was not chosen (CWE-200) or that sends, pays or deletes (ENW-12).
+                if lib.is_peer(&s.name) || !may_leave(atlas, &s, apps) {
                     continue;
                 }
                 out.skills.push(lib.export(&s.name)?);

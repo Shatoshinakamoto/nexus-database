@@ -44,8 +44,9 @@ flowchart LR
   the route, and a skill without it would press "Save" on an empty form. `skill_compile` stops with `typing_left_out`, and you say what
   you want: `include` (CLI `--typing include`, MCP `typing`) puts these texts on their screen, in the order in which they were first
   recorded, each with a parameter; they need the same number of successes as the route (`not_proven` otherwise). A step that an imported
-  pack brought first keeps the place it has in the pack. `skip` leaves them out and lists them in `left_out` (`state`, `action`; at most
-  64). Text on the goal screen is not asked about.
+  pack brought first keeps the place it has in the pack. `skip` leaves them out and lists them in `left_out` (`state`, `action`; typed
+  text first, at most 64, and `left_out_more` counts the rest). Text on the goal screen is not asked about, because it comes after the
+  skill, but it is listed.
 * **Typing that opens another screen for a moment** (2026-12-26): a list of suggestions opens under the field, one is picked, and the first
   screen is back. The route does not hold this text either, so `skill_compile` asks as above. No skill can hold it: it is listed in
   `left_out` with `to`, the screen that it opened, also with `include`, and the command warns on stderr. Make two skills then, one up to the

@@ -2,6 +2,21 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — Skills hold what was shown, and skills that send stay here
+
+### Changed
+- `body pack export` leaves out own skills with a step that sends, pays or deletes and names them (`skills_left_out`). Imports skip
+  such skills already, and a commons server refuses a pack with one ([features/body-pack.md](features/body-pack.md)).
+
+### Fixed
+- A skill made from a demonstration holds exactly the steps that were shown. Before, a shorter way that the screen atlas knew
+  could take their place, also one without the typed text ([features/body-demo.md](features/body-demo.md)).
+- Text that was typed on the last screen of a skill is named in `left_out`. The list names typed text first, and `left_out_more`
+  counts what it has no room for ([features/body-skills.md](features/body-skills.md)).
+- Merging lessons keeps the error samples of a lesson whose fix is not verified at the moment.
+- The test that compares the help text with the program passes on Windows, where git can write other line ends. `.gitattributes`
+  now gives every checkout the same ones ([configuration/gitattributes.md](configuration/gitattributes.md)).
+
 ## 2026-12-26 — Tables with formulas, units and exact numbers (OMS-D1 to D6)
 
 ### Added

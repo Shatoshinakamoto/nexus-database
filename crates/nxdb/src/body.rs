@@ -4485,11 +4485,42 @@ impl Body {
         // SECURITY: allow-listed intent words only (CWE-20); checked again on every replay (check_shape).
         crate::body_skills::check_intent(intent)?;
         let skills = self.fac.0.skills()?;
-        let (mut r, left_out) = skills.compile(self.fac.0.atlas()?, name, from, goal, min_successes, typing)?;
-        r.intent = intent.map(str::to_string);
-        self.skill_add(name, r, false)?;
+        let mut laid = skills.compile(self.fac.0.atlas()?, name, from, goal, min_successes, typing)?;
+        laid.skill.intent = intent.map(str::to_string);
+        self.skill_add_laid(name, laid)
+    }
+
+    /// Makes skill `name` of exactly the steps that a person has just shown, and counts each as one success. A shorter way
+    /// that the map knows is not taken: it could go without a text that was typed here (OWASP LLM06).
+    ///
+    /// # Errors
+    /// As [`Body::skill_compile_with`], without `no_route`. All refusals of the skill come before anything is recorded.
+    pub(crate) fn skill_compile_shown(
+        &mut self,
+        name: &str,
+        way: &[crate::body_skills::WayStep],
+        typing: Typing,
+    ) -> Result<Compiled, String> {
+        self.fac.0.skills()?.check_new(name)?;
+        let atlas = self.fac.0.atlas()?;
+        for (from, action, to) in way {
+            atlas.check_edge(from, &action.key()?, to)?;
+        }
+        let laid = crate::body_skills::Skills::lay_out(atlas, way, 1, typing, true)?;
+        for (from, action, to) in way {
+            self.record(from, action, to, true)?;
+        }
+        self.skill_add_laid(name, laid)
+    }
+
+    fn skill_add_laid(&mut self, name: &str, laid: crate::body_skills::Layout) -> Result<Compiled, String> {
+        self.skill_add(name, laid.skill, false)?;
         let skill = self.fac.0.skills()?.get(name).ok_or("unknown_skill")?;
-        Ok(Compiled { skill, left_out })
+        Ok(Compiled {
+            skill,
+            left_out: laid.left_out,
+            left_out_more: laid.left_out_more,
+        })
     }
 
     fn skill_add(&mut self, name: &str, r: SkillRec, peer: bool) -> Result<(), String> {

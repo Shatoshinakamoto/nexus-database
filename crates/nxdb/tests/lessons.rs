@@ -1022,3 +1022,27 @@ fn a_missing_argument_of_a_lessons_command_is_a_usage_error() {
     let (code, err) = run(&["verify", dir, "no-signature"]);
     assert_eq!((code, err.trim().contains("bad_signature")), (Some(1), true), "{err}");
 }
+
+/// A merge must not delete the samples that show how a fix failed before the next one is proven.
+#[test]
+fn a_merge_keeps_the_evidence_of_a_lesson_that_is_not_verified() {
+    let dir = store("merge-evidence");
+    let mut db = open(&dir);
+    let lim = LessonLimits::default();
+    let errs = ["linker not found", "could not build wheels"];
+    for err in errs {
+        let f = db.lesson_record_failure("pip:install", err, "", T0, &lim).unwrap();
+        db.lesson_record_fix(&f.signature, "use python 3.12", "person", T0 + 1).unwrap();
+        db.lesson_verify(&f.signature, T0 + 2).unwrap();
+    }
+    for err in errs {
+        let f = db.lesson_record_failure("pip:install", err, "", T0 + 9, &lim).unwrap();
+        db.lesson_record_fix(&f.signature, "use python 3.12", "person", T0 + 10).unwrap();
+    }
+    assert_eq!(db.lessons_merge_families(T0 + 11).unwrap().families, 1);
+    let l = db.lessons_list(Some("pip:install"), None, 10).unwrap().remove(0);
+    assert_eq!((l.status.as_str(), l.samples), ("learned", 2));
+    // What it teaches covers both now.
+    assert_eq!(lesson_passages(&dir), 1);
+    assert!(l.summary.as_deref().unwrap().contains("Also covers"), "{:?}", l.summary);
+}

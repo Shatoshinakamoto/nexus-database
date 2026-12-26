@@ -1,5 +1,20 @@
 # Security log
 
+## 2026-12-26 — Skills hold what was shown, and skills that send stay here
+- **Type:** patch
+- **CVE / CWE / advisory:** none; CWE-223, OWASP LLM06, NIST SP 800-53 AC-6
+- **Severity:** not scored; not listed in KEV (own code, no CVE)
+- **Affected:** `crates/nxdb/src/` `body_skills.rs`, `body_demo.rs`, `body.rs`, `body_pack.rs`, `mcp_body.rs`, `lessons.rs`, `bin/nxdb.rs`
+- **What changed:** a pack no longer holds own skills that send, pay or delete. A skill made from a demonstration is made of the steps
+  that were shown and not of another way between the same screens. Typed text on the last screen is named, and a list that is cut
+  names typed text first and counts the rest. A merge of lessons keeps the evidence of a fix that is not proven.
+- **Why it is secure now:** a step that cannot be taken back is never offered to other people's agents, also not to older programs
+  without a check of their own (OWASP LLM06, AC-6). A person hears about every text that a skill does not type (CWE-223).
+- **Residual risk:** the check reads English words in the name of a control. It does not know icon-only buttons, key shortcuts, or
+  a text that is named inside a button.
+- **Dependencies:** none added or changed.
+- **Verification:** each new test failed on the code before; then the commands of the repository's CI, run locally: `cargo test --locked -p nxdb --tests --examples` 916 passed, 0 failed, 3 ignored; `cargo clippy --locked -p nxdb --all-targets -- -D warnings` clean; `cargo audit --deny warnings` and gitleaks 8.30.1 without a finding.
+
 ## 2026-12-26 — Sheets, CSV and Parquet files are read as untrusted input (OMS-D1 to D6)
 - **Type:** hardening (controls of a new feature)
 - **CVE / CWE / advisory:** none. CWE-20, CWE-22, CWE-59 (row file of a view), CWE-94 (formulas), CWE-190 (arithmetic), CWE-400, CWE-409 and CWE-674 (size, unpacking, depth), CWE-117 and CWE-150 (messages), CWE-354 (table files)

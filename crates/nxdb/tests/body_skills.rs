@@ -726,7 +726,7 @@ fn typing_that_does_not_change_the_screen_is_never_left_out_without_a_word() {
             b.record(&ids[1], a, &ids[1], true).unwrap();
         }
         b.record(&ids[1], &send, &ids[2], true).unwrap();
-        // On the last screen: after the skill.
+        // On the last screen: after the skill, so it is no question, but it is named.
         b.record(&ids[2], &act("type", "edit:Search"), &ids[2], true).unwrap();
     }
     let (from, goal) = (ids[0].clone(), ids[2].clone());
@@ -742,7 +742,9 @@ fn typing_that_does_not_change_the_screen_is_never_left_out_without_a_word() {
     assert_eq!(c.skill.params, ["text_1", "text_2"]);
     let out = serde_json::to_value(&c).unwrap();
     assert_eq!(out["name"], json!("mail"));
-    assert_eq!(out["left_out"], json!([{"state": ids[1], "action": tick}]));
+    let search = act("type", "edit:Search");
+    let left = json!([{"state": ids[2], "action": search}, {"state": ids[1], "action": tick}]);
+    assert_eq!(out["left_out"], left);
     // The run asks for both texts and types them before it presses "Send".
     let only_one = BTreeMap::from([("text_1".to_string(), "ann".to_string())]);
     assert_eq!(b.skill_begin("mail", &from, only_one).unwrap_err(), "missing_argument");
@@ -757,7 +759,7 @@ fn typing_that_does_not_change_the_screen_is_never_left_out_without_a_word() {
         .unwrap();
     assert_eq!(c.skill.steps.len(), 2);
     let named: Vec<&Action> = c.left_out.iter().map(|l| &l.action).collect();
-    assert_eq!(named, [&to, &subject, &tick]);
+    assert_eq!(named, [&to, &subject, &search, &tick]);
 
     // Text that was typed less often than asked for is no proof either.
     b.record(&ids[1], &act("type", "edit:Bcc"), &ids[1], true).unwrap();
@@ -998,4 +1000,60 @@ fn typing_that_comes_back_after_more_steps_is_named() {
     let err = String::from_utf8(o.stderr).unwrap();
     assert!(o.status.success() && err.contains("does not type into \"edit:Customer\""), "{err}");
     assert!(!err.contains("edit:Search"), "{err}");
+}
+
+/// The skill of a demonstration is what the person showed, not a shorter way that the map knows: that way could go on
+/// without the text. A refused compile records nothing.
+#[test]
+fn a_demo_skill_holds_the_steps_that_were_shown() {
+    use nxdb::body_demo::{compile_to_skill, record_demo, DemoStepInput};
+    use nxdb::body_skills::Typing;
+    let (_t, mut b) = new_body("demo-way");
+    let ids: Vec<String> = ["Compose", "People", "Sent"]
+        .iter()
+        .map(|n| b.observe_tree("mail", &screen(n, &["Go"])).unwrap().id)
+        .collect();
+    // The map knows the direct way well.
+    for _ in 0..5 {
+        b.record(&ids[0], &act("click", "button:Send"), &ids[2], true).unwrap();
+    }
+    let step = |from: usize, action: Action, to: usize| DemoStepInput {
+        from_state: ids[from].clone(),
+        typed_input: (action.kind == "type").then(|| "ann".to_string()),
+        action,
+        to_state: ids[to].clone(),
+    };
+    let shown = [
+        step(0, act("type", "edit:To"), 1),
+        step(1, act("click", "row:Ann"), 0),
+        step(0, act("click", "button:Send"), 2),
+    ];
+    record_demo(&mut b, "d1", "mail", true, &shown, None).unwrap();
+    let c = compile_to_skill(&mut b, "d1", "send", Typing::Ask).unwrap();
+    let got: Vec<&str> = c.skill.steps.iter().map(|s| s.action.target.as_str()).collect();
+    assert_eq!(got, ["edit:To", "row:Ann", "button:Send"]);
+    assert_eq!((c.skill.params.len(), c.left_out.len()), (1, 0));
+
+    b.record(&ids[0], &act("type", "edit:Bcc"), &ids[0], true).unwrap();
+    let seq = b.status().unwrap().seq;
+    let e = compile_to_skill(&mut b, "d1", "again", Typing::Ask);
+    assert_eq!(e.unwrap_err(), "typing_left_out");
+    assert_eq!(b.status().unwrap().seq, seq);
+}
+
+/// The list of what a skill leaves out has an end: typed text comes first, and the rest is counted.
+#[test]
+fn a_long_list_of_what_is_left_out_names_text_first() {
+    let (_t, mut b) = new_body("left-long");
+    let ids = app(&mut b, 1);
+    for i in 0..70 {
+        b.record(&ids[0], &act("click", &format!("checkbox:c{i}")), &ids[0], true).unwrap();
+    }
+    b.record(&ids[0], &act("type", "edit:Zip"), &ids[0], true).unwrap();
+    let c = b
+        .skill_compile_with("new", &ids[0], &ids[1], 1, None, nxdb::body_skills::Typing::Skip)
+        .unwrap();
+    let c = serde_json::to_value(&c).unwrap();
+    assert_eq!(c["left_out"][0]["action"]["target"], json!("edit:Zip"));
+    assert_eq!((c["left_out"].as_array().unwrap().len(), &c["left_out_more"]), (64, &json!(7)));
 }

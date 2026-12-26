@@ -1984,7 +1984,7 @@ impl Lessons {
     /// LRN-6: merges lessons of one tool that share the same fix into one family. The lesson seen most often
     /// becomes the head; the others' counts are added to it, their shapes listed under "also covers", their
     /// signatures kept as aliases, their samples moved and their summaries forgotten. A head that was consolidated
-    /// is consolidated again.
+    /// is taught again, and loses its samples only when its fix is verified.
     pub fn lessons_merge_families(&mut self, now: i64) -> Res<MergeReport> {
         self.write(|s| {
             let mut groups: BTreeMap<(String, String), Vec<&Rec>> = BTreeMap::new();
@@ -2067,8 +2067,14 @@ impl Lessons {
                     l: Box::new(head.clone()),
                 });
                 s.commit(all)?;
-                if consolidated {
+                if consolidated && head.status == "verified" {
                     s.consolidate(head, now)?;
+                } else if consolidated {
+                    // Its fix is not proven at the moment: the samples are the evidence and stay. The record is written
+                    // also after an error, because it names the passage that is still there.
+                    let taught = s.reteach(&mut head);
+                    s.commit(vec![Op::Put { l: Box::new(head) }])?;
+                    taught?;
                 }
                 rep.families += 1;
             }
