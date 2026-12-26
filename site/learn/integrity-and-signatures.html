@@ -37,7 +37,7 @@
 <details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
 <details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html" aria-current="page">Seals and signatures</a></li></ul></details>
 <details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
-<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">5</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li><li><a href="../learn/engram-tables.html">Engram tables</a></li></ul></details>
 <details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
 <details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
 <main id="main" class="main">
@@ -167,8 +167,12 @@ made another file and checked it against the old signature:</p>
 <td>The file is damaged or was changed</td>
 </tr>
 <tr>
+<td><code>byte 273728 of the file belongs to no segment and is not empty: something was added to the file</code></td>
+<td>Someone wrote data between or behind the parts of the file. Make or copy the file again</td>
+</tr>
+<tr>
 <td><code>damaged_partition</code></td>
-<td>You tried to sign a damaged file. Nothing was signed</td>
+<td>You tried to sign a file with one of these two faults. Nothing was signed</td>
 </tr>
 <tr>
 <td><code>key_not_private</code></td>
@@ -239,7 +243,8 @@ All three commands end with exit code 1 when the chain is broken, and when they 
 <li>The private key file is made for your account only, on Linux and on Windows (CWE-732). It is never printed (CWE-522).
 On Linux and macOS a key file that others can read or change is refused. The program does not change the rights
 itself, because it cannot know if somebody has already copied the key.</li>
-<li><code>nxdb sign</code> reads every block before it signs and refuses a damaged file (CWE-354).</li>
+<li><code>nxdb sign</code> reads every block before it signs and refuses a damaged file (CWE-354). Like <code>nxdb verify</code>, it also looks at
+the room between and behind the parts, which no hash covers and which must be empty (NIST SI-7).</li>
 <li>A signature dated more than five minutes in the future is refused.</li>
 <li>Signature files and notes are only written under new names, never over an old file (CWE-367).</li>
 <li>After the full read the program compares the signed root once more with the file it has just read.</li>
@@ -257,8 +262,9 @@ new one is not enough.</li>
 <li>The hash chain of a log has no key. Someone who can write to the log can make a new chain that fits. A noted hash shows
 that, but it says nothing about lines that were written after you noted it. <code>nxdb store log</code> takes no noted hash, so
 keep a copy of that log on another computer.</li>
-<li>Between the blocks of a file lies unused space that no hash covers. A changed byte there goes unnoticed. It is not part
-of the content, and no command reads it as content.</li>
+<li>Zeros that somebody adds at the end of a file are not reported, because they hold no data.</li>
+<li>A command that reads one part, such as <code>nxdb cat</code>, checks that part and not the empty room around it. Data that was
+added there is found by <code>nxdb verify</code>, and no command hands it out as content.</li>
 </ul>
 </div></aside>
 <aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
@@ -285,7 +291,7 @@ of the content, and no command reads it as content.</li>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (234)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (235)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

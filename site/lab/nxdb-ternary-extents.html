@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Three-value weights packed four to a byte · NEXUS Database</title>
-<meta name="description" content="Some models use weights that are only -1, 0 or +1. Two bits are enough for three values, so four weights fit in one byte. This NXDB code packs such weights, saves them in a file with a SHA-256 hash and checks that hash when it loads them. A zero takes the same 2 bits as the other values.">
+<meta name="description" content="Some models use weights that are only -1, 0 or +1. Two bits are enough for three values, so four weights fit in one byte. This NXDB code packs such weights, saves them in a file with a SHA-256 hash for each 1 MiB, and checks the hashes when it loads them. A zero takes the same 2 bits as the other values.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="Three-value weights packed four to a byte">
-<meta property="og:description" content="Some models use weights that are only -1, 0 or +1. Two bits are enough for three values, so four weights fit in one byte. This NXDB code packs such weights, saves them in a file with a SHA-256 hash and checks that hash when it loads them. A zero takes the same 2 bits as the other values.">
+<meta property="og:description" content="Some models use weights that are only -1, 0 or +1. Two bits are enough for three values, so four weights fit in one byte. This NXDB code packs such weights, saves them in a file with a SHA-256 hash for each 1 MiB, and checks the hashes when it loads them. A zero takes the same 2 bits as the other values.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
@@ -45,17 +45,17 @@
 <article class="content prose">
 
 <h1>Three-value weights packed four to a byte</h1>
-<p class="lead">Some models use weights that are only -1, 0 or +1. Two bits are enough for three values, so four weights fit in one byte. This NXDB code packs such weights, saves them in a file with a SHA-256 hash and checks that hash when it loads them. A zero takes the same 2 bits as the other values.</p>
+<p class="lead">Some models use weights that are only -1, 0 or +1. Two bits are enough for three values, so four weights fit in one byte. This NXDB code packs such weights, saves them in a file with a SHA-256 hash for each 1 MiB, and checks the hashes when it loads them. A zero takes the same 2 bits as the other values.</p>
 <p><span class="chip chip-warn">Experimental</span> Library code only: save_ternary_tensor and load_ternary_tensor in families.rs. Only a unit test calls them. No nxdb command packs a model this way, and no model in this repository reads these files.</p>
 <div class="lab-embed" data-lab-scene="nxdb-ternary-extents"></div>
 <aside class="callout plain"><p class="callout-title">How to read this lab</p><div class="callout-body"><p>The <strong>Claude view</strong> walks through the steps one at a time. The <strong>Gemini view</strong> charts the main number across the whole range of the first slider and marks your setting. Move a slider or pick another case and both views work the result out again. Numbers are worked out in your browser from the formula. They are not measurements.</p></div></aside>
 <h2 id="formula">Formula</h2>
-<div class="code" data-lang="text" data-title="Formula"><div class="code-title">Formula</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">packed bytes = weights ÷ 4, rounded up;  chunk = larger of 1 MiB and the packed bytes;  saved only if the chunk is a power of two up to 64 MiB</code></pre></div>
+<div class="code" data-lang="text" data-title="Formula"><div class="code-title">Formula</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">packed bytes = weights ÷ 4, rounded up;  chunks = packed bytes ÷ 1 MiB, rounded up;  loaded only if every chunk matches its hash</code></pre></div>
 <h2 id="where-this-is-in-the-code">Where this is in the code</h2>
 <p>The model in this lab follows these files. The names after each file are the functions, types or constants it uses.</p>
 <ul>
 <li><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/families.rs"><code>crates/nxdb/src/families.rs</code></a>: <code>pack_ternary</code>, <code>unpack_ternary</code>, <code>save_ternary_tensor</code>, <code>load_ternary_tensor</code>, <code>write_single_seg</code></li>
-<li><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/partition.rs"><code>crates/nxdb/src/partition.rs</code></a>: <code>create_inner</code>, <code>MAX_CHUNK</code>, <code>read_range</code></li>
+<li><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/partition.rs"><code>crates/nxdb/src/partition.rs</code></a>: <code>DEFAULT_CHUNK</code>, <code>manifest_room</code>, <code>read_range</code></li>
 </ul>
 
 </article>
@@ -70,7 +70,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (234)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (235)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

@@ -31,7 +31,7 @@ from the column with that name. In the Windows list, which has no such column, i
 | Shown | When |
 |---|---|
 | Built | the status starts with done, built, passed or study done |
-| Built, not used yet | the status starts with "library, nothing calls it yet" |
+| Built, not used yet | the status starts with "library, nothing calls it yet", or with "done" and a date and then says so in its next sentence (NXDB-78) |
 | Built, goal missed | the status starts as for Built, but the cell says that a target was not met or that the result was negative |
 | Partly | the status starts with partly or partial, or some parts are named as missing |
 | Open | everything else |
@@ -40,7 +40,8 @@ from the column with that name. In the Windows list, which has no such column, i
 Three lists in the file check the plan against the code or add a remark:
 
 - `LIBRARY_ONLY`: the names behind each row marked "library, nothing calls it yet". The build stops when the plan and this list
-  name different rows. `checkLibraryOnly` looks each name up in the Rust sources.
+  name different rows. `checkLibraryOnly` looks each name up in the Rust sources. A unit test that uses the part is not a
+  caller, so `withoutTests` takes the `#[cfg(test)] mod … { … }` blocks out first.
 - `SMALL_EVIDENCE`: rows whose evidence is a small unit test and not a measurement.
 - `CORRECTIONS`: rows where the plan is wrong. It is empty since the plan was corrected on 2026-12-26.
 

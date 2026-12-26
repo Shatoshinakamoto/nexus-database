@@ -329,8 +329,8 @@ MESSAGES = {
 <p>Start the server in the folder that holds <code>notes</code>. It prints nothing and runs until you press Ctrl+C.</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">export</span> NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
 nxdb serve notes</code></pre></div>
-<p>If it ends at once with <code>is not a store</code>, you are in another folder. If it says <code>Address already in use</code>, another program
-has this port. Then add <code>--addr 127.0.0.1:8788</code> here and <code>--url http://127.0.0.1:8788</code> below.</p>
+<p>If it ends at once with <code>there is no folder notes</code>, you are in another folder. If it says <code>Address already in use</code>,
+another program has this port. Then add <code>--addr 127.0.0.1:8788</code> here and <code>--url http://127.0.0.1:8788</code> below.</p>
 <p>Open a second window and ask. Both windows need the same token:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">export</span> NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
 python3 http_client.py <span class="hljs-string">&quot;How long do I bake the bread?&quot;</span></code></pre></div>
@@ -434,7 +434,7 @@ brought back text: the first sentence of each note. Read what you get.</li>
 <li>Every question opens a new connection. That is simple, and slow when you have thousands of questions.</li>
 <li>It cannot teach or forget. <code>nxdb serve</code> has no address for that.</li>
 <li>It does not try again by itself. The server allows 120 questions a minute with the main token and 600 with the reader
-token, and answers with status 429 above that.</li>
+token, and answers with status 429 above that. Then wait a minute and ask again.</li>
 <li>It keeps nothing. After <code>nxdb store teach</code> or <code>forget</code>, the next answer of the server comes from the new state, but an
 answer that you saved before does not change.</li>
 </ul>
@@ -458,7 +458,7 @@ answer that you saved before does not change.</li>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (234)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (235)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

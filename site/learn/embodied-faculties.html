@@ -37,7 +37,7 @@
 <details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
 <details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
 <details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
-<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">5</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li><li><a href="../learn/engram-tables.html">Engram tables</a></li></ul></details>
 <details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html" aria-current="page">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
 <details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
 <main id="main" class="main">
@@ -105,7 +105,7 @@ nxdb body task next my-agent</code></pre></div>
 <tr>
 <td>Skills</td>
 <td>Ways through those screens that worked</td>
-<td><code>nxdb body skill</code>; MCP to run one, with <code>--allow-write</code></td>
+<td><code>nxdb body skill</code>; MCP to run one, and to go on with a run that was cut, with <code>--allow-write</code></td>
 </tr>
 <tr>
 <td>Track record</td>
@@ -157,6 +157,10 @@ nxdb body task next my-agent</code></pre></div>
 <p>MCP is the Model Context Protocol, a common way to offer tools to a language model. A few more parts cover
 <a href="../reference/features/body-world.html">maps of devices</a>, <a href="../reference/features/body-curiosity.html">exploring in a sandbox</a> and
 <a href="../reference/features/body-voice.html">voice</a>.</p>
+<p><code>nxdb body gap reports</code> prints short reports about one app: each gap, and how many controls have no name. It also counts
+the controls that the keyboard cannot reach, but only when the app really tells this. With <code>--key-dir</code> it prints the
+reports signed as well. It sends nothing. The <a href="sharing-between-agents.html">sharing guide</a> shows a server that collects
+such reports.</p>
 <h2 id="how-it-works">How it works</h2>
 <figure class="diagram"><a class="only-dark" href="../diagrams/9e4a06dc38d9c3e8-dark.svg" title="Open the diagram at full size"><img src="../diagrams/9e4a06dc38d9c3e8-dark.svg" alt="An agent or a person writes a record at the end of the journal. A fold turns the journal into a checkpoint. Opening reads the checkpoint&#39;s list of contents and the newest records, and loads a part only when it is asked for." loading="lazy"></a><a class="only-light" href="../diagrams/9e4a06dc38d9c3e8-light.svg" title="Open the diagram at full size"><img src="../diagrams/9e4a06dc38d9c3e8-light.svg" alt="An agent or a person writes a record at the end of the journal. A fold turns the journal into a checkpoint. Opening reads the checkpoint&#39;s list of contents and the newest records, and loads a part only when it is asked for." loading="lazy"></a></figure>
 <ol>
@@ -190,13 +194,14 @@ note the <code>head</code>, the hash of the newest line, on another computer. La
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body verify my-agent --<span class="hljs-built_in">head</span> 630a79d72b172677656520ef440f38756d7f4eebbb4c7499587ab8d92133fa76</code></pre></div>
 <p><code>&quot;head_found&quot;: true</code> means that the line you noted is still there. If it is gone, the answer is <code>false</code> and the command
 ends with exit code 1. Your own <code>head</code> looks different from ours, because the time is part of it.</p>
-<p>Use the same or a newer <code>nxdb</code> for a body that a newer one has written. An older program does not open what it does not
-know, and it may call a healthy body damaged. A body can carry a list of the features a program must know. <code>nxdb</code> reads
-this list when it opens the body and names the first feature that it lacks. So far no command writes an entry into it.</p>
-<p>There is one known false alarm in the other direction. If an <code>nxdb</code> from before 24 December 2026 imported a
-<a href="sharing-between-agents.html">pack</a> with screen names and folded the body, today's <code>verify</code> says
-<code>the body checkpoint does not equal a replay of the journal</code>, although nothing is damaged. The body still opens and
-works, and the older program still verifies it.</p>
+<p>Use the same or a newer <code>nxdb</code> for a body that a newer one has written. A body names the features that a program must
+know to read it. A program that lacks one says <code>body_needs</code> and the name, and does not call the body damaged. So far
+there is one such name, <code>peer_labels</code>: the body holds a screen name that came in a
+<a href="sharing-between-agents.html">pack</a> from another computer. An <code>nxdb</code> from before 24 December 2026 does not read this
+list. It calls such a healthy body damaged.</p>
+<p>In the other direction it works: this <code>nxdb</code> opens and checks the bodies of older ones. If <code>verify</code> also prints
+<code>values_rounded</code>, that many stored values hold a fraction that an <code>nxdb</code> from before 26 December 2026 wrote slightly
+wrong, in its very last digits. The body is sound.</p>
 <h2 id="a-copy-from-an-earlier-moment">A copy from an earlier moment</h2>
 <p>Say you turn a chat with the agent back by ten minutes. The body would still say that the later tasks are done. <code>fork</code>
 makes a new body that holds only what was written up to a moment:</p>
@@ -209,15 +214,22 @@ in UTC such as <code>2026-12-26T13:04:41Z</code> works too.</p>
 <div class="code" data-lang="text" data-title="answer to the last command"><div class="code-title">answer to the last command</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">○ Send the monthly bill
   ○ Write the bill as a PDF</code></pre></div>
 <p>From then on the two folders go their own ways, and the first one stays as it was. The copy takes the lines of the
-journal up to that moment, also sealed secrets, which open with the same key. The files with earlier versions of what
-the agent changed stay behind. So take back a change to a file with the first body and not with the copy. The new folder
-must be empty or not exist, and after <code>nxdb body trim</code> a fork is not possible. There is no MCP tool for it.</p>
+journal up to that moment, also sealed secrets, which open with the same key. It also takes the earlier versions of
+files that the agent changed. So you can take back such a change with either folder, but only once: the other one then
+finds a different file and refuses. The answer counts in <code>files_missing</code> the earlier versions that the first body no
+longer had.</p>
+<p>A yes that you gave to a <a href="agent-safety.html">final step</a> and that was not used yet stays with the first body. The copy
+asks you again, and the answer counts this in <code>approvals_withdrawn</code>.</p>
+<p>The new folder must be empty or not exist, and it cannot lie inside the body. If the copy fails, nothing of it is left
+behind. After <code>nxdb body trim</code> you can still fork at any moment since the trim; an earlier one answers
+<code>history_trimmed</code>. There is no MCP tool for it. The copy holds every text and every kept version of a file that the body
+held at that moment, so look at it before you give it to someone.</p>
 <h2 id="give-it-to-an-agent">Give it to an agent</h2>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb mcp --body my-agent
 nxdb mcp --body my-agent --allow-write</code></pre></div>
 <p>An MCP client starts one of these lines and talks to it through standard input and output. The first is <strong>read only</strong>:
 15 body tools that ask, and none that write. An agent that calls <code>task_add</code> anyway gets <code>unknown_tool</code>. The second
-line offers 30 body tools. More parts are switched on by name with <code>--stores</code>, for example
+line offers 31 body tools. More parts are switched on by name with <code>--stores</code>, for example
 <code>--stores saga,gaps</code>, or all with <code>--stores all</code>. The <a href="../api/mcp.html">MCP page</a> lists every tool.</p>
 <aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
@@ -226,6 +238,8 @@ line offers 30 body tools. More parts are switched on by name with <code>--store
 sets an access list for the owner; that was not tried for this page.</li>
 <li>Each line is tied to the one before, so <code>verify</code> notices a line that was changed, moved or taken out of the middle
 (CWE-345, NIST SI-7).</li>
+<li>A copy made with <code>fork</code> is read back and must end with the same hash as the first body at that moment. A yes that was
+not used yet never counts in both (CWE-345, CWE-862).</li>
 <li>Names on screens are hashed and typed text is not stored. A line holds at most 32 KiB, so a runaway program cannot
 write one huge record (CWE-400).</li>
 <li>One program writes at a time. A second one waits five seconds and then gives up with
@@ -248,7 +262,8 @@ around the model.</li>
 </div></aside>
 <aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
 <ul>
-<li>The folder, journal, folding and opening: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body.rs" rel="noopener noreferrer" class="src-link">body.rs</a></li>
+<li>The folder, journal, folding and opening: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body.rs" rel="noopener noreferrer" class="src-link">body.rs</a>; the copy at a moment:
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_fork.rs" rel="noopener noreferrer" class="src-link">body_fork.rs</a></li>
 <li>Fast lookups inside a checkpoint: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_kb.rs" rel="noopener noreferrer" class="src-link">body_kb.rs</a></li>
 <li>The tools for agents: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/mcp_body.rs" rel="noopener noreferrer" class="src-link">mcp_body.rs</a></li>
 <li>Every file and record: <a href="../reference/files/nxdb-embodied.html">file format</a></li>
@@ -260,7 +275,7 @@ around the model.</li>
 
 </article>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/embodied-faculties.page"><code>site/content/learn/embodied-faculties.page</code></a>.</p>
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/image-stores.html"><span>Previous</span>Pictures and their embeddings</a><a class="pager-next" href="../learn/agent-tasks-and-skills.html"><span>Next</span>Tasks, skills and waiting times</a></nav>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/engram-tables.html"><span>Previous</span>Engram tables</a><a class="pager-next" href="../learn/agent-tasks-and-skills.html"><span>Next</span>Tasks, skills and waiting times</a></nav>
 </main>
 <nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#make-one">Make one</a></li><li class="toc-l2"><a href="#the-parts">The parts</a></li><li class="toc-l2"><a href="#how-it-works">How it works</a></li><li class="toc-l2"><a href="#check-it-and-what-happens-after-a-crash">Check it, and what happens after a crash</a></li><li class="toc-l2"><a href="#a-copy-from-an-earlier-moment">A copy from an earlier moment</a></li><li class="toc-l2"><a href="#give-it-to-an-agent">Give it to an agent</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
@@ -270,7 +285,7 @@ around the model.</li>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (234)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (235)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

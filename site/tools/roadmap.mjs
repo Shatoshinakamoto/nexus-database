@@ -35,8 +35,8 @@ export const ROW_STATUS = {
 export const CORRECTIONS = {}; // The only entry (NXDB-9b..d, guard routes) went when the plan was corrected on 2026-12-26.
 
 /**
- * The rows that the plan marks "library, nothing calls it yet": plan row -> [names, source file]. Only the unit tests in
- * the same file use them. The build stops when the plan and this list name different rows, and checkLibraryOnly() stops it
+ * The rows that the plan marks "library, nothing calls it yet": plan row -> [names, source file]. Only unit tests
+ * use them. The build stops when the plan and this list name different rows, and checkLibraryOnly() stops it
  * when one of the names turns up in another file, so neither the plan nor this list can outlive the truth.
  */
 export const LIBRARY_ONLY = {
@@ -54,6 +54,7 @@ export const LIBRARY_ONLY = {
   'NXDB-30': [['EpisodicConsolidator'], 'knowledge.rs'],
   'NXDB-33': [['DocVersionStore'], 'knowledge.rs'],
   'NXDB-62': [['SharedStore'], 'sharing.rs'],
+  'NXDB-78': [['attach_evidence'], 'lineage.rs'],
 };
 
 /** Rows whose evidence is a small test, not a measurement: plan row -> [test name that must be in the plan row, note]. */
@@ -87,7 +88,8 @@ export function statusOf(cell) {
   const t = plain(cell, 4000).toLowerCase();
   const start = t.slice(0, 400);
   if (/^(not planned|not needed|closed)/.test(t)) return 'no';
-  if (/^library, nothing calls it yet/.test(t)) return 'library';
+  // A row may keep the day it was finished and say behind it that nothing uses the part (NXDB-78).
+  if (/^(?:done\b[^|]{0,200}?\. )?library, nothing calls it yet/.test(t)) return 'library';
   if (/^(partly|partial|harness done|40a and 40b done)/.test(t) || /^done [\d-]+ except/.test(t)) return 'partial';
   if (/^(done|built|passed|study done)/.test(t)) return /(?:goal|targets?) not met|no gain on every shape|\bnegative\b/.test(start.slice(0, 160)) ? 'missed' : 'done';
   if (/^router part tested [\d-]+: negative/.test(t)) return 'missed';
@@ -156,7 +158,15 @@ export function parsePlan(md, corrections = CORRECTIONS) {
 }
 
 /**
- * Checks the LIBRARY_ONLY list against the Rust sources: each name must exist in its file and in no other .rs file.
+ * Takes the unit tests out of a Rust source, because a test is not a caller: every `#[cfg(test)] mod name { ... }` that
+ * starts at the left edge, up to its closing brace at the left edge (the form that rustfmt writes). `mod name;` stays.
+ * @param {string} text A .rs file. @returns {string} The same text without these modules.
+ */
+export const withoutTests = (text) => text.replace(/\r\n/g, '\n').replace(/^#\[cfg\(test\)\]\nmod \w{1,60} \{\n[^]*?^\}$/gm, '');
+
+/**
+ * Checks the LIBRARY_ONLY list against the Rust sources: each name must exist in its file and, apart from unit tests, in
+ * no other .rs file.
  * @param {Map<string,string>} files Path of each .rs file (with /) -> its text.
  * @throws When a name is missing or has a caller in another file.
  */
@@ -165,7 +175,7 @@ export function checkLibraryOnly(files) {
     for (const name of names) {
       // SECURITY: the names are constants of this file with word characters only, so the pattern is safe (CWE-1333).
       const word = new RegExp(`\\b${name}\\b`);
-      const users = [...files].filter(([, text]) => word.test(text)).map(([path]) => path);
+      const users = [...files].filter(([, text]) => word.test(text) && word.test(withoutTests(text))).map(([path]) => path);
       if (!users.some((p) => basename(p) === file)) throw new Error(`roadmap page: ${name} (${id}) is not in ${file}; update LIBRARY_ONLY`);
       const other = users.filter((p) => basename(p) !== file);
       if (other.length) throw new Error(`roadmap page: ${name} (${id}) is now used in ${other[0]}; take it out of LIBRARY_ONLY`);

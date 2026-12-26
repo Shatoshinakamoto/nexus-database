@@ -37,7 +37,7 @@
 <details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
 <details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
 <details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
-<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html" aria-current="page">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">5</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html" aria-current="page">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li><li><a href="../learn/engram-tables.html">Engram tables</a></li></ul></details>
 <details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
 <details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
 <main id="main" class="main">
@@ -90,13 +90,13 @@ to eight models of the same shape, each with a share you give.</p>
 </tr>
 <tr>
 <td>Reading the record of how a model was made</td>
-<td>works</td>
+<td>works, also without the sources</td>
 <td><code>nxdb lineage show</code></td>
 </tr>
 <tr>
-<td>Test results on that record</td>
-<td>shown by <code>nxdb lineage show</code>; only library code can add them</td>
-<td><code>attach_evidence</code> in Rust</td>
+<td>Keeping test results with the model</td>
+<td>works</td>
+<td><code>nxdb lineage evidence</code>, with lines from NEXUS Engine</td>
 </tr>
 <tr>
 <td>Writing the result as one plain model file</td>
@@ -147,9 +147,10 @@ nxdb lineage <span class="hljs-built_in">export</span> blend blend.gguf --<span 
 <p>The first prints the record under <code>lineage</code>, with the shares <code>[0.5, 0.5]</code> and
 <code>{&quot;source&quot;: 1, &quot;cosine&quot;: 1.0, &quot;tensors&quot;: 10}</code>, the closeness check described below. The second wrote a file with the
 same fingerprint as <code>stories260K.gguf</code>, as it should when a model is averaged with itself.</p>
-<p><strong>Keep the source folders.</strong> Every later <code>nxdb lineage</code> command needs all of them, in the same order. If one is gone, a
-model that shares parts with it cannot be opened. <code>nxdb lineage export</code> gives you a file that stands on its own, and
-importing that file gives a folder that can be a source again.</p>
+<p><strong>Keep the source folders.</strong> <code>export</code> and <code>materialize</code> need all of them, in the same order. If one is gone, a
+model that shares parts with it cannot be opened. Only the record can be read without them: leave <code>--source</code> away, and
+<code>show</code> says <code>&quot;sources_checked&quot;: false</code>. <code>nxdb lineage export</code> gives you a file that stands on its own, and importing that
+file gives a folder that can be a source again.</p>
 <h2 id="are-two-models-related">Are two models related?</h2>
 <p>To see a real merge you need a second model that differs. This short Python script makes one: it writes a copy of the
 test file in which every weight is 5 percent larger.</p>
@@ -163,11 +164,15 @@ new = array.array(<span class="hljs-string">&quot;f&quot;</span>, (w * <span cla
 nxdb model import louder.gguf louder
 nxdb lineage kinship tiny-stories louder</code></pre></div>
 <div class="code" data-lang="json" data-title="answer to the last line, two fingerprints and one number shortened"><div class="code-title">answer to the last line, two fingerprints and one number shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;model_a_root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;ff1279f5...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;model_b_root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;30cf1f60...&quot;</span><span class="hljs-punctuation">,</span>
- <span class="hljs-attr">&quot;cosine&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.99999</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">10</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;min_cosine&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.8</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;compatible&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">}</span></code></pre></div>
-<p><code>kinship</code> makes the closeness check of a merge and writes nothing. <code>cosine</code> is explained below, <code>tensors</code> is how many
-tables were compared. If that is 0, nothing could be compared, for example because the weights are compressed, and
-<code>compatible</code> is <code>false</code>. <code>true</code> says only that the two are close. A merge also needs the same shape and vocabulary, and
-can still refuse.</p>
+ <span class="hljs-attr">&quot;cosine&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.99999</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">10</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;min_cosine&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.8</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;compatible&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;soft_metadata_keys&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>kinship</code> asks the same checks as a merge, except the limits on size and free disk, and writes nothing. <code>cosine</code> is
+explained below, <code>tensors</code> is how many tables were compared. <code>compatible</code> is <code>true</code> only for a pair that a merge takes:</p>
+<ul>
+<li><code>soft_metadata_keys</code> names what a merge takes only with <code>--soft-metadata</code>. For a copy of the test model with another
+context length it said <code>[&quot;llama.context_length&quot;]</code>. Only that number and the chat template can be allowed this way.</li>
+<li>If the answer is <code>false</code>, <code>refused_because</code> holds the message that the merge would give. For a copy with another start
+token it was <code>sources differ in metadata key tokenizer.ggml.bos_token_id: only the chat template and context length may differ</code>.</li>
+</ul>
 <h2 id="share-the-recipe-not-the-model">Share the recipe, not the model</h2>
 <p>A merge of two different models writes all the weights. If the other person has the same source models, they can work
 the merge out for themselves. Then you only need to send the recipe:</p>
@@ -181,23 +186,43 @@ same order:</p>
 <div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;method&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;merge_linear&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes_written&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1882202</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tensor_bytes_written&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1171200</span><span class="hljs-punctuation">,</span>
  <span class="hljs-attr">&quot;output_root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;b01b1ef5...&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
 <p><code>rebuilt</code> is an ordinary merged folder of 1.9 MB, the same as without <code>--recipe-only</code>. With another model as the second
-source the command stopped with <code>materialized output_model_root does not match recipe</code> and removed what it had written.
-A recipe itself cannot be shown or exported: rebuild it first.</p>
-<p><strong>Rebuild a recipe once yourself before you send it or delete the merge.</strong> With some shares the same message came
-although the sources were right: <code>0.1</code> and <code>0.3</code> failed in our runs, <code>0.25</code> and <code>0.75</code>, the same mix, worked. For two
-models, give shares that add up to 1.</p>
-<h2 id="results-on-the-record">Results on the record</h2>
-<p>The record can carry up to 256 test results, for the new model and for each source. One entry holds the kind of result,
-the hash of the signed report it comes from, who signed it, the name of the test, the points and the number of
-questions. <code>nxdb lineage show</code> puts them side by side. For a record with 14 of 40 points for a source and 10 of 40 for the
-merge, made up for this page, it printed:</p>
-<div class="code" data-lang="json" data-title="answer, only the part called evidence_comparison"><div class="code-title">answer, only the part called evidence_comparison</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;benchmarks&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;benchmark&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;forty-small-questions&quot;</span><span class="hljs-punctuation">,</span>
-   <span class="hljs-attr">&quot;best_source_score&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">14</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;best_source_items&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">40</span><span class="hljs-punctuation">,</span>
-   <span class="hljs-attr">&quot;output_score&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">10</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;output_items&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">40</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;regressed_below_best_source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
- <span class="hljs-attr">&quot;regressed_below_best_source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">}</span></code></pre></div>
-<p><code>true</code> means that the new model scored below its best source. No command writes such entries; the Rust function
-<code>attach_evidence</code> does. Without entries the list is empty and the answer is <code>false</code>, which then says nothing about
-quality.</p>
+source the command stopped with <code>a source model is not the one the lineage record names</code> before it wrote anything.
+<code>nxdb lineage show recipe</code> prints the record of a recipe. Exporting one is refused, with the advice to build the model
+first.</p>
+<p>The shares are kept bit for bit. Since 26 December 2026 any shares work: a recipe with <code>0.1</code> and <code>0.3</code>, which older
+versions could not build again, was made and rebuilt for this page.</p>
+<h2 id="keep-test-results-with-the-model">Keep test results with the model</h2>
+<p><code>nexus-bench evidence</code>, a command of the separate program NEXUS Engine, checks the signature of a test result and prints
+one line for it. This command keeps such lines in the record of the model:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb lineage evidence rebuilt --file results.jsonl</code></pre></div>
+<p>For this page we made up two lines, 0.35 for the first source and 0.25 for the merge, both with 40 questions:</p>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;taken&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;evidence_comparison&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;benchmarks&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;regressed_below_best_source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;results&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;benchmark&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;forty-small-questions&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;direction&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;higher&quot;</span><span class="hljs-punctuation">,</span>
+   <span class="hljs-attr">&quot;best_source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;source:0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;best_source_micro&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">350000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;best_source_items&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">40</span><span class="hljs-punctuation">,</span>
+   <span class="hljs-attr">&quot;output_micro&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">250000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;output_items&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">40</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;regressed_below_best_source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>Values are in millionths. The last <code>true</code> means that the new model did worse than its best source. <code>nxdb lineage show</code>
+prints the same later. How a line finds its model:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>The line</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>names the SHA-256 of a model file</td>
+<td>it counts only for that file, the result or a source; otherwise <code>line 1: evidence_other_model</code></td>
+</tr>
+<tr>
+<td>names no file, because it was made without <code>--model-file</code></td>
+<td>say who it is about with <code>--subject output</code> or <code>--subject source:1</code>, or it is refused with <code>line 1: evidence_needs_subject</code>; the record then says <code>&quot;file_checked&quot;: false</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Two results are compared only when benchmark, version and settings are the same. If one line is wrong, none is kept. Of
+two results for the same model and test the newer one stays. A recipe can hold results too, and the model built from it
+gets them. Without results the answer of <code>show</code> is <code>false</code>, which then says nothing about quality.</p>
 <h2 id="how-it-works-step-by-step">How it works, step by step</h2>
 <ol>
 <li>Every source is opened as an imported model folder. A merge needs the same architecture, layer shapes and
@@ -211,7 +236,7 @@ source, 256 rows of each. The mean cosine must be at least 0.8, where 1 means &q
 <li>Merging scales your shares so that they add up to 1, averages in high precision, and rounds to the number format
 the model is stored in. Parts that are the same in every source are shared.</li>
 <li>A record, <code>lineage.nxdbp</code>, keeps the sources by fingerprint, the shares, the layer ranges, the closeness and the
-fingerprint of the result.</li>
+fingerprint of the result. For a recipe that is all: the mixed weights go through the hash and are not written.</li>
 <li>Opening the result later checks that each source is still the one recorded. The weights are checked block by block
 when they are read.</li>
 </ol>
@@ -233,8 +258,10 @@ it could not be compared.</li>
 <li>A destination that exists is never overwritten.</li>
 <li>The record holds fingerprints, shares, counts and, if somebody added them, test results. It holds no weights and no
 folder paths.</li>
-<li><code>materialize</code> compares the fingerprint of what it built with the one in the recipe. If they differ, the new folder is
-deleted (NIST SI-7).</li>
+<li><code>materialize</code> first compares the fingerprint of each source with the recipe, then the fingerprint of what it built. If
+that differs, the new folder is deleted (NIST SI-7, CWE-345).</li>
+<li>A line of test results has at most 4 KiB, a record at most 256 of them. Every known field has a fixed form, and a
+field given twice is refused (CWE-20, CWE-400, CWE-436).</li>
 </ul>
 </div></aside>
 <aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
@@ -250,20 +277,22 @@ the file first. <code>nxdb model verify</code> does not work on it either, becau
 A merge that shares nothing, like <code>rebuilt</code> above, stands on its own: both work with it.</li>
 <li>The study tried one public pair of two different tunings of one model. It was refused, with a cosine of 0.52.</li>
 <li><code>nxdb lineage show</code> reads the record. It does not check every weight.</li>
-<li><strong>Test results on the record are taken as they are.</strong> Their form is checked when they are added, but nobody checks
-the signature of the report they name. Points are compared, not percentages, so both models need the same number of
-questions.</li>
-<li>Making a recipe works out the whole merge once in a temporary folder and deletes it again. So have
-the space for a full merge free. <code>materialize</code> compares at the end, after all the work.</li>
+<li><strong>A line of test results is not signed itself.</strong> NEXUS Engine checked the signature; <code>nxdb</code> checks only the form and
+the model. The line names the signed report by its hash, so whoever has the report can check it again.</li>
+<li>A model merged or grown before 26 December 2026 has no hash of its own file in the record. Build it again, or use
+<code>--subject output</code>.</li>
+<li>A recipe saves disk, not time: making it reads all the sources, and building the model reads them again.</li>
 <li>There is no recipe for <code>grow</code>, because a grown model stores no weights anyway.</li>
 <li>A recipe was made and rebuilt on one computer. That two different computers work out the same bytes was not tried; if
 they do not, <code>materialize</code> refuses.</li>
-<li>On Windows, only the merge and the grown model of 1.5B above were made. <code>kinship</code> and recipes were not tried there.</li>
+<li>On Windows, only the merge and the grown model of 1.5B above were made. <code>kinship</code>, recipes and <code>evidence</code> were not
+tried there.</li>
 </ul>
 </div></aside>
 <aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
 <ul>
 <li>Growing, merging, recipes, closeness and the record: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/lineage.rs" rel="noopener noreferrer" class="src-link">lineage.rs</a></li>
+<li>Test results: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/lineage_evidence.rs" rel="noopener noreferrer" class="src-link">lineage_evidence.rs</a></li>
 <li>The limits: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/growth_caps.rs" rel="noopener noreferrer" class="src-link">growth_caps.rs</a></li>
 <li>The model folders it reads: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/model.rs" rel="noopener noreferrer" class="src-link">model.rs</a></li>
 <li>The feature document: <a href="../reference/features/lineage.html">lineage.md</a></li>
@@ -280,7 +309,7 @@ they do not, <code>materialize</code> refuses.</li>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/lineage.page"><code>site/content/learn/lineage.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/model-schema.html"><span>Previous</span>A model as records</a><a class="pager-next" href="../learn/speed-limits.html"><span>Next</span>How fast a model can run at best</a></nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#what-you-can-do-with-it">What you can do with it</a></li><li class="toc-l2"><a href="#are-two-models-related">Are two models related?</a></li><li class="toc-l2"><a href="#share-the-recipe-not-the-model">Share the recipe, not the model</a></li><li class="toc-l2"><a href="#results-on-the-record">Results on the record</a></li><li class="toc-l2"><a href="#how-it-works-step-by-step">How it works, step by step</a></li><li class="toc-l2"><a href="#how-good-are-the-results">How good are the results</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#what-you-can-do-with-it">What you can do with it</a></li><li class="toc-l2"><a href="#are-two-models-related">Are two models related?</a></li><li class="toc-l2"><a href="#share-the-recipe-not-the-model">Share the recipe, not the model</a></li><li class="toc-l2"><a href="#keep-test-results-with-the-model">Keep test results with the model</a></li><li class="toc-l2"><a href="#how-it-works-step-by-step">How it works, step by step</a></li><li class="toc-l2"><a href="#how-good-are-the-results">How good are the results</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -288,7 +317,7 @@ they do not, <code>materialize</code> refuses.</li>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (234)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (235)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

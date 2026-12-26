@@ -40,14 +40,13 @@
 <p class="crumbs"><a href="../api/index.html">API</a><span class="sep">/</span><span>HTTP routes</span></p>
 <article class="content prose">
 <h1 id="http-routes">HTTP routes</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">Both servers have tests, and every example on this page was run on one Linux computer. A run between two computers over a real network is still open.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-serve-snapshot.html">See it move: Reading a shared store piece by piece, with checks</a><a class="pill" href="../reference/features/network-server.html">Full document: NXDB network server</a><a class="pill" href="../reference/features/snapshot-sharing.html">Full document: Snapshot sharing: read-only stores, remote range mirrors, pulls</a><a class="pill" href="../reference/features/embodied-network.html">Full document: Network records of embodied bodies: directory, consensus skills, witnessed done, reputation</a><a class="pill" href="../reference/files/nxdb-serve-tenants.html">Full document: nxdb serve tenants file</a><a class="pill" href="../reference/commands/nxdb-snapshot.html">Full document: nxdb snapshot</a></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">Both servers have tests, and every example on this page was run on one Linux computer. A run between two computers over a real network is still open.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-serve-snapshot.html">See it move: Reading a shared store piece by piece, with checks</a><a class="pill" href="../reference/features/network-server.html">Full document: NXDB network server</a><a class="pill" href="../reference/features/snapshot-sharing.html">Full document: Snapshot sharing: read-only stores, remote range mirrors, pulls</a><a class="pill" href="../reference/features/embodied-network.html">Full document: Network records of embodied bodies: directory, consensus skills, witnessed done, reputation</a><a class="pill" href="../reference/features/body-gaps.html">Full document: "Cannot do yet" counts, gap reports and the gap board</a><a class="pill" href="../reference/files/nxdb-serve-tenants.html">Full document: nxdb serve tenants file</a><a class="pill" href="../reference/commands/nxdb-snapshot.html">Full document: nxdb snapshot</a></p></div>
 
 <aside class="callout plain"><p class="callout-title">What this page is</p><div class="callout-body">
 <p>HTTP is the way a browser talks to a web site, and other programs can use it too. <code>nxdb</code> has two servers that speak it.
 <code>nxdb serve</code> keeps your store and answers questions about it. <code>nxdb snapshot serve</code> hands out a frozen copy, which you
 can sign. A <em>route</em> is one address of a server together with what you may do there: <code>GET</code> asks for something, <code>POST</code>
-sends something. This page lists every route. To set a server up step by step, take the
-<a href="../tutorials/snapshot-http-server.html">tutorial</a>.</p>
+sends something. To set a server up, take the <a href="../tutorials/snapshot-http-server.html">tutorial</a>.</p>
 </div></aside>
 <div class="table-wrap"><table>
 <thead>
@@ -138,8 +137,8 @@ openssl rand -hex 32 &gt; token.txt
 <span class="hljs-built_in">printf</span> <span class="hljs-string">&#x27;Authorization: Bearer %s\n&#x27;</span> <span class="hljs-string">&quot;<span class="hljs-subst">$(cat token.txt)</span>&quot;</span> &gt; header.txt
 NXDB_SERVE_TOKEN=<span class="hljs-string">&quot;<span class="hljs-subst">$(cat token.txt)</span>&quot;</span> nxdb serve notes</code></pre></div>
 <p>The server does not start on a folder without a store (exit 1). With <code>--packs</code>, <code>--embodied</code>, <code>--tenants</code>, a key option
-or loose partition files there it has other work, and a missing store is only a warning. If there is a store that does
-not open, the server never starts. <code>--count-uses</code> counts which files the answers used, for the
+or loose partition files there it has other work, and a missing store is only a warning. If the folder does not exist, or
+its store does not open, the server never starts. <code>--count-uses</code> counts which files the answers used, for the
 <a href="../tutorials/storage-tier-plan.html">storage tiers</a>.</p>
 <h2 id="nxdb-serve-every-route">nxdb serve: every route</h2>
 <p>&quot;Any&quot; means every token, also a tenant's. &quot;Main, reader&quot; leaves tenants out: they get 403. A route whose switch is not
@@ -221,6 +220,18 @@ given answers 404.</p>
 <td>Takes one signed vote</td>
 </tr>
 <tr>
+<td><code>GET /v1/packs/{sha256}/replays</code></td>
+<td>main, reader</td>
+<td><code>--packs</code></td>
+<td>How many keys said that each skill worked</td>
+</tr>
+<tr>
+<td><code>POST /v1/packs/{sha256}/replays</code></td>
+<td>main, reader</td>
+<td><code>--packs</code></td>
+<td>Takes one signed report on one skill</td>
+</tr>
+<tr>
 <td><code>GET /v1/pack-warnings?app=</code></td>
 <td>main, reader</td>
 <td><code>--packs</code></td>
@@ -257,16 +268,22 @@ given answers 404.</p>
 <td>Reports the outcome of one task</td>
 </tr>
 <tr>
-<td><code>GET /v1/embodied/gaps</code></td>
+<td><code>GET /v1/embodied/gaps?kind=&amp;app=</code></td>
 <td>main, reader</td>
 <td><code>--embodied</code></td>
-<td>What agents could not do, once at least 3 different keys reported it</td>
+<td>What agents could not do (<code>cannot_do</code>), and controls without a name (<code>a11y</code>), once enough keys reported it</td>
 </tr>
 <tr>
 <td><code>POST /v1/embodied/gaps</code></td>
 <td>main, reader</td>
 <td><code>--embodied</code></td>
-<td>Takes one such report</td>
+<td>Takes one such report, signed</td>
+</tr>
+<tr>
+<td><code>GET /v1/embodied/gaps/board?app=&amp;intent=&amp;status=</code></td>
+<td>main, reader</td>
+<td><code>--embodied</code></td>
+<td>These gaps, <code>open</code> or <code>closed</code>, with the packs that answer them</td>
 </tr>
 <tr>
 <td><code>GET /v1/receipt-heads</code></td>
@@ -371,34 +388,31 @@ curl -H @header.txt http://127.0.0.1:8787/v1/revocations</code></pre></div>
 <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;bodies&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;next&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span>
 <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;head&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;log_key&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;2178462a...&quot;</span><span class="hljs-punctuation">}</span>
 <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;error&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;no list held&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
-<p><code>min_reporters</code> and <code>min_publishers</code> say how many different keys must agree before something shows; <code>--warn-k</code> sets it,
-from 3 to 1000. A vote or a new list of revoked keys counts from the next request on. In place of <code>PACK-SHA256</code> put the
-whole word after <code>sha256</code>, in place of <code>NODE-KEY</code> a machine's public key:</p>
+<p><code>min_reporters</code> and <code>min_publishers</code> say how many different keys must agree before something shows: 5, or what <code>--warn-k</code>
+sets, from 3 to 1000. A vote or a new list of revoked keys counts from the next request on. In place of <code>PACK-SHA256</code> put
+the whole word after <code>sha256</code>, in place of <code>NODE-KEY</code> a machine's public key:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt -o got.pack http://127.0.0.1:8787/v1/packs/PACK-SHA256
 curl -H @header.txt http://127.0.0.1:8787/v1/packs/PACK-SHA256/votes
 curl -H @header.txt http://127.0.0.1:8787/v1/reputation/NODE-KEY</code></pre></div>
-<div class="code" data-lang="json" data-title="answers of the last two, the hash and the key are shortened"><div class="code-title">answers of the last two, the hash and the key are shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;fail_votes&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;ok_votes&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;pack&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;92951978...&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;score&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0.0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;versions&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span>
+<div class="code" data-lang="json" data-title="answers of the last two, the hash and the key are shortened"><div class="code-title">answers of the last two, the hash and the key are shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;fail_votes&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;more_versions&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;ok_votes&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;pack&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;92951978...&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;score&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0.0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;versions&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span>
 <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;node_key&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;ab48d40d...&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;reputation&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;disputed&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;done&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;good&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;logged&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;score&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0.0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;tasks&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;witness_rejected&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;witnessed&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span></code></pre></div>
-<p><code>versions</code> lists, for each version of the program, how many keys voted &quot;works&quot; and how many &quot;fails&quot;.</p>
+<p><code>versions</code> lists, for at most 32 versions of the program, how many keys voted &quot;works&quot; and how many &quot;fails&quot;. <code>more_versions</code>
+counts the versions left out. In the <code>score</code> each key is one voice.</p>
 <p>A pack can carry a second signature, made to hold against quantum computers. Start the server with <code>NEXUS_REQUIRE_PQ=1</code>
 in its environment if it should take only such packs. Any other pack then gets <code>pq_required</code>.</p>
 <h3 id="examples-what-agents-could-not-do">Examples: what agents could not do</h3>
-<p>A <em>gap</em> is something an agent wanted to do in a program and had no skill for. Many machines can report their gaps to one
-server, so that you see which skill is missing most. In place of <code>REPORTER-KEY</code> put 64 characters of 0-9 and a-f, for
-example the public key of the machine:</p>
-<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt \
-  -d <span class="hljs-string">&#x27;{&quot;kind&quot;:&quot;cannot_do&quot;,&quot;app&quot;:&quot;notes&quot;,&quot;intent&quot;:&quot;print&quot;,&quot;reporter_key&quot;:&quot;REPORTER-KEY&quot;,&quot;count&quot;:2}&#x27;</span> \
-  http://127.0.0.1:8787/v1/embodied/gaps
+<p>A <em>gap</em> is something an agent wanted to do in a program and had no skill for. <code>nxdb body gap reports</code> with <code>--key-dir</code>
+prints signed reports under <code>signed</code>. With one of them saved as <code>report.json</code>:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt -d @report.json http://127.0.0.1:8787/v1/embodied/gaps
 curl -H @header.txt http://127.0.0.1:8787/v1/embodied/gaps</code></pre></div>
-<div class="code" data-lang="json" data-title="answers"><div class="code-title">answers</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;accepted&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">}</span>
-<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;gaps&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
-<p>One report is not enough to show up. After two more keys had reported the same with the counts 4 and 6, the list said:</p>
-<div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;gaps&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;app&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;notes&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;intent&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;print&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;cannot_do&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;median_count&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">4</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">3</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
-<p><code>median_count</code> is the one in the middle when the counts are sorted, and with an even number of reports the larger of the
-two in the middle. A new report from a key replaces its older one.
-<code>--warn-k</code> does not change the 3. Take the list as a hint and not as proof.
-<code>nxdb body gap reports</code> prints the gaps of a body, but not in this form: add <code>reporter_key</code> and <code>count</code>, and leave
-<code>app_version</code> out.</p>
+<div class="code" data-lang="json" data-title="answers"><div class="code-title">answers</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;recorded&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;reporters_needed&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">5</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;data&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;min_reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">5</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;object&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;list&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>One report does not show up. After four more keys had reported the same, and five keys that a skill for it worked,
+the board named the pack:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt http://127.0.0.1:8787/v1/embodied/gaps/board</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, the hash and the key are shortened"><div class="code-title">answer, the hash and the key are shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;data&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;answers&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;closed_since&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1798304728729</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;fail_reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;ok_reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">5</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;pack&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;b79ace99...&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;publisher&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;763e12b4...&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;app&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;notes&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;app_version&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;1.0&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;intent&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;print&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">5</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;status&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;closed&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;min_reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">5</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;object&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;list&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>The lists are hints, not proof. Go by the board: the answer to <code>POST .../replays</code> shows <code>closed_since</code> from three keys on,
+whatever <code>--warn-k</code> says.</p>
 <p>What the other <code>POST</code> routes take:</p>
 <div class="table-wrap"><table>
 <thead>
@@ -417,7 +431,12 @@ two in the middle. A new report from a key replaces its older one.
 <tr>
 <td><code>/v1/packs/{sha256}/votes</code></td>
 <td><code>pack</code>, <code>app_version</code>, <code>ok</code>, <code>fail</code>, <code>signed_at</code>, <code>voter</code>, <code>signature</code></td>
-<td>4 KiB, 120 votes an hour for each token</td>
+<td>4 KiB, 120 an hour for each token</td>
+</tr>
+<tr>
+<td><code>/v1/packs/{sha256}/replays</code></td>
+<td>the same and <code>app</code>, <code>intent</code></td>
+<td>4 KiB, within the same 120</td>
 </tr>
 <tr>
 <td><code>/v1/bodies</code></td>
@@ -431,8 +450,8 @@ two in the middle. A new report from a key replaces its older one.
 </tr>
 <tr>
 <td><code>/v1/embodied/gaps</code></td>
-<td><code>kind</code> (<code>cannot_do</code>, or <code>a11y</code> for controls without a name), <code>app</code>, <code>intent</code> (a kind of skill such as <code>print</code>; for <code>a11y</code> also <code>a11y</code>), <code>reporter_key</code>, <code>count</code> from 1 to 100,000</td>
-<td>256 KiB, 50 a day for each reporter key</td>
+<td><code>report</code> (its text), <code>node_key</code>, <code>signed_at</code>, <code>sig</code></td>
+<td>2 KiB of report, 200 a day for each key, 120 an hour for each token</td>
 </tr>
 <tr>
 <td><code>/v1/receipt-heads</code></td>
@@ -497,7 +516,7 @@ two in the middle. A new report from a key replaces its older one.
 <tr>
 <td>403</td>
 <td><code>own_pack</code>, <code>revoked</code></td>
-<td>A vote for your own pack, or a key that was called back</td>
+<td>A vote or report for your own pack, or a key that was called back</td>
 </tr>
 <tr>
 <td>404</td>
@@ -506,13 +525,8 @@ two in the middle. A new report from a key replaces its older one.
 </tr>
 <tr>
 <td>409</td>
-<td><code>stale_vote</code>, <code>stale_advert</code>, <code>stale_list</code>, <code>limit_reached</code>, <code>rollback</code>, <code>inconsistent</code></td>
+<td><code>stale_vote</code>, <code>stale_report</code>, <code>stale_advert</code>, <code>stale_list</code>, <code>limit_reached</code>, <code>rollback</code>, <code>inconsistent</code></td>
 <td>It does not fit what the server already has, for example an older list</td>
-</tr>
-<tr>
-<td>409</td>
-<td><code>daily_cap_exceeded</code></td>
-<td>This reporter key has sent 50 gaps today</td>
 </tr>
 <tr>
 <td>409</td>
@@ -526,8 +540,13 @@ two in the middle. A new report from a key replaces its older one.
 </tr>
 <tr>
 <td>429</td>
-<td><code>rate limit exceeded</code>, <code>vote budget exceeded</code>, <code>advert budget exceeded</code></td>
+<td><code>rate limit exceeded</code>, <code>vote budget exceeded</code>, <code>advert budget exceeded</code>, <code>gap report budget exceeded</code></td>
 <td>Too many requests with this token; wait</td>
+</tr>
+<tr>
+<td>429</td>
+<td><code>daily_limit</code></td>
+<td>200 gap reports from one key in 24 hours</td>
 </tr>
 <tr>
 <td>429</td>
@@ -538,6 +557,11 @@ two in the middle. A new report from a key replaces its older one.
 <td>500</td>
 <td><code>io</code>, <code>pack_damaged</code></td>
 <td>A file on the server cannot be read or written</td>
+</tr>
+<tr>
+<td>500</td>
+<td><code>bad_report</code>, <code>no_such_pair</code>, <code>stale_report</code></td>
+<td>From <code>/replays</code>: an invalid or old report, or a skill the pack lacks</td>
 </tr>
 <tr>
 <td>503</td>
@@ -641,7 +665,7 @@ curl -d <span class="hljs-string">&#x27;{&quot;q&quot;: &quot;How long do I bake
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -o manifest.nxdbp http://127.0.0.1:8457/v1/snapshot/manifest
 curl http://127.0.0.1:8457/v1/snapshot/signature
 curl -H <span class="hljs-string">&quot;Range: bytes=0-63&quot;</span> -o piece.bin http://127.0.0.1:8457/v1/snapshot/files/router.nxdbp</code></pre></div>
-<p>These save the list of files, show the signature, and save the first 64 bytes of one file.</p>
+<p>They save the list of files, show the signature, and save 64 bytes of one file.</p>
 <h3 id="a-token-for-each-reader">A token for each reader</h3>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot new-token</code></pre></div>
 <div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;token&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;113811b4...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;users_file_line&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;NAME 0aa2bfed...&quot;</span> <span class="hljs-punctuation">}</span></code></pre></div>
@@ -687,9 +711,10 @@ change; <code>chmod 600 users.txt</code> helps. Start with <code>nxdb snapshot s
 </tr>
 </tbody>
 </table></div>
-<p>Every answer has <code>X-Content-Type-Options: nosniff</code>, <code>Cache-Control: no-store</code> and <code>Connection: close</code>. Behind a tunnel
-all requests seem to come from one address; <code>--client-ip-header</code> names the header in which your tunnel writes the real
-one. Use it only if the tunnel always sets that header itself.</p>
+<p>Every answer has <code>X-Content-Type-Options: nosniff</code>, <code>Cache-Control: no-store</code> and <code>Connection: close</code>. With 429 and 503
+<code>busy</code> comes <code>Retry-After</code>, the seconds to wait. <code>nxdb snapshot pull</code> and <code>query</code> follow it, up to 75 seconds for one
+request. Behind a tunnel all requests seem to come from one address; <code>--client-ip-header</code> names the header in which your
+tunnel writes the real one. Use it only if the tunnel always sets that header itself.</p>
 <h3 id="errors">Errors</h3>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl http://127.0.0.1:8457/v1/snapshot/files/router.nxdbp</code></pre></div>
 <div class="code" data-lang="json" data-title="answer, status 416"><div class="code-title">answer, status 416</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;error&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;range_required&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
@@ -754,7 +779,7 @@ a limit (CWE-20, CWE-400).</li>
 <ul>
 <li>You cannot teach or forget over HTTP. Do that with <code>nxdb store</code> on the computer with the store. <code>nxdb serve</code> answers
 from the new state at once, a snapshot stays as it was.</li>
-<li>The token is the only lock. Take a long random one, as in the example above, and not a word of your own.</li>
+<li>The token is the only lock. Take a long random one, not a word of your own.</li>
 <li><code>/v1/chat/completions</code> looks like a model but is a search for a few words that stand next to each other. For a real
 question use <code>POST /v1/snapshot/query</code>.</li>
 <li>The files with your texts are in a sub-folder of the store, and the partition routes do not reach them. To hand out a
@@ -768,6 +793,7 @@ whole store, use a snapshot.</li>
 <ul>
 <li><code>nxdb serve</code>: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs" rel="noopener noreferrer" class="src-link">serve.rs</a>, with <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_tenants.rs" rel="noopener noreferrer" class="src-link">tenants</a>,
 <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_packs.rs" rel="noopener noreferrer" class="src-link">packs</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_votes.rs" rel="noopener noreferrer" class="src-link">votes</a>,
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_gaps.rs" rel="noopener noreferrer" class="src-link">gaps</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_intents.rs" rel="noopener noreferrer" class="src-link">the board</a>,
 <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_embodied.rs" rel="noopener noreferrer" class="src-link">machines</a> and <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_witness.rs" rel="noopener noreferrer" class="src-link">receipts</a></li>
 <li><code>nxdb snapshot serve</code>: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/snapshot_server.rs" rel="noopener noreferrer" class="src-link">snapshot_server.rs</a></li>
 </ul>
@@ -775,7 +801,7 @@ whole store, use a snapshot.</li>
 <h2 id="next">Next</h2>
 <ul>
 <li><a href="../tutorials/snapshot-http-server.html">Serve a store over HTTP</a>, step by step.</li>
-<li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a>: which way fits you.</li>
+<li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a>.</li>
 <li><a href="../examples/http-client.html">An HTTP client in Python</a>.</li>
 <li><a href="mcp.html">MCP tools</a>, for agents.</li>
 </ul>
@@ -792,7 +818,7 @@ whole store, use a snapshot.</li>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (234)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (235)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

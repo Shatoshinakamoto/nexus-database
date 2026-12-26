@@ -35,6 +35,9 @@ test('the first words of the status cell decide, not a word further on', () => {
   assert.equal(statusOf('partly done'), 'partial');
   assert.equal(statusOf('done 2026-12-13, target not met: 5 ms'), 'missed');
   assert.equal(statusOf('**library, nothing calls it yet (relabelled 2026-12-26):** `x`'), 'library');
+  // The day it was finished may stand in front of the note, but a note about something else further on does not count.
+  assert.equal(statusOf('**DONE 2026-12-24** (`EvidenceRec` in `lineage.rs`). **library, nothing calls it yet (noted 2026-12-26):** x'), 'library');
+  assert.equal(statusOf('done 2026-12-24, and NXDB-1 is a library, nothing calls it yet'), 'done');
   assert.equal(statusOf(''), 'open');
 });
 
@@ -76,6 +79,12 @@ test('the "no command uses it" remark is refused as soon as another file uses th
   assert.doesNotThrow(() => checkLibraryOnly(fakeSources()));
   const used = fakeSources(); used.set('src/bin/nxdb.rs', 'let s = SharedStore::open(p);');
   assert.throws(() => checkLibraryOnly(used), /SharedStore \(NXDB-62\) is now used/);
+  // A unit test in another file is no caller, but code after that test module is one.
+  const unit = '#[cfg(test)]\nmod tests {\n    fn t() {\n        SharedStore::open(p);\n    }\n}\n';
+  const tested = fakeSources(); tested.set('src/other.rs', `fn a() {}\n${unit}`);
+  assert.doesNotThrow(() => checkLibraryOnly(tested));
+  tested.set('src/other.rs', `${unit}fn b() { SharedStore::open(p); }\n`);
+  assert.throws(() => checkLibraryOnly(tested), /is now used in src\/other\.rs/);
   const gone = fakeSources(); gone.set('src/sharing.rs', '// moved');
   assert.throws(() => checkLibraryOnly(gone), /SharedStore \(NXDB-62\) is not in/);
 });

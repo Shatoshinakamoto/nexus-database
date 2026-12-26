@@ -131,6 +131,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/document-import.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/embodied-body.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/embodied-network.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/features/engram-table.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/escalation.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/experience-memory.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/explain-and-history.html</loc></url>
@@ -312,6 +313,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/learn/lineage.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/speed-limits.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/image-stores.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/engram-tables.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/embodied-faculties.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/agent-tasks-and-skills.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/agent-safety.html</loc></url>
