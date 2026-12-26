@@ -2,6 +2,21 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — NXDB-81 measured: an int8 latent prefix file costs 4x fewer bytes, and today such models get none
+
+### Added
+- `docs/research/nxdb81-latent-prefix-bytes.md`: bytes and read time per prefix for today's MHA `f32` rows, an
+  `f32` latent, and an int8 latent, measured through nexus-engine's own prefix writer and reader (1,024 tokens by 8
+  layers, release profile). 8,193 / 2,305 / 577 bytes a token a layer; reads 98 to 99 / 23 to 25 / 3.9 to 4.0 ms
+  plus 2.3 to 2.8 ms of dequantisation. The note also records why it matters more than the ratios suggest: for a
+  DeepSeek-style model with an `int8c` cache, `KvLayerCache::export_rows` refuses the layer, so nothing is written
+  to disk at all today.
+
+### Changed
+- `docs/roadmap/NXDB-ARCHITECTURE-PLAN.md` row NXDB-81 from "study" to measured, with the verdict (worth building)
+  and the design point the measurement settled: store the cache's own int8 bytes, scales and exact first page, never
+  a re-quantisation of decoded rows, so the round trip is exact by construction.
+
 ## 2026-12-26 — Plan row NXDB-78 is true again: something writes the distillation id
 
 ### Changed
