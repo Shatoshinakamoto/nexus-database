@@ -7,56 +7,55 @@
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-bounded-probe.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-tier-planner.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-batched-reads.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-shared-lru-cache.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-wear-budget.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-write-probe.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-branch-router.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-partition-sketches.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-sliced-sketches.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-focal-composer.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-escalation-policy.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-focal-vs-large.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-guard-registry.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-qwen3guard.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-safeguard-map.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-steering-toggles.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-card-safeguards.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-expiring-guards.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-content-safety.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-count-min-sketch.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-learned-cdf.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-fast-open-v2.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-lazy-edit-tables.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-vs-catdb-bench.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-partition-v1.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-ed25519-sign.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-moe-hit-placement.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-versioned-docs.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-mathlib-corpus.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-memory-layers.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-ssm-snapshots.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-ternary-extents.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-onnx-spatial-audio.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-shared-lru-cache.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-mcp-stdio.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-catdb-bridge.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-mathlib-corpus.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-sparse-ffn.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-memory-layers.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-learned-cdf.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-wear-budget.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-write-probe.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-decision-primitives.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-consolidation-loop.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-count-min-sketch.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-prefix-disk-cache.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-versioned-docs.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-vs-catdb-bench.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-teach-forget.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-fast-open-v2.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-dedup-deep-topics.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-research-import.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-span-and-trim.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-commit-journal.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-lazy-edit-tables.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-chat-hook-desktop.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-explain-timetravel.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-tool-router.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-polyglot-nxm.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-consolidation-loop.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-bundle-sweep.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-merge-grow-train.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-span-and-trim.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-focal-composer.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-chat-hook-desktop.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-notebook-lessons-tiers.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-serve-snapshot.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-decision-primitives.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-escalation-policy.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-focal-vs-large.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-guard-registry.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-content-safety.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-qwen3guard.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-steering-toggles.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-expiring-guards.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-safeguard-map.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-card-safeguards.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-twil-8b-eval.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-merge-grow-train.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-polyglot-nxm.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-moe-hit-placement.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-sparse-ffn.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-tool-router.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-mcp-stdio.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-serve-snapshot.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/index.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/repo-readme.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/claude-security-rules.html</loc></url>
