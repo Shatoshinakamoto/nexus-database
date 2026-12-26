@@ -1,2 +1,3 @@
 User-agent: *
 Allow: /
+Sitemap: https://nexus-database-docs.vercel.app/sitemap.xml

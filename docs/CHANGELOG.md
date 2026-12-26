@@ -131,6 +131,16 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - `GET /v1/snapshot/query` has the new field `partitions_unreadable`. `nxdb_store_list` shows `error` for a store that does
   not open.
 
+## 2026-12-26 — Public site: search engines find the site map
+
+### Added
+- `site/robots.txt` names the site map. Two tests check that every address in the site map is a page, and that the title and
+  the description of every page are filled in (`site/tools/browse.test.mjs`).
+
+### Changed
+- `site/tools/browse.mjs --live` opens one page at a time with a pause of two seconds, and stops after the host of the site
+  refused three pages in a row. A refused page is reported as `refused` instead of as three faults of the page.
+
 ## 2026-12-26 — The next Linux release starts on systems from 2024 on
 
 ### Fixed

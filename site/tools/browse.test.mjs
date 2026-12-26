@@ -110,6 +110,29 @@ test('every old address in vercel.json of this site ends at a page', async (t) =
   }
 });
 
+test('every address in the site map of this site answers as it stands', () => {
+  // Vercel sends an address without an ending to the folder of that name, so ".../lab/x" is "not found" where "lab/x.html" is
+  // the page. Until 2026-12-26 two of the four sites listed all their pages that way.
+  const site = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const paths = [...readFileSync(join(site, 'sitemap.xml'), 'utf8').matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname);
+  assert.ok(paths.length > 20, 'the site map lists the pages');
+  const wrong = paths.filter((p) => slashStep(p) !== null || !existsSync(join(site, p.endsWith('/') ? `${p}index.html` : p)));
+  assert.deepEqual(wrong.slice(0, 5), [], `${wrong.length} address(es) of the site map do not lead to a page`);
+});
+
+test('the title and the description of every page are filled in', () => {
+  const site = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const wrong = [];
+  for (const page of listPages(site)) {
+    const html = readFileSync(join(site, page), 'utf8');
+    const head = html.slice(0, html.indexOf('</head>'));
+    const words = [/<title>([^<]*)<\/title>/.exec(head)?.[1] ?? '', /<meta name="description" content="([^"]*)"/.exec(head)?.[1] ?? '-'];
+    // "{{" is a fact that nobody filled in; a text that begins with a quotation mark and ends with one kept the marks of its source.
+    if (words.some((w) => !w.trim() || w.includes('{{') || /^(&quot;|").*(&quot;|")$/.test(w))) wrong.push(page);
+  }
+  assert.deepEqual(wrong.slice(0, 5), [], `${wrong.length} page(s) with a head that is not filled in`);
+});
+
 test('the server gives pages with their headers and nothing outside the site', async (t) => {
   const site = makeSite({ 'index.html': 'home', 'learn/index.html': 'learn', 'tools/build.mjs': 'secret', 'content/a.page': 'secret', '.env': 'secret', 'README.md': 'secret', 'diagrams/x.failed': 'secret', 'diagrams/x.svg': '<svg/>' });
   const server = siteServer(site); await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); });
