@@ -1124,8 +1124,8 @@ fn copy_partition(src: &mut dyn Read, len: u64, dest: &Path, root: &str) -> Resu
     let tmp = temp_path_for(dest).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&tmp);
     let res = (|| -> Result<[u8; 32], String> {
-        let mut out = create_new(&tmp)?;
-        let sha = copy_hashed(src, len, &mut out)?;
+        let out = create_new(&tmp)?;
+        let sha = copy_hashed(src, len, &mut wear::Counted(&out))?;
         out.sync_all()
             .map_err(|_| "cannot sync a copied partition".to_string())?;
         drop(out);
@@ -1223,7 +1223,7 @@ fn write_archive(
             let mut f = f;
             f.seek(SeekFrom::Start(0))
                 .map_err(|_| "cannot read a partition".to_string())?;
-            let sha = copy_hashed(&mut f, len, &mut out)?;
+            let sha = copy_hashed(&mut f, len, &mut wear::Counted(&mut out))?;
             entries.push(ArchiveEntry {
                 file: file.clone(),
                 root: root.clone(),
@@ -1571,6 +1571,20 @@ fn charge(ledger: Option<&Path>, dest_dir: &Path, bytes: u64) -> Result<Option<w
     .map_err(|e| format!("wear ledger: {e}"))
 }
 
+/// The text for a move that the day's budget does not allow; `planned` bytes were asked for.
+fn over_budget(d: &wear::Decision, planned: u64) -> String {
+    let size = wear::human_bytes;
+    format!(
+        "wear budget: drive {} has used {} of {} today and this move writes {}",
+        d.drive,
+        size(d.used_before),
+        size(d.budget.unwrap_or(0)),
+        size(planned)
+    )
+}
+
+/// Replaces a planned charge with what was really written. A copy that failed is settled to the bytes it had sent by then
+/// (`wear::bytes_sent` since its start): they wore the drive too.
 fn settle(ledger: Option<&Path>, d: &Option<wear::Decision>, actual: u64) {
     if let (Some(l), Some(d)) = (ledger, d) {
         let _ = wear::with_ledger(l, |led| led.settle(d, actual));
@@ -1993,19 +2007,15 @@ fn move_one(cx: &mut Ctx, m: &Move, ledger: Option<&Path>) -> Result<(u64, u64, 
     let d = charge(ledger, &dest_dir, len)?;
     if let Some(d) = &d {
         if !d.allowed {
-            return Err(format!(
-                "wear budget: drive {} has {} of {} bytes used today",
-                d.drive,
-                d.used_before,
-                d.budget.unwrap_or(0)
-            ));
+            return Err(over_budget(d, len));
         }
     }
+    let sent = wear::bytes_sent();
     let res = copy_partition(&mut src, len, &dest, &root);
     let (written, sha) = match res {
         Ok(x) => x,
         Err(e) => {
-            settle(ledger, &d, 0);
+            settle(ledger, &d, wear::bytes_sent().saturating_sub(sent));
             return Err(e);
         }
     };
@@ -2071,22 +2081,18 @@ fn seal_moves(cx: &mut Ctx, moves: &[Move], idx: &[usize], ledger: Option<&Path>
     let d = charge(ledger, &adir, planned)?;
     if let Some(d) = &d {
         if !d.allowed {
-            let why = format!(
-                "wear budget: drive {} has {} of {} bytes used today",
-                d.drive,
-                d.used_before,
-                d.budget.unwrap_or(0)
-            );
+            let why = over_budget(d, planned);
             refused.extend(kept.iter().map(|&i| (i, why.clone())));
             return Ok((None, 0, Vec::new(), refused));
         }
     }
     let t0 = Instant::now();
+    let sent = wear::bytes_sent();
     let prev = cx.st.seals.last().map(|s| s.seal.clone());
     let (man, seal, bytes) = match write_archive(&dest, &cx.st.tag, seq, prev.as_deref(), &sources) {
         Ok(x) => x,
         Err(e) => {
-            settle(ledger, &d, 0);
+            settle(ledger, &d, wear::bytes_sent().saturating_sub(sent));
             return Err(e);
         }
     };
@@ -2282,17 +2288,22 @@ pub fn attach(dir: &Path, file: &Path, ledger: Option<&Path>) -> Result<AttachRe
         // Cheap refusal first: a manifest that is not the recorded one is never copied.
         open_archive(file, &rec, &st.tag)?;
         let d = charge(ledger, &adir, len)?;
-        if d.as_ref().is_some_and(|d| !d.allowed) {
-            return Err("wear budget: the archive drive's daily budget is used".into());
+        if let Some(d) = d.as_ref().filter(|d| !d.allowed) {
+            return Err(over_budget(d, len));
         }
+        let sent = wear::bytes_sent();
         let tmp = temp_path_for(&dest).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(&tmp);
         let copied = (|| -> Result<(), String> {
-            let mut out = create_new(&tmp)?;
-            copy_hashed(&mut f, len, &mut out)?;
+            let out = create_new(&tmp)?;
+            copy_hashed(&mut f, len, &mut wear::Counted(&out))?;
             out.sync_all().map_err(|_| "cannot sync the attached copy".to_string())
         })();
-        settle(ledger, &d, if copied.is_ok() { len } else { 0 });
+        let written = match copied {
+            Ok(()) => len,
+            Err(_) => wear::bytes_sent().saturating_sub(sent),
+        };
+        settle(ledger, &d, written);
         if let Err(e) = copied {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
@@ -2740,6 +2751,21 @@ mod tests {
         let used = wear::Ledger::load(&ledger).unwrap().drives[&drive.key].days[&day].background;
         assert_eq!(used, rep.bytes_moved);
         assert_eq!(found(&Store::open(&dir, 64).unwrap(), "river flows"), vec![104]);
+        // A copy that fails its check was written, too, so it stays charged (tests that run beside this one can add to it).
+        let name = rep.moves[0].file.clone();
+        let file = TierState::load(&dir).unwrap().unwrap().warm_path(&name).unwrap();
+        let mut b = std::fs::read(&file).unwrap();
+        let at = PartitionReader::open(&file).unwrap().manifest().segments[0].offset as usize;
+        b[at] ^= 1;
+        std::fs::write(&file, &b).unwrap();
+        let bad = move_parts(&dir, std::slice::from_ref(&name), false, Tier::Hot, &opts).unwrap();
+        assert!(bad.moves[0].refused.as_ref().unwrap().contains("failed its check"));
+        let after: u64 = wear::Ledger::load(&ledger).unwrap().drives[&drive.key]
+            .days
+            .values()
+            .map(|d| d.background)
+            .sum();
+        assert!(after >= used + b.len() as u64, "{after} {used}");
         let _ = std::fs::remove_dir_all(&base);
     }
 

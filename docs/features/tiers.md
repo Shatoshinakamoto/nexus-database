@@ -35,12 +35,14 @@ to the archive, where that program cannot read it any more.
 | Program | Counts |
 |---|---|
 | `nxdb store query` | always, when the store has tiers |
-| `nxdb compose`, `compose-batch`, `explain`, `sweep-slices`, `serve`, `mcp` | when started with `--count-uses`. Without it they write nothing into the store folder, because some callers run them where they cannot write |
+| `nxdb compose`, `compose-batch`, `explain`, `sweep-slices`, `serve`, `mcp` | when started with `--count-uses`. Without it they write no counts, because some callers run them where they cannot write (`serve` still writes its access log `audit.jsonl` there) |
 | `store batch`, the benchmarks, `notebook`, other programs that open the store through the library | no (the library: `Store::count_uses`) |
 
 So start every program that answers questions with `--count-uses` before you plan with `--archive-after`. `status`, `plan`
 and `apply` repeat the rule in `uses_counted`. A program that stays open writes its counts every 64 questions or once a
-minute; one that is killed loses at most the last 63 questions. A question that would have needed an archived partition
+minute. `serve` looks at the clock each second, so one that is stopped or killed loses the questions of its last minute at
+most (of up to 64). `mcp` looks at the clock when a question comes and writes what is left when its input ends; one that is
+killed loses its last 63 questions at most. A question that would have needed an archived partition
 counts as a use of it, so a later `apply` brings it back after `--promote-uses` of them; `move --to hot --part FILE` does it
 at once.
 
@@ -56,7 +58,7 @@ at once.
 | Races with teach / forget / compact | moves, seals, detach and attach hold the store's edit lock | CWE-362 |
 | A copied store deletes partitions the original still needs | the owner note: without it naming this store, nothing in a tier folder is written or removed; `claim` needs the person's word and is refused while the original is there | CWE-459, NIST AC-3 |
 | An archive is deleted that holds the only copy | `detach` and the forget's steps say how many partitions are only in it, `deleted` refuses then, and a `move` with a refused partition ends with exit 1 | CWE-754, NIST CP-9 |
-| Forgotten text living on in an older copy | `forget` removes the outdated warm copy at once and names every place that may still hold the text; an old copy that `apply` or `move` cannot remove is listed in `not_removed` | CWE-212, CWE-459 |
+| Forgotten text living on in an older copy | `forget` removes the outdated warm copy at once and names every place that may still hold the text; an old copy that `apply` or `move` cannot remove is listed in `not_removed`. A store that was moved keeps its record of the older copies until `claim`, and `claim` and `verify` list files in the store's own warm folder that it does not use (`unlisted_warm`) | CWE-212, CWE-459 |
 
 ## How to use it
 ```
@@ -124,8 +126,13 @@ serde / serde_json, sha2, ring (tag CSPRNG), libc (`O_NOFOLLOW`); all already pi
 - `the warm folder does not say which store it belongs to`: a program from before 2026-12-22 made the tiers. If no
   copy of this store uses the folder, run `nxdb store tiers STORE claim` once. Until then queries work, but nothing is
   moved to that folder and older copies in it stay.
-- `the warm folder belongs to the store at ...`: this store is a copy, or it was moved. After a move, run `claim`
-  once. In a copy, bring the partitions back with `move --to hot --all`; the original keeps its files.
+- `the warm folder belongs to the store at ...`: this store is a copy, or it was moved. After you moved a store, run `claim`
+  once, before any other command of the tiers: only the owner removes older copies, and they can hold text that was
+  forgotten since. In a copy, bring the partitions back with `move --to hot --all`; the original keeps its files.
+- `unlisted_warm` in the report of `claim` or `verify`: older copies in the warm folder that this store does not use any more. An
+  nxdb before 2026-12-26 could leave them behind when a moved store brought its partitions back before `claim`. The next
+  `apply` deletes each one whose partition is in `parts/`. If you moved such a store and then forgot a text, run
+  `claim`, `apply` and `verify` once.
 - `not_removed` in the report of `apply` or `move`: an outdated warm copy could not be deleted (drive not connected,
   or no permission). Connect the drive and run `apply` again, or delete the file named there. It may hold text that
   was forgotten since.

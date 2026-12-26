@@ -275,8 +275,12 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
 * The log may hold an entry for an edit that crashed before its commit; `store log` counts these as
   `uncommitted` (a later entry uses the generation again). The log has no size cap while writing; reading it is
   capped at 1 GiB. A log that was deleted or cut shows as `missing_edits`, because the store counts its edits itself.
-  Someone who can replace the store's own files as well can hide that: keep copies of the log elsewhere
-  (NIST AU-9 (2)). Edits from before NXDB-35b have no entry and are reported in the same way.
+  Edits from before NXDB-35b have no entry and are reported in the same way.
+* **The log shows damage and mistakes, not a person who changes it on purpose.** Its hash chain has no key, so anyone who can
+  write to the store folder can write the whole log anew, with other topics and times and with correct hashes. `store log`
+  and `store history` compare only the number of edits and the last roots with the store: when these are the same, they
+  report no fault. If the log has to prove something, copy it regularly to a place that the editing account cannot
+  change (NIST AU-9 (2), CWE-345), and compare the copy with the start of the log.
 * A store that only topic-routes (sketches over the RAM cap and no sliced file) still finds taught documents by
   topic, as before.
 * NXDB-38g: edits written by this version carry `bytes`, `sketch_bytes` and `text_keys`, which an older binary

@@ -162,7 +162,7 @@ Binary, little-endian, at most 64 MiB (a fold keeps it far smaller):
 | generation | 8 | the edit's generation: strictly above the previous record's (and the base's) |
 | head SHA-256 | 32 | of the head bytes |
 | words SHA-256 | 32 | of the word bytes |
-| digest | 32 | SHA-256(previous digest || the record's first 84 bytes); the first record chains from SHA-256(`nxdb-journal-v1` || header) |
+| digest | 32 | SHA-256 over the previous digest and then the record's first 84 bytes; the first record chains from the SHA-256 over `nxdb-journal-v1` and then the header |
 | head | head length | JSON, keys refused when unknown: `generation`, `parts` (file name -> entry, or null = no longer edited), `leaf_docs` (topic -> count, or null), `ids_added` (id -> file name, or null), `text_keys` (NXDB-38g: id -> key, or null), `ids_removed` (id -> true: now forgotten / false: no longer forgotten), `next_id`, `ids_base` (optional), `words_topics`, `word_table` (NXDB-38h: true = the words blob is an edit word table; absent = `nxdb-words-v1`) |
 | words | words length | this edit's word count changes: an edit word table (`nxdb-ewt-v2` since NXDB-38j, `nxdb-ewt-v1` before) when the head has `word_table: true`, else `nxdb-words-v1`. The `parts` entries of records written since NXDB-38j carry `sketch` (see the checkpoint's `parts`) |
 
@@ -265,6 +265,7 @@ refused:
 | `entries` | object: key -> record | one record per import key, at most 10,000 (the oldest are dropped first) | keys 64 hex |
 | record `topic`, `source` | strings | the import's topic and citation name | topic allow-listed; both must equal the caller's |
 | record `parts`, `truncated` | int, bool | as in the import report | `parts` <= 1,024 |
+| record `cut` | bool | written only when it is true (since 2026-12-26): text was really left out. A record with `truncated` and without `cut` is from an older nxdb and is not used | absent = false |
 | record `doc_ids` | array of ids | the report's ids, in part order | <= 1,024 |
 | record `added` | array of ids | the ids the committed edits had added | subset size <= `doc_ids` |
 | record `unix_ms` | u64 | when the import finished (eviction order) | |

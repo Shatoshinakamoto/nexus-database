@@ -36,17 +36,42 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - **`nxdb serve`** refuses a folder that does not exist. Before, it started without a store or made the folder.
 - **Usage errors that a command finds late** show the help of that command instead of all 230 lines.
 - **`nxdb engram put`** refuses a table whose records overlap or whose keys do not rise.
+- **`nxdb store tiers`** in a store that was moved: older copies of its partitions on the warm drive stay known until `claim`, are
+  listed (`unlisted_warm`) and are deleted by the next `apply`. Before, a text that was forgotten could stay in such a copy
+  without a word ([features/tiers.md](features/tiers.md#troubleshooting)).
+- **`nxdb code index --index FILE`** and `mcp --code-index FILE` never write over a file that is no code index (`not_a_code_index`).
+  Before, a mistyped name destroyed the file.
+- **`nxdb verify`** and every other check of a whole partition file find data that was added behind or between its segments.
+- **The wear ledger** gives back what a command did not write. Before, a refused `store forget` or `compact` kept its planned
+  bytes, so a few typing mistakes could use up a day. The messages show small sizes as bytes, KB or MB, not as "0.00 GB".
+- **`nxdb compose --render`** warns when files of the store could not be read.
+- **`nxdb store import`** of a document that was cut at 1,024 parts is answered from the import record the next time. Before,
+  it was converted again each time.
+- **`nxdb topic-guard define`** refuses a topic that is on and has no word (`guard_needs_words`), and all four commands warn
+  about one that is in the file already.
+- **`nxdb serve --count-uses`** writes the counts of the last minute without waiting for the next question, so a stopped server
+  no longer loses them.
+- **`nxdb replica pull-packs`** ends with exit 1 when packs were refused or could not be fetched.
+- **A folder without a store** is named in words by every command that opens one, and `nxdb mcp` says which `--store` or `--lessons`
+  it is about. Before, the message was "entity not found".
 
 ### Added
 - A page for engram tables, which had commands and no page ([features/engram-table.md](features/engram-table.md), plan row
   NXDB-103). `nxdb snapshot serve` sends the seconds to wait (`Retry-After`) with 429 and 503 `busy`.
 
 ### Changed
+- The pages say what the hash chain of the edit log cannot show: a log that someone with write access to the folder wrote anew
+  ([features/store-edits.md](features/store-edits.md)). The pages on the notebook, wear budget, tiers, tool routing, document
+  import and store history follow the program again.
 - Plan rows NXDB-28 (the key of a saved state), NXDB-46 (audit receipts) and NXDB-48 (self-training) say what is a library
   function without a command.
 
 ### Upgrade notes
-- An older nxdb opens every store, body and replica that this version writes. Only a bridge file needs a reader for `v2`.
+- An older nxdb opens every store, body and replica that this version writes. Only a bridge file needs a reader for `v2`. The
+  import record of a document that was cut is not read by an older nxdb: it converts the document again.
+- If you moved a store with tiers and forgot a text since, run `nxdb store tiers STORE claim`, `apply` and `verify` once.
+- A script that keeps a stricter replica (`NEXUS_REQUIRE_PQ=1`) with `pull-packs` gets exit 1 as long as the primary lists packs that
+  the replica refuses.
 - `nxdb serve` no longer makes its folder: make it first (`mkdir`) for a new pack commons.
 - A store whose journal was damaged in a way that was silent before does not open now. Restore it from a copy; the edits
   after the damaged record were already missing.
@@ -108,7 +133,8 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   name holds a space or another unusual character.
 - **`nxdb mcp`** writes one audit line instead of two for a refused store write, and no longer ends when nobody reads its
   error output. After a failed write it gives the lock of the body back and reads the body again.
-- **`nxdb lessons record-fix`** and the MCP tool refuse a fix that is too long (`text_too_long`) instead of keeping its beginning.
+- **`nxdb lessons record-fix`** refuses a fix that is too long (`text_too_long`) instead of keeping its beginning, and so does the
+  MCP tool `lesson_record_fix` (`bad_arguments`).
 - **`nxdb replica sync`** with a damaged `catalog.json` in the replica checks and copies everything again. Before, it could
   not go on. It names partitions of the replica that the primary does not list. **`replica pull-packs`** and publishing a
   pack again repair a pack whose summary cannot be read; such a pack was in no list.

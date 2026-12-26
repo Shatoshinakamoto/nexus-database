@@ -810,7 +810,8 @@ pub struct HistoryAt {
     /// Entries skipped because their edit did not commit (as in [`LogReport`]).
     pub uncommitted: u64,
     /// As in [`LogReport`]: edits the store has had, edits before the first entry, and edits and compactions without an
-    /// entry. With missing ones the counts above are too low.
+    /// entry. With missing ones the counts above are wrong: too low for a lost teach, `learned_live` too high for a lost
+    /// forget.
     pub store_generation: Option<u64>,
     pub edits_before_log: u64,
     pub missing_edits: Option<u64>,

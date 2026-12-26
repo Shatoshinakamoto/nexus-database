@@ -18,7 +18,7 @@ build` (into a folder it creates). **Read by:** `nxdb store query`, `nxdb store 
 | `research.nxdbp` (optional) | NXDB-38 research cache checkpoint: cached links (NXDB-38g v3: sorted binary index + one entry per line) and the documents learned from them ([format](nxdb-research-cache.md)) |
 | `research.journal` (optional) | NXDB-38g: research cache writes since the checkpoint (one hash-chained record per remember; folded into `research.nxdbp` at 256 KiB) ([format](nxdb-research-cache.md)) |
 | `research-hits.bin` (optional) | NXDB-38b: counted research lookups since the last fold (40-byte records) ([format](nxdb-research-cache.md)) |
-| `imports.nxdbp` (optional) | NXDB-38b: finished document imports by key, so an unchanged file is not converted again ([format](nxdb-store-edits.md#importsnxdbp-nxdb-imports-v1-nxdb-38b)) |
+| `imports.nxdbp` (optional) | NXDB-38b: finished document imports by key, so an unchanged file is not converted again, also one that was cut at 1,024 parts ([format](nxdb-store-edits.md#importsnxdbp-nxdb-imports-v1-nxdb-38b)) |
 
 Only files named `p` + 6 digits + `.nxdbp` directly in `parts/` are considered; anything else is ignored. With a v2
 router:

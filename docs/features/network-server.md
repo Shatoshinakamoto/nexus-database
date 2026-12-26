@@ -95,7 +95,8 @@ one (2.0-beta before 2.0). Versions are free text, so no rule is always right.
 `NXDB_PULL_TOKEN`) copies a primary's commons into another store, verifying every pack as if it were published there
 (`serve_packs::pull`); a replica can be stricter (`NEXUS_REQUIRE_PQ=1` skips Ed25519-only packs, counted as
 `refused`). A pack that an older primary stored and that fails a rule added since (the content rules of 2026-12-22,
-for example) is counted as `refused` too. Votes are not copied (they are stored without signatures).
+for example) is counted as `refused` too. When `refused` is over 0 the command ends with exit 1 after its report, also in a
+replica that is stricter on purpose: a script that keeps such a replica reads the number. Votes are not copied (they are stored without signatures).
 
 ### Receipt-log witness and revocation mirror (EMB-46 / EMB-47)
 

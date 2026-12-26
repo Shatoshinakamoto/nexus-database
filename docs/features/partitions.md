@@ -91,6 +91,7 @@ files: [files/nxdb-partition-signature.md](../files/nxdb-partition-signature.md)
 | Signing time more than 5 minutes ahead refused | back-dating tricks with far-future times | NIST AU-8 |
 | Key file `nxdb-signing.key`: PKCS#8, created with `create_new`, mode 0600 (Unix) or owner-only ACL (Windows); a key folder made here is 0700; symlinks, files over 4 KiB, keys owned by another account and (Unix) keys that others can read or change refused (`key_not_private`), asked of the open file; the private key is never printed | key theft or key swap by another local account | CWE-59, CWE-276, CWE-367, CWE-522, CWE-732, NIST SC-12 |
 | `nxdb sign` reads and checks the whole file before it signs; a damaged one gets no signature (`damaged_partition`) | your signature vouching for content that is already broken | CWE-354, NIST SI-7 |
+| `nxdb verify`, `sign` and every check of a whole file also look at the bytes that belong to no segment: they must be zero | data that someone put between or behind the segments and that no hash covers (added zeros are not reported) | CWE-354, NIST SI-7 |
 | `nxdb verify` without `--sig` says `signature_checked: false` and what was not checked; trust options without `--sig` are refused | an `ok` about the bytes read as proof of who made them | CWE-347 |
 
 Compressed segments (CWE-409, NIST SI-7): the stored frame's SHA-256 is checked before the decoder sees it; the
@@ -179,6 +180,7 @@ library built by `cc`). OSV and cargo-audit on 2026-12-21: no advisories.
 | `manifest needs N bytes; reserve more` | many segments or small chunks | use bigger chunks (`--chunk-kb`) |
 | `integrity check failed: segment chunk K does not match its hash` | the file changed on disk or in transit | fetch or copy the partition again |
 | `gguf: only versions 2 and 3 are supported` | very old GGUF | re-convert with a current llama.cpp `convert_hf_to_gguf.py` |
+| `byte N of the file belongs to no segment and is not empty: something was added to the file` | bytes were written behind or between the segments. What nxdb reads from the file is still right | fetch or copy the partition again, or make it again from its source |
 | `exported bytes do not match the source SHA-256` | partition damaged or edited | run `nxdb verify`, then re-import from the original |
 | `signature check failed: untrusted_key` | the signer's public key is not in `--trust` / `--trust-file` | get the publisher's key from a trusted channel and add it |
 | `signature check failed: bad_signature` | the signature file was edited (label, time, root, key) or belongs to another key | fetch the `.sig` again from the publisher |

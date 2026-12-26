@@ -9,7 +9,7 @@ error, a refused `move`, an `apply` that could move nothing, or a `verify` that 
 | Sub | Options | What it does |
 |---|---|---|
 | `init` | `--warm DIR --archive DIR` + policy flags | create `tiers.nxdbt` with a random tag; folders created, canonical, not links. Each tier folder gets a note that names this store as its owner |
-| `claim` | | make this store the owner of its tier folders. Needed once after the store was moved, for tiers that a program from before 2026-12-22 made, and when a drive is gone for good (missing folders are made again, empty). Refused in a copy while the original is still there |
+| `claim` | | make this store the owner of its tier folders. Needed once after the store was moved, and then before any other command of the tiers, because only the owner removes older copies; also for tiers that a program from before 2026-12-22 made, and when a drive is gone for good (missing folders are made again, empty). Refused in a copy while the original is still there. `unlisted_warm` (only when there are any) names older copies in the warm folder that the store does not use; the next `apply` deletes each one whose partition is in `parts/` |
 | `policy` | policy flags | change the policy (only the flags given) |
 | `status` | | tiers, bytes per tier, seals; `uses_counted` says which programs count uses; `warm_folder` and `archive_folder` say whose files lie there: `own`, `unclaimed`, `not connected` or `belongs to PATH` |
 | `plan` | | the moves `apply` would make (dry run), with `uses_counted`: a partition that only an uncounted program reads looks unused ([which readers count](../features/tiers.md#which-readers-count)) |
@@ -18,7 +18,7 @@ error, a refused `move`, an `apply` that could move nothing, or a `verify` that 
 | `detach` | `<aNNNNNN.nxar> --to DIR` | move an archive to offline media; also the first step to get rid of an archive ([forgetting a document](../features/tiers.md#forgetting-a-document)). `only_here` is the number of partitions that are in this archive and nowhere else; while it is not 0, keep the file |
 | `deleted` | `<aNNNNNN.nxar>` | say that you deleted a detached archive file, so that forgets stop naming it. Deletes nothing itself. Refused while the archive is attached or holds the only copy of a partition |
 | `attach` | `<archive-file> [--wear-ledger FILE]` | bring an archive back; every byte checked first |
-| `verify` | | check warm copies and every archive and the seal chain; exit 1 when `errors` is not empty; `outdated_warm` (only when there are any) names partitions whose warm copy is older than the hot one, which is not an error |
+| `verify` | | check warm copies and every archive and the seal chain; exit 1 when `errors` is not empty; `outdated_warm` (only when there are any) names partitions whose warm copy is older than the hot one, and `unlisted_warm` files in the warm folder that the store does not use. Both are no error, but they can hold text that was forgotten since: `apply` removes them |
 
 Policy flags (u64): `--warm-after N` (queries without a use before hot goes warm; default 2,000; 0 never),
 `--archive-after N` (20,000; 0 never), `--promote-uses N` (3), `--hot-max-bytes N` (0 = no cap).
@@ -32,6 +32,6 @@ delete the files: do not paste the report where the folder names are private.
 | Message | Meaning and what to do |
 |---|---|
 | `the store has no tiers: run ...` | every sub-command except `init` needs tiers; run the `init` line that the message shows |
-| `N of M moves were refused (see "refused" above)` | the report names the reason for each: the wear budget of the day, a folder that is not connected, or one that belongs to another store |
+| `N of M moves were refused (see "refused" above)` | the report names the reason for each: the wear budget of the day (with the size of the move), a folder that is not connected, or one that belongs to another store |
 | `N problems were found (see "errors" above)` | `verify` found a damaged or missing copy or a broken seal chain; restore the file from a copy and run it again |
 | `this use is missing in the counts of the tiers: ...` | a warning of the asking command: its answer stands, but another program was editing the store or the folder cannot be written |

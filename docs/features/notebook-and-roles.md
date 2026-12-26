@@ -128,8 +128,9 @@ No new crates and no lockfile change (serde, serde_json and sha2 were already pi
 - `prompt` and `check` must come from the same build. The shown part of a long passage is in the digest, so a
   digest from a build before 2026-12-22 no longer matches for a store with passages over 1,000 characters
   (`sources_changed`): run `prompt` again.
-- Word forms follow a few English rules (`-s`, `-ing`, `-ed`, `-er`): "written" does not find "write", and other languages
-  have no forms at all.
+- To find a passage, words are also tried in their other English forms (`-s`, `-ing`, `-ed`, `-er`): "importer" finds
+  "import", but "written" does not find "write", and other languages have no forms at all. A citation needs the words of the
+  passage themselves: "the import read the rosters" gets no source from "the importer reads the roster".
 - The three NXDB rules of the shown part rest on four development question sets and unit tests; no question set
   was written only for them, and no model was in the measurement.
 - A citation is checked against the shown part, not the whole passage. A true sentence about a part that was not
@@ -149,8 +150,10 @@ No new crates and no lockfile change (serde, serde_json and sha2 were already pi
 - "1,800" and "1.800" are different numbers (a comma before three digits groups thousands, a point is a decimal sign). So
   "1.500" in a German text is 1.5 here, and "1500" gets no source from it. A space groups thousands only after one or two
   digits: "2 500 mg" is 2,500 mg, while "300 000" are two numbers.
-- Numbers in words are read in the passage only, in English, and only when they are one word with at most one scale word
-  ("twenty-five", "two hundred"). "Two hundred and fifty", "two thirds" and "three and a half" are not read as numbers.
+- Numbers in words are read in English, and only when they are one word with at most one scale word ("twenty-five", "two
+  hundred"). "Two hundred and fifty", "two thirds" and "three and a half" are not read as numbers. In the passage they are
+  read everywhere. In the answer they are read only behind "every" or "per": "every five hours" gets no source from "every 4
+  hours", but "nine bar" is not compared with "8 bar" (see above). Digits in an answer are always compared.
 - "5 days" gets no source from "5 business days", because five business days are a week. "Pounds" are read as a weight and as
   money, whatever the passage means.
 - True sentences that stay without a source because the value is written in a rare way: "- 20 °C" (a space after the minus

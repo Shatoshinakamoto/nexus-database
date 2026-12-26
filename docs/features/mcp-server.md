@@ -168,7 +168,8 @@ writers add to one hash chain, one at a time. A call waits up to 5 seconds for a
 `body_busy`. (Until 2026-12-26 the server kept the lock until it ended, so an approval meant stopping the agent.) Taking
 turns costs about 0.1 ms for a reading call and 0.2 to 0.3 ms for a writing one (release build in the cloud, 1,500 tasks:
 `task_add` 0.55 to 0.8 ms, `atlas_stats` 0.3 to 0.4 ms at the median).
-The code root is indexed at start (as embodb does), into memory or into `--code-index FILE`.
+The code root is indexed at start (as embodb does), into memory or into `--code-index FILE`. The server does not start when
+FILE is there already and is no code index.
 
 ### Store tools (NXDB-58.4b, 2026-12-19)
 
@@ -306,7 +307,7 @@ see [mcp-conformance-client](../commands/mcp-conformance-client.md). OSV check 2
 
 | Symptom | Cause and fix |
 |---|---|
-| Client says the server closed at start | A `--store` folder failed to open (missing, not an `nxdb-store-v1` folder, or a chunk failed its hash). Run `nxdb store query <dir> test` to see the error |
+| Client says the server closed at start | A `--store` folder failed to open (missing, not an `nxdb-store-v1` folder, or a chunk failed its hash). The last line on stderr names the store: `--store NAME=DIR: no nxdb store there: ...` |
 | `bad_arguments` | An argument is missing, unknown, out of range or too long; compare with `tools/list` |
 | `bad_file_name` / `outside_folder` | Absolute path, `..`, a disallowed character or a wrong extension; `outside_folder` when a symlink leads out of the folder |
 | `no_partition_folder` | Start the server with `--partitions DIR` |

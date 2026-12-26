@@ -4,13 +4,17 @@
 - **Type:** patch and hardening
 - **CVE / CWE / advisory:** no CVE requested. CWE-354 and CWE-345 (journal records, bridge digest), CWE-359 (names from other
   machines), CWE-862 (an approval copied with a body), CWE-190 (a length that wraps), CWE-770 (overlapping records),
-  CWE-345 with NIST SC-12 (vault key of another body)
+  CWE-345 with NIST SC-12 (vault key of another body), CWE-212 and CWE-459 (a forgotten text in an older copy), CWE-73 (a
+  file of the user overwritten), CWE-354 (bytes that no hash covers), CWE-400 (a budget used up by refused requests),
+  CWE-754 (a part left out without a word)
 - **Severity:** not scored; not listed in KEV (own code, no CVE)
 - **Affected:** `crates/nxdb/src/` `store_journal.rs`, `words.rs`, `families.rs`, `knowledge.rs`, `body.rs`, `body_atlas.rs`,
   `body_fork.rs`, `body_vault.rs`, `body_pack.rs`, `serve_packs.rs`, `serve.rs`, `snapshot.rs`, `snapshot_server.rs`, `catdb_bridge.rs`,
-  `engram_nvme_table.rs`, `lineage.rs`, `Cargo.toml`. In the pre-releases v0.1.0-alpha.1 to alpha.5: the edit journal, the longest word, the
-  fractions, the bridge file, and the blocks over 1 MiB (alpha.5 also has the engram table). Vault, packs, fork,
-  labels and snapshots were never in a release
+  `engram_nvme_table.rs`, `lineage.rs`, `store_tiers.rs`, `body_code.rs`, `partition.rs`, `wear.rs`, `adaptive_io_and_guards.rs`,
+  `store_import.rs`, `bin/nxdb.rs`, `Cargo.toml`. In the pre-releases v0.1.0-alpha.1 to alpha.5: the edit journal, the longest word, the
+  fractions, the bridge file, the blocks over 1 MiB, the code index over a file of the user, the bytes outside the segments, the
+  wear ledger and the guard without a word (alpha.5 also has the engram table). Vault, packs, fork, labels, snapshots and
+  store tiers were never in a release
 - **What changed:**
   - A journal record whose mark or length was changed is damage, not the end of the file. Only the traces of an interrupted
     append (the file ends early, or a 512-byte sector was never written) count as one.
@@ -22,13 +26,23 @@
   - The longest word has a length of its own in the word index. A wrong path no longer becomes a new, empty server folder.
   - The digest of a bridge file covers every field with its length. Overlapping records of an engram table are refused, so a
     small file cannot ask for much memory.
+  - A store that was moved keeps its record of the copies on the warm drive until it owns that folder. Copies that no record
+    names are listed and removed, but only when the current file of the same partition is whole and in its place.
+  - A code index is written only over a free path, an empty file or an earlier code index.
+  - A check of a whole partition also covers the bytes outside its segments: they must be zero.
+  - A command that ends with an error is charged to the wear budget with what it had written, not with what it had planned.
+  - A topic guard that is on needs a word. Refused packs of a replica, and files that `compose --render` could not read, are
+    reported.
 - **Why it is secure now:** a changed byte of a committed record is either refused or named when it is used (NIST SI-7); a test
   changes every byte of a journal in three ways. Names, keys and approvals fail closed (NIST AC-3, AC-6, SC-12; OWASP LLM06).
   Waiting for a busy server and reading its errors have fixed limits (CWE-400, CWE-835).
 - **Accepted risk:** a label check reads English words only. The P2P-AI gateway's commons checks the skills of a pack, not its map;
   readers leave such steps out. Labels from before the last `body trim` of an older nxdb have no origin any more and are not
   shared. The digests of bridge files and engram tables have no key: they find damage, not a person who changes both.
-  A pack stored before this version stays in the commons.
+  A pack stored before this version stays in the commons. The hash chain of `edits-log.jsonl` has no key: a person who can
+  write to the store folder can write the log anew, and only a copy kept elsewhere shows it (NIST AU-9 (2)); the pages
+  now say so. Zeros added to a partition file are not reported. A program that is killed stays charged with its
+  planned bytes.
 - **Dependencies:** no new package. `serde_json` 1.0.157 is built with its own feature `float_roundtrip`. @AUDIT@
 - **Verification:** @VERIFY@
 
