@@ -100,6 +100,7 @@ const COMMANDS: &[Command] = &[
     ),
     c("lineage export", 2, 2, "--source=*"),
     c("lineage show", 1, 1, "--source=*"),
+    c("lineage evidence", 1, 1, "--file= --subject="),
     c("lineage kinship", 2, 2, ""),
     c("model import", 2, 2, "--wear-ledger= --enforce-wear"),
     c("model export", 2, 2, "--wear-ledger= --enforce-wear"),

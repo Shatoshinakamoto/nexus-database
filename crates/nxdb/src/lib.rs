@@ -156,6 +156,8 @@ pub mod lookup;
 /// NXDB-45: per-partition family / modality / executor / layer-kind records, executor picking, multi-model bundles.
 pub mod hetero;
 pub mod lineage;
+/// NXDB-73: `nexus-bench evidence` lines beside a merged or grown model, and fair comparisons.
+pub mod lineage_evidence;
 pub mod mcp;
 /// NXDB-58.4: the embodied body's MCP tools (atlas, ledger, code graph; nexus-embodb names).
 pub mod mcp_body;

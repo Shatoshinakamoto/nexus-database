@@ -20,8 +20,13 @@
 //          merging identical parts is exact); otherwise result = round_to_type(round_to_f32(sum_i w_i * x_i)) with
 //          the sum taken in f64 in source order and round-to-nearest-even at each rounding; a non-finite result is
 //          an error.
+//          A merge can also be kept as a recipe (NXDB-83): only `lineage.nxdbp`, with the root and the SHA-256 the
+//          merged model will have. Both are computed by streaming the blend through the hash, so no tensor touches the
+//          disk; `materialize_recipe` builds the model from the same sources and must reach the same root.
+//          Results measured on the output or its sources are kept in the record (NXDB-73, lineage_evidence.rs).
 // Inputs:  source model folders (UNTRUSTED partitions, opened with `Model::open`: strict schema, every chunk read is
-//          verified), growth caps (growth_caps.rs), operator-chosen destination, weights and layer ranges.
+//          verified), recipes from elsewhere (UNTRUSTED), growth caps (growth_caps.rs), benchmark evidence,
+//          operator-chosen destination, weights and layer ranges.
 // Outputs: a new model folder (never overwrites) plus a JSON report of numbers (bytes written, shared, full copy).
 //          The model opens with `open_composed(dest, sources)`, which re-checks the lineage record.
 // Security controls:
@@ -41,14 +46,15 @@
 // =============================================================================
 
 use crate::growth_caps::{free_disk_bytes, GrowthCaps, Planned};
+use crate::lineage_evidence::{self as evidence, sha_ok, subject_source, EvidenceLine, ResultComparison, ResultRec};
 use crate::model::{
     check_schema, layer_part, segment_names, split_block, valid_part, write_schema_partition, Kv, Model, Schema,
-    TensorRec, MODEL_FILE,
+    TensorRec, TensorSource, MODEL_FILE,
 };
 use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Format name of a lineage record.
@@ -56,6 +62,11 @@ pub const LINEAGE_FORMAT: &str = "nxdb-lineage-v1";
 /// File of the lineage record inside a composed model folder.
 pub const LINEAGE_FILE: &str = "lineage.nxdbp";
 const LINEAGE_SEGMENT: &str = "lineage/json";
+/// Benchmark results and the output file's SHA-256 have a segment and an attribute of their own: programs that do not
+/// know them still open the model.
+const RESULTS_SEGMENT: &str = "results/json";
+const OUTPUT_SHA_ATTR: &str = "output_sha256";
+const MAX_RESULTS_JSON: u64 = 2 << 20;
 const MAX_LINEAGE_JSON: u64 = 16 << 20;
 const MAX_SOURCES: usize = 8;
 const MAX_SHARED: usize = 200_000;
@@ -119,14 +130,18 @@ pub struct DepthSeg {
 /// Maximum number of evidence records stored on one lineage record (CWE-400).
 pub const MAX_EVIDENCE_RECORDS: usize = 256;
 
-/// NXDB-73 / NXDB-78: Evidence record attached to an output model or one of its sources.
+/// NXDB-73 / NXDB-78: a count of passed items for the output or one source, written by a check of this machine (the
+/// engine's merge probe). Benchmark results have a record of their own, [`ResultRec`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EvidenceRec {
     pub kind: String,
+    /// `output` or `source:<number>`.
     pub subject: String,
+    /// SHA-256 of whatever the check wrote down.
     pub record_sha256: String,
     pub signer: String,
+    /// The name must say everything that has to be equal for a fair comparison, apart from the number of items.
     pub benchmark: String,
     pub score: u32,
     pub items: u32,
@@ -134,7 +149,7 @@ pub struct EvidenceRec {
     pub distillation_id: Option<String>,
 }
 
-/// Side-by-side comparison of output vs best source per benchmark (NXDB-73).
+/// The output beside its best source on one benchmark with the same number of items (NXDB-73).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BenchmarkComparison {
     pub benchmark: String,
@@ -145,10 +160,12 @@ pub struct BenchmarkComparison {
     pub regressed_below_best_source: bool,
 }
 
+/// All comparisons a lineage record allows; `regressed_below_best_source` when any of them went down.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EvidenceComparison {
     pub regressed_below_best_source: bool,
     pub benchmarks: Vec<BenchmarkComparison>,
+    pub results: Vec<ResultComparison>,
 }
 
 /// Report returned by `nxdb lineage kinship A B` (NXDB-84).
@@ -187,52 +204,53 @@ pub struct Lineage {
     /// NXDB-73 / NXDB-78: Bounded evidence records (benchmarks, host cards, distillation IDs) for output and sources.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<EvidenceRec>,
-    /// NXDB-83: True when this folder is a recipe-only package (blended tensor partitions omitted until materialized).
+    /// NXDB-83: this folder is a recipe: the model itself is not here until [`materialize_recipe`] builds it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recipe_only: bool,
+    /// NXDB-73: benchmark results of the output and its sources (kept beside this record, not in its JSON).
+    #[serde(skip)]
+    pub results: Vec<ResultRec>,
+    /// SHA-256 of the output as a GGUF file (what `lineage export` writes); `None` in records from before 2026-12-26.
+    #[serde(skip)]
+    pub output_sha256: Option<String>,
 }
 
 impl Lineage {
-    /// Compares output evidence scores against the best source score per benchmark (NXDB-73).
+    /// Sets the output beside its best source, benchmark by benchmark (NXDB-73).
+    ///
+    /// Accuracy (CWE-682): only what was measured the same way is compared: an [`EvidenceRec`] with one of the same
+    /// benchmark and number of items, a [`ResultRec`] with one of the same benchmark, version and settings. Anything
+    /// else gets a row of its own, with the other side empty.
     pub fn evaluate_evidence(&self) -> EvidenceComparison {
-        type ScorePair = Option<(u32, u32)>;
-        let mut by_bench: BTreeMap<String, (ScorePair, ScorePair)> = BTreeMap::new();
-        for ev in &self.evidence {
-            let entry = by_bench.entry(ev.benchmark.clone()).or_insert((None, None));
-            if ev.subject == "output" {
-                entry.0 = Some((ev.score, ev.items));
-            } else if ev.subject.starts_with("source:") {
-                let replace = match entry.1 {
-                    None => true,
-                    Some((best_s, _)) => ev.score > best_s,
-                };
-                if replace {
-                    entry.1 = Some((ev.score, ev.items));
-                }
-            }
+        let mut rows: BTreeMap<(&str, u32), (Option<u32>, Option<u32>)> = BTreeMap::new();
+        for e in &self.evidence {
+            let row = rows.entry((&e.benchmark, e.items)).or_default();
+            let side = if e.subject == "output" { &mut row.0 } else { &mut row.1 };
+            *side = (*side).max(Some(e.score));
         }
-        let mut regressed_any = false;
-        let benchmarks = by_bench
+        let benchmarks: Vec<BenchmarkComparison> = rows
             .into_iter()
-            .map(|(benchmark, (out, src))| {
-                let regressed = matches!((out, src), (Some((os, _)), Some((ss, _))) if os < ss);
-                if regressed {
-                    regressed_any = true;
-                }
-                BenchmarkComparison {
-                    benchmark,
-                    output_score: out.map(|x| x.0),
-                    output_items: out.map(|x| x.1),
-                    best_source_score: src.map(|x| x.0),
-                    best_source_items: src.map(|x| x.1),
-                    regressed_below_best_source: regressed,
-                }
+            .map(|((benchmark, items), (out, best))| BenchmarkComparison {
+                benchmark: benchmark.into(),
+                output_score: out,
+                output_items: out.map(|_| items),
+                best_source_score: best,
+                best_source_items: best.map(|_| items),
+                regressed_below_best_source: out.zip(best).is_some_and(|(o, b)| o < b),
             })
             .collect();
+        let results = evidence::compare(&self.results);
         EvidenceComparison {
-            regressed_below_best_source: regressed_any,
+            regressed_below_best_source: benchmarks.iter().any(|b| b.regressed_below_best_source)
+                || results.iter().any(|r| r.regressed_below_best_source),
             benchmarks,
+            results,
         }
+    }
+
+    /// The SHA-256 of each source's model file, in lineage order.
+    fn source_files(&self) -> Vec<&str> {
+        self.sources.iter().map(|s| s.source_sha256.as_str()).collect()
     }
 }
 
@@ -244,7 +262,7 @@ pub struct MergeOptions {
     /// merges, rope, norms, heads) must still be equal. Off by default. Real same-parent pairs need it: Qwen2.5 0.5B
     /// Instruct and Qwen2.5 Coder 0.5B Instruct differ only in their chat template and context length.
     pub soft_metadata: bool,
-    /// NXDB-83: Write only the recipe (`lineage.nxdbp` + `output_model_root`) without writing blended tensor partitions.
+    /// NXDB-83: write only the recipe (`lineage.nxdbp`). The blend is streamed through the hash, not to the disk.
     pub recipe_only: bool,
 }
 
@@ -423,6 +441,21 @@ struct BlendReader<'a> {
     at: usize,
 }
 
+impl<'a> BlendReader<'a> {
+    fn new(readers: &'a mut [PartitionReader], name: String, ty: u32, weights: &'a [f64], len: u64) -> Self {
+        BlendReader {
+            readers,
+            name,
+            ty,
+            weights,
+            len,
+            pos: 0,
+            buf: Vec::new(),
+            at: 0,
+        }
+    }
+}
+
 impl Read for BlendReader<'_> {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
         if self.at == self.buf.len() {
@@ -590,30 +623,33 @@ pub fn kinship_folders(a: &Path, b: &Path) -> Result<KinshipFolderReport, String
     })
 }
 
-/// Validates bounded evidence records before attaching them to a lineage record (NXDB-73, NXDB-78).
-pub fn validate_evidence(records: &[EvidenceRec]) -> Result<(), String> {
+/// Checks evidence records for a model with `sources` sources (NXDB-73, NXDB-78), before they are attached and again
+/// whenever they are read.
+///
+/// SECURITY: names are printable ASCII without spaces and bounded (CWE-20, CWE-117: they are printed as they are).
+///
+/// # Errors
+/// The first field that is out of its range, in words; `bad_evidence_subject`.
+pub fn validate_evidence(records: &[EvidenceRec], sources: usize) -> Result<(), String> {
+    let word = |s: &str, max: usize| (1..=max).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_graphic());
     if records.len() > MAX_EVIDENCE_RECORDS {
         return Err(format!("too many evidence records (max {MAX_EVIDENCE_RECORDS})"));
     }
     for r in records {
-        if r.kind.trim().is_empty() || r.kind.len() > 64 {
-            return Err("invalid evidence kind".into());
-        }
-        if r.subject != "output" && !r.subject.starts_with("source:") {
-            return Err("evidence subject must be 'output' or 'source:<idx>'".into());
-        }
-        if r.record_sha256.len() != 64 || !r.record_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("evidence record_sha256 must be 64 hex chars".into());
-        }
-        if r.benchmark.trim().is_empty() || r.benchmark.len() > 128 {
-            return Err("invalid evidence benchmark".into());
-        }
-        if r.score > r.items {
-            return Err("evidence score cannot exceed items".into());
-        }
-        if let Some(d) = r.distillation_id.as_deref() {
-            if d.trim().is_empty() || d.len() > 128 {
-                return Err("invalid distillation_id".into());
+        subject_source(&r.subject, sources)?;
+        for (field, ok) in [
+            ("kind", word(&r.kind, 64)),
+            ("signer", word(&r.signer, 128)),
+            ("benchmark", word(&r.benchmark, 128)),
+            ("record_sha256", sha_ok(&r.record_sha256)),
+            ("score (above items)", r.score <= r.items),
+            (
+                "distillation_id",
+                r.distillation_id.as_deref().is_none_or(|d| word(d, 128)),
+            ),
+        ] {
+            if !ok {
+                return Err(format!("evidence refused: {field}"));
             }
         }
     }
@@ -689,13 +725,15 @@ fn check_caps(lim: &Limits, dest: &Path, parameters: u64, new_bytes: u64) -> Res
 }
 
 /// Fills in the layout-dependent fields of a composed schema (header length, data start, padding, size, hash) by
-/// measuring the model it describes, and writes `model.nxdbp`. Returns its root.
+/// measuring the model it describes, and writes `model.nxdbp`. `blend` gives the tensors that are not stored. Returns
+/// the root and the SHA-256 of the model as a GGUF file.
 fn finish_model(
     dest: &Path,
     mut schema: Schema,
     metadata: &[Kv],
     refs: &BTreeMap<String, PathBuf>,
-) -> Result<String, String> {
+    blend: Option<&TensorSource<'_>>,
+) -> Result<(String, String), String> {
     let align = schema.source.alignment;
     // Offsets (relative to the data area) and padding between tensors: zero bytes, aligned.
     let mut at = 0u64;
@@ -722,37 +760,50 @@ fn finish_model(
     check_schema(&schema)?;
     // Hash of the GGUF these records rebuild (streams every partition once; reads, writes nothing).
     let probe = Model::from_parts(dest, schema.clone(), metadata.to_vec(), pad.clone(), refs.clone());
-    let (bytes, sha) = probe.stream_hash()?;
+    let (bytes, sha) = probe.stream_hash(blend)?;
     if bytes != schema.source.bytes {
         return Err("composed model size does not match its layout".into());
     }
-    schema.source.sha256 = sha;
-    write_schema_partition(dest, metadata, &schema, &pad)
+    schema.source.sha256 = sha.clone();
+    Ok((write_schema_partition(dest, metadata, &schema, &pad)?, sha))
 }
 
 fn write_lineage(dest: &Path, l: &Lineage) -> Result<(), String> {
     let json = serde_json::to_vec(l).map_err(|e| e.to_string())?;
+    let results = serde_json::to_vec(&l.results).map_err(|e| e.to_string())?;
     let mut w =
         PartitionWriter::create_replacing(&dest.join(LINEAGE_FILE), 64 << 10, 65_536).map_err(|e| e.to_string())?;
     w.set_attr("lineage_format", LINEAGE_FORMAT);
-    w.add_segment(
-        LINEAGE_SEGMENT,
-        SegmentKind::Meta,
-        BTreeMap::new(),
-        &mut &json[..],
-        json.len() as u64,
-    )
-    .map_err(|e| e.to_string())?;
+    if let Some(sha) = &l.output_sha256 {
+        w.set_attr(OUTPUT_SHA_ATTR, sha);
+    }
+    let mut add = |name: &str, bytes: &[u8]| {
+        w.add_segment(
+            name,
+            SegmentKind::Meta,
+            BTreeMap::new(),
+            &mut &bytes[..],
+            bytes.len() as u64,
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    };
+    add(LINEAGE_SEGMENT, &json)?;
+    if !l.results.is_empty() {
+        add(RESULTS_SEGMENT, &results)?;
+    }
     w.finish().map_err(|e| e.to_string())?;
     Ok(())
 }
 
-/// Validates and attaches evidence records onto an existing composed model's `lineage.nxdbp`,
-/// updating matching `(kind, subject, benchmark)` entries or appending within `MAX_EVIDENCE_RECORDS`
-/// (`NXDB-73` / `NXDB-96`).
+/// Attaches evidence records to a composed model's `lineage.nxdbp` (NXDB-73, NXDB-96); one with the same kind, subject
+/// and benchmark is replaced. Returns all records the model then has.
+///
+/// # Errors
+/// [`validate_evidence`]; a record that cannot be read or written. The old record stays whole on any error.
 pub fn attach_evidence(dest: &Path, new_records: &[EvidenceRec]) -> Result<Vec<EvidenceRec>, String> {
-    validate_evidence(new_records)?;
     let mut l = read_lineage(dest)?;
+    validate_evidence(new_records, l.sources.len())?;
     for rec in new_records {
         if let Some(existing) = l
             .evidence
@@ -764,9 +815,45 @@ pub fn attach_evidence(dest: &Path, new_records: &[EvidenceRec]) -> Result<Vec<E
             l.evidence.push(rec.clone());
         }
     }
-    validate_evidence(&l.evidence)?;
+    validate_evidence(&l.evidence, l.sources.len())?;
     write_lineage(dest, &l)?;
     Ok(l.evidence)
+}
+
+/// Attaches the lines of `nexus-bench evidence` to a composed model or a recipe (NXDB-73): all of them or none. A line
+/// that names a model file by SHA-256 goes to the output or the source with that file; for a line without one,
+/// `subject` (`output` or `source:<number>`) says which model it is about. Per subject and way of measuring, the newest
+/// result is kept. Returns the updated record and how many results were taken.
+///
+/// # Errors
+/// `line N: <code>` with the codes of [`EvidenceLine::parse`], `evidence_other_model`, `evidence_needs_subject` or
+/// `bad_evidence_subject`; `no_evidence`; `too_many_results`; a record that cannot be read or written.
+///
+/// # Security
+/// The lines are untrusted text and not signed: see the header of lineage_evidence.rs.
+pub fn attach_results(dest: &Path, lines: &str, subject: Option<&str>) -> Result<(Lineage, usize), String> {
+    let mut l = read_lineage(dest)?;
+    let mut new = Vec::new();
+    for (i, line) in lines.lines().enumerate().filter(|(_, x)| !x.is_empty()) {
+        // SECURITY (CWE-400): bounded before the line is parsed.
+        if new.len() >= evidence::MAX_RESULTS {
+            return Err("too_many_results".into());
+        }
+        let files = (l.output_sha256.as_deref(), &l.source_files()[..]);
+        let rec = EvidenceLine::parse(line.as_bytes())
+            .map_err(String::from)
+            .and_then(|e| evidence::assign(e, subject, files))
+            .map_err(|e| format!("line {}: {e}", i + 1))?;
+        new.push(rec);
+    }
+    if new.is_empty() {
+        return Err("no_evidence".into());
+    }
+    let taken = evidence::merge_in(&mut l.results, new)?;
+    if taken > 0 {
+        write_lineage(dest, &l)?;
+    }
+    Ok((l, taken))
 }
 
 fn report(dest: &Path, l: &Lineage, m: &Model, shared_bytes: u64) -> Result<BuildReport, String> {
@@ -957,7 +1044,7 @@ pub fn grow_depth(sources: &[&Path], segs: &[DepthSeg], dest: &Path, lim: &Limit
         if n_new > 0 {
             std::fs::create_dir(dest.join("layers")).map_err(|_| "cannot create layers/")?;
         }
-        let root = finish_model(dest, schema, &metadata, &refs)?;
+        let (root, sha) = finish_model(dest, schema, &metadata, &refs, None)?;
         let l = Lineage {
             format: LINEAGE_FORMAT.into(),
             method: Method::GrowDepth,
@@ -972,6 +1059,8 @@ pub fn grow_depth(sources: &[&Path], segs: &[DepthSeg], dest: &Path, lim: &Limit
             metadata_from_first: Vec::new(),
             evidence: Vec::new(),
             recipe_only: false,
+            results: Vec::new(),
+            output_sha256: Some(sha),
         };
         write_lineage(dest, &l)?;
         let m = open_composed(dest, sources)?.0;
@@ -998,7 +1087,8 @@ pub fn merge_linear(sources: &[&Path], weights: &[f64], dest: &Path, lim: &Limit
 }
 
 /// [`merge_linear`] with options: `soft_metadata` lets same-parent sources differ in chat template and context
-/// length (source 0's values are kept, and the differing keys are recorded in the lineage).
+/// length (source 0's values are kept, and the differing keys are recorded in the lineage); `recipe_only` writes the
+/// lineage record alone, for [`materialize_recipe`].
 ///
 /// # Errors
 /// As [`merge_linear`]; with `soft_metadata`, a differing key outside the allow-list names the key.
@@ -1012,15 +1102,37 @@ pub fn merge_linear_with(
     lim: &Limits,
     opts: &MergeOptions,
 ) -> Result<BuildReport, String> {
-    let ms = open_sources(sources)?;
-    if ms.len() < 2 || weights.len() != ms.len() {
-        return Err("a merge needs 2 to 8 sources and one weight each".into());
-    }
-    if weights.iter().any(|w| !w.is_finite() || *w <= 0.0) {
+    let total: f64 = weights.iter().sum();
+    let normal: Vec<f64> = weights.iter().map(|x| x / total).collect();
+    // The caller's weights are checked too: two negative ones would normalise to positive ones.
+    if !total.is_finite() || weights.iter().any(|w| !w.is_finite() || *w <= 0.0) {
         return Err("weights must be positive and finite".into());
     }
-    let total: f64 = weights.iter().sum();
-    let w: Vec<f64> = weights.iter().map(|x| x / total).collect();
+    merge_exact(sources, &normal, dest, lim, opts, None)
+}
+
+/// The merge itself. `w` sums to 1 and is used as it is: dividing by the sum a second time can change a weight's last
+/// digit, and with it the merged model. `recipe`: the record this merge must reproduce, whose evidence it takes over.
+fn merge_exact(
+    sources: &[&Path],
+    w: &[f64],
+    dest: &Path,
+    lim: &Limits,
+    opts: &MergeOptions,
+    recipe: Option<&Lineage>,
+) -> Result<BuildReport, String> {
+    let ms = open_sources(sources)?;
+    if let Some(r) = recipe {
+        // SECURITY: the wrong model is refused before anything is computed or written (CWE-345).
+        same_sources(r, &ms)?;
+    }
+    if ms.len() < 2 || w.len() != ms.len() {
+        return Err("a merge needs 2 to 8 sources and one weight each".into());
+    }
+    // SECURITY: a recipe's weights come from a file (CWE-20).
+    if w.iter().any(|x| !x.is_finite() || *x <= 0.0) || (w.iter().sum::<f64>() - 1.0).abs() > 1e-9 {
+        return Err("a recipe's weights must be positive and finite, with a sum of 1".into());
+    }
     let base = &ms[0];
     for m in &ms[1..] {
         let same = m.schema.family == base.schema.family
@@ -1115,74 +1227,53 @@ pub fn merge_linear_with(
             }
         }
     }
-    let new_bytes: u64 = if opts.recipe_only {
-        serde_json::to_vec(&base.metadata).map_or(0, |v| v.len() as u64) + (1 << 20)
-    } else {
-        to_write.iter().map(|p| part_bytes(&base.schema, p)).sum::<u64>()
-            + serde_json::to_vec(&base.metadata).map_or(0, |v| v.len() as u64)
-            + 4096 * (base.schema.tensors.len() as u64 + 16)
-            + (1 << 20)
-    };
+    // Caps before the first byte. A recipe also writes the schema and metadata once (its root is read from them).
+    let records = serde_json::to_vec(&base.metadata).map_or(0, |v| v.len() as u64)
+        + 4096 * (base.schema.tensors.len() as u64 + 16)
+        + (1 << 20);
+    let tensors: u64 = to_write.iter().map(|p| part_bytes(&base.schema, p)).sum();
     let parameters = parameters_of(&base.schema.tensors);
-    check_caps(lim, dest, parameters, new_bytes)?;
+    check_caps(
+        lim,
+        dest,
+        parameters,
+        records + if opts.recipe_only { 0 } else { tensors },
+    )?;
+    let blend = Blend {
+        ms: &ms,
+        parts: &to_write,
+        weights: w,
+    };
     in_new_folder(dest, || {
-        if base.schema.layers > 0 {
-            std::fs::create_dir(dest.join("layers")).map_err(|_| "cannot create layers/")?;
-        }
-        if opts.recipe_only {
-            // Compute the deterministic output_model_root by materializing into a temporary folder,
-            // verify it, and record only the recipe (`lineage.nxdbp`) without keeping tensor bytes.
-            let stage = dest.join(".recipe-stage");
-            std::fs::create_dir_all(&stage).map_err(|_| "cannot create recipe stage")?;
+        let (root, sha) = if opts.recipe_only {
+            // No tensor is written on the way, and nothing of the model stays.
+            let source = |t: &TensorRec, out: &mut dyn Write| blend.copy(t, out);
+            let ids = finish_model(dest, base.schema.clone(), &base.metadata, &refs, Some(&source))?;
+            std::fs::remove_file(dest.join(MODEL_FILE)).map_err(|_| "cannot remove the schema file")?;
+            ids
+        } else {
             if base.schema.layers > 0 {
-                std::fs::create_dir_all(stage.join("layers")).map_err(|_| "cannot create stage layers")?;
+                std::fs::create_dir(dest.join("layers")).map_err(|_| "cannot create layers/")?;
             }
             for p in &to_write {
-                write_blended_part(&ms, p, &w, &stage)?;
+                write_blended_part(&blend, p, dest)?;
             }
-            let expected_root = finish_model(&stage, base.schema.clone(), &base.metadata, &refs)?;
-            let _ = std::fs::remove_dir_all(&stage);
-            let l = Lineage {
-                format: LINEAGE_FORMAT.into(),
-                method: Method::MergeLinear,
-                sources: ms.iter().map(source_rec).collect(),
-                weights: w.clone(),
-                segments: Vec::new(),
-                kinship: kin,
-                output_model_root: expected_root.clone(),
-                shared,
-                written: Vec::new(),
-                parameters,
-                metadata_from_first: soft.iter().cloned().collect(),
-                evidence: Vec::new(),
-                recipe_only: true,
-            };
-            write_lineage(dest, &l)?;
-            return Ok(BuildReport {
-                method: Method::MergeLinear,
-                layers: base.schema.layers,
-                parameters,
-                bytes_written: std::fs::metadata(dest.join(LINEAGE_FILE)).map(|m| m.len()).unwrap_or(0),
-                tensor_bytes_written: 0,
-                tensor_bytes_total: base.schema.tensors.iter().map(|t| t.bytes).sum(),
-                bytes_shared: shared_bytes,
-                full_copy_bytes: base.schema.source.bytes,
-                shared_parts: l.shared.len(),
-                written_parts: 0,
-                output_root: expected_root,
-            });
+            finish_model(dest, base.schema.clone(), &base.metadata, &refs, None)?
+        };
+        // SECURITY: the recipe's root is the proof that this is the model its evidence is about (NIST SI-7).
+        if recipe.is_some_and(|r| r.output_model_root != root) {
+            return Err("the merged model is not the one the recipe names".into());
         }
-        for p in &to_write {
-            write_blended_part(&ms, p, &w, dest)?;
+        let mut written: Vec<String> = Vec::new();
+        if !opts.recipe_only {
+            written.extend(to_write.iter().map(|p| (*p).to_string()));
+            written.push(MODEL_FILE.into());
         }
-        let root = finish_model(dest, base.schema.clone(), &base.metadata, &refs)?;
-        let mut written: Vec<String> = to_write.iter().map(|p| (*p).to_string()).collect();
-        written.push(MODEL_FILE.into());
         let l = Lineage {
             format: LINEAGE_FORMAT.into(),
             method: Method::MergeLinear,
             sources: ms.iter().map(source_rec).collect(),
-            weights: w.clone(),
+            weights: w.to_vec(),
             segments: Vec::new(),
             kinship: kin,
             output_model_root: root,
@@ -1190,16 +1281,38 @@ pub fn merge_linear_with(
             written,
             parameters,
             metadata_from_first: soft.iter().cloned().collect(),
-            evidence: Vec::new(),
-            recipe_only: false,
+            evidence: recipe.map(|r| r.evidence.clone()).unwrap_or_default(),
+            recipe_only: opts.recipe_only,
+            results: recipe.map(|r| r.results.clone()).unwrap_or_default(),
+            output_sha256: Some(sha),
         };
         write_lineage(dest, &l)?;
+        if opts.recipe_only {
+            return Ok(BuildReport {
+                method: l.method,
+                layers: base.schema.layers,
+                parameters,
+                bytes_written: dir_bytes(dest)?,
+                tensor_bytes_written: 0,
+                tensor_bytes_total: base.schema.tensors.iter().map(|t| t.bytes).sum(),
+                bytes_shared: shared_bytes,
+                full_copy_bytes: base.schema.source.bytes,
+                shared_parts: l.shared.len(),
+                written_parts: 0,
+                output_root: l.output_model_root,
+            });
+        }
         let m = open_composed(dest, sources)?.0;
         report(dest, &l, &m, shared_bytes)
     })
 }
 
-/// NXDB-83: Recomputes a recipe-only merge from local `sources` into `dest` and verifies `output_model_root`.
+/// NXDB-83: builds the model a recipe describes from `sources` (the models it names, in its order) into the new folder
+/// `dest`. The recipe's evidence comes along, because the root proves that it is the same model.
+///
+/// # Errors
+/// A folder that is no merge recipe, other sources than the recipe names (nothing is written then), a result with
+/// another root (the folder is removed), and everything [`merge_linear`] refuses.
 pub fn materialize_recipe(
     recipe_dir: &Path,
     sources: &[&Path],
@@ -1210,32 +1323,57 @@ pub fn materialize_recipe(
     if !l.recipe_only || l.method != Method::MergeLinear {
         return Err("not a recipe-only linear merge".into());
     }
-    let rep = merge_linear_with(
-        sources,
-        &l.weights,
-        dest,
-        lim,
-        &MergeOptions {
-            soft_metadata: !l.metadata_from_first.is_empty(),
-            recipe_only: false,
-        },
-    )?;
-    if rep.output_root != l.output_model_root {
-        let _ = std::fs::remove_dir_all(dest);
-        return Err("materialized output_model_root does not match recipe".into());
+    let opts = MergeOptions {
+        soft_metadata: !l.metadata_from_first.is_empty(),
+        recipe_only: false,
+    };
+    merge_exact(sources, &l.weights, dest, lim, &opts, Some(&l))
+}
+
+/// The tensors of a merge that are stored nowhere yet: they are blended while they are read.
+struct Blend<'a> {
+    ms: &'a [Model],
+    /// The partitions that differ between the sources.
+    parts: &'a [&'a str],
+    weights: &'a [f64],
+}
+
+impl Blend<'_> {
+    /// Partition `part` of every source.
+    fn open(&self, part: &str) -> Result<Vec<PartitionReader>, String> {
+        self.ms.iter().map(|m| m.part(part)).collect()
     }
-    Ok(rep)
+
+    /// A [`TensorSource`]: writes tensor `t` if it is in one of the blended partitions.
+    fn copy(&self, t: &TensorRec, out: &mut dyn Write) -> Result<Option<u64>, String> {
+        if !self.parts.contains(&t.part.as_str()) {
+            return Ok(None);
+        }
+        let mut readers = self.open(&t.part)?;
+        let mut n = 0u64;
+        for name in segment_names(t) {
+            n += if elem_size(t.ggml_type).is_some() {
+                let len = readers[0].segment(&name).ok_or("segment missing")?.length;
+                let mut r = BlendReader::new(&mut readers, name, t.ggml_type, self.weights, len);
+                std::io::copy(&mut r, out).map_err(|e| e.to_string())?
+            } else {
+                // Quantised and identical in every source (checked before the build).
+                readers[0].copy_segment(&name, out).map_err(|e| e.to_string())?
+            };
+        }
+        Ok(Some(n))
+    }
 }
 
 /// Writes one partition of the merged model: every tensor segment blended (or copied when quantised and identical).
-fn write_blended_part(ms: &[Model], part: &str, w: &[f64], dest: &Path) -> Result<(), String> {
-    let base = &ms[0];
+fn write_blended_part(blend: &Blend<'_>, part: &str, dest: &Path) -> Result<(), String> {
+    let base = &blend.ms[0];
     let ts: Vec<&TensorRec> = base.schema.tensors.iter().filter(|t| t.part == part).collect();
     let chunk = if part == "rows.nxdbp" { 64 << 10 } else { 1 << 20 };
     let segs: u64 = ts.iter().map(|t| t.experts.unwrap_or(1)).sum();
     let total: u64 = ts.iter().map(|t| t.bytes).sum();
     let reserve = 65_536 + (total / chunk + segs) * 72 + segs * 512;
-    let mut readers: Vec<PartitionReader> = ms.iter().map(|m| m.part(part)).collect::<Result<_, _>>()?;
+    let mut readers = blend.open(part)?;
     let mut out = PartitionWriter::create(&dest.join(part), chunk, reserve).map_err(|e| e.to_string())?;
     for (k, v) in &readers[0].manifest().attrs.clone() {
         out.set_attr(k, v);
@@ -1244,16 +1382,7 @@ fn write_blended_part(ms: &[Model], part: &str, w: &[f64], dest: &Path) -> Resul
         for name in segment_names(t) {
             let entry = readers[0].segment(&name).ok_or("segment missing")?.clone();
             if elem_size(t.ggml_type).is_some() {
-                let mut br = BlendReader {
-                    readers: &mut readers,
-                    name: name.clone(),
-                    ty: t.ggml_type,
-                    weights: w,
-                    len: entry.length,
-                    pos: 0,
-                    buf: Vec::new(),
-                    at: 0,
-                };
+                let mut br = BlendReader::new(&mut readers, name.clone(), t.ggml_type, blend.weights, entry.length);
                 out.add_segment(&name, entry.kind, entry.attrs.clone(), &mut br, entry.length)
                     .map_err(|e| e.to_string())?;
             } else {
@@ -1274,21 +1403,35 @@ fn write_blended_part(ms: &[Model], part: &str, w: &[f64], dest: &Path) -> Resul
 // Open and verify a composed model
 // ----------------------------------------------------------------------------------------------------------------
 
-/// Reads and checks a lineage record from a composed model folder.
+/// Reads and checks a lineage record from a composed model folder or a recipe.
+///
+/// # Errors
+/// No record, or one that breaks a rule (fail closed: nothing of it is used).
 pub fn read_lineage(dest: &Path) -> Result<Lineage, String> {
     let mut r = PartitionReader::open(&dest.join(LINEAGE_FILE)).map_err(|e| format!("no lineage record: {e}"))?;
-    let len = r.segment(LINEAGE_SEGMENT).ok_or("lineage record has no body")?.length;
-    if len > MAX_LINEAGE_JSON {
-        return Err("lineage record above its cap".into());
+    let mut seg = |name: &str, cap: u64| -> Result<Option<Vec<u8>>, String> {
+        let Some(len) = r.segment(name).map(|s| s.length) else {
+            return Ok(None);
+        };
+        if len > cap {
+            return Err("lineage record above its cap".into());
+        }
+        r.read_range(name, 0, len, cap).map(Some).map_err(|e| e.to_string())
+    };
+    let b = seg(LINEAGE_SEGMENT, MAX_LINEAGE_JSON)?.ok_or("lineage record has no body")?;
+    let mut l: Lineage = serde_json::from_slice(&b).map_err(|_| "lineage record refused")?;
+    if let Some(b) = seg(RESULTS_SEGMENT, MAX_RESULTS_JSON)? {
+        l.results = serde_json::from_slice(&b).map_err(|_| "lineage record refused")?;
     }
-    let b = r
-        .read_range(LINEAGE_SEGMENT, 0, len, MAX_LINEAGE_JSON)
-        .map_err(|e| e.to_string())?;
-    let l: Lineage = serde_json::from_slice(&b).map_err(|_| "lineage record refused")?;
+    l.output_sha256 = r.manifest().attrs.get(OUTPUT_SHA_ATTR).cloned();
+    // SECURITY: evidence is checked when it is read as when it is attached (NIST SI-7).
+    validate_evidence(&l.evidence, l.sources.len())?;
+    evidence::check_all(&l.results, l.sources.len())?;
     if l.format != LINEAGE_FORMAT
         || l.sources.is_empty()
         || l.sources.len() > MAX_SOURCES
         || l.shared.len() > MAX_SHARED
+        || l.output_sha256.as_deref().is_some_and(|x| !sha_ok(x))
     {
         return Err("lineage record refused".into());
     }
@@ -1302,28 +1445,41 @@ pub fn read_lineage(dest: &Path) -> Result<Lineage, String> {
     Ok(l)
 }
 
+/// Checks that `ms` are the source models a record names, in its order.
+fn same_sources(l: &Lineage, ms: &[Model]) -> Result<(), String> {
+    if ms.len() != l.sources.len() {
+        return Err("the number of source folders differs from the lineage record".into());
+    }
+    if ms.iter().zip(&l.sources).any(|(m, rec)| m.root != rec.model_root) {
+        return Err("a source model is not the one the lineage record names".into());
+    }
+    Ok(())
+}
+
+/// Checks a recipe's or composed model's source folders against its record, without opening the model itself.
+///
+/// # Errors
+/// A folder that does not open as a model, or is not the one the record names in that place.
+pub fn check_sources(l: &Lineage, sources: &[&Path]) -> Result<(), String> {
+    same_sources(l, &open_sources(sources)?)
+}
+
 /// Opens a composed model: `sources` are the source model folders in the order of the lineage record. Each source's
-/// model root and each shared partition's root must equal what the record names, or the open is refused.
+/// model root and each shared partition's root must equal what the record names, or the open is refused. A recipe
+/// holds no model to open.
 ///
 /// # Security
 /// Substituting a source or a shared partition is detected by its Merkle root (NIST SI-7, CWE-345); a path in the
 /// record is never followed (there are none).
 pub fn open_composed(dest: &Path, sources: &[&Path]) -> Result<(Model, Lineage), String> {
     let l = read_lineage(dest)?;
-    if sources.len() != l.sources.len() {
-        return Err("the number of source folders differs from the lineage record".into());
+    if l.recipe_only {
+        return Err("this folder is a recipe: build the model with `nxdb lineage materialize`".into());
     }
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    for (p, rec) in sources.iter().zip(&l.sources) {
-        let m = Model::open(p)?;
-        if m.root != rec.model_root {
-            return Err("a source model is not the one the lineage record names".into());
-        }
-        dirs.push(p.to_path_buf());
-    }
+    check_sources(&l, sources)?;
     let mut refs = BTreeMap::new();
     for s in &l.shared {
-        let path = dirs[s.from].join(&s.from_part);
+        let path = sources[s.from].join(&s.from_part);
         if part_root(&path)? != s.root {
             return Err("a shared partition does not match its recorded root".into());
         }
@@ -1881,98 +2037,277 @@ mod tests {
         assert!(!serde_json::to_string(&l).unwrap().contains("evidence"));
     }
 
-    #[test]
-    fn nxdb73_78_evidence_flags_regression_and_carries_distillation_id() {
-        let ev = vec![
-            EvidenceRec {
-                kind: "bench_score".into(),
-                subject: "source:0".into(),
-                record_sha256: "a".repeat(64),
-                signer: "host-1".into(),
-                benchmark: "nexus-eval-40".into(),
-                score: 1,
-                items: 40,
-                distillation_id: None,
-            },
-            EvidenceRec {
-                kind: "distillation".into(),
-                subject: "output".into(),
-                record_sha256: "b".repeat(64),
-                signer: "host-1".into(),
-                benchmark: "nexus-eval-40".into(),
-                score: 0,
-                items: 40,
-                distillation_id: Some("dst-20261224-01".into()),
-            },
-        ];
-        validate_evidence(&ev).expect("valid evidence");
-        let l = Lineage {
-            format: LINEAGE_FORMAT.into(),
-            method: Method::MergeLinear,
-            sources: Vec::new(),
-            weights: Vec::new(),
-            segments: Vec::new(),
-            kinship: Vec::new(),
-            output_model_root: "root-out".into(),
-            shared: Vec::new(),
-            written: Vec::new(),
-            parameters: 0,
-            metadata_from_first: Vec::new(),
-            evidence: ev,
-            recipe_only: false,
-        };
-        let cmp = l.evaluate_evidence();
-        assert!(cmp.regressed_below_best_source);
-        assert_eq!(cmp.benchmarks.len(), 1);
-        assert_eq!(cmp.benchmarks[0].output_score, Some(0));
-        assert_eq!(cmp.benchmarks[0].best_source_score, Some(1));
-        assert_eq!(l.evidence[1].distillation_id.as_deref(), Some("dst-20261224-01"));
+    fn rec(subject: &str, benchmark: &str, score: u32, items: u32) -> EvidenceRec {
+        EvidenceRec {
+            kind: "merge-sanity-probe".into(),
+            subject: subject.into(),
+            record_sha256: "c".repeat(64),
+            signer: "nexus-runtime:nxdb96".into(),
+            benchmark: benchmark.into(),
+            score,
+            items,
+            distillation_id: None,
+        }
+    }
+
+    const RECIPE: MergeOptions = MergeOptions {
+        soft_metadata: false,
+        recipe_only: true,
+    };
+
+    /// A new folder with two models that differ in layer 1 and in the first number of the token table.
+    fn pair(name: &str, ty: u32) -> (PathBuf, PathBuf, PathBuf) {
+        let d = tmp(name);
+        let mut layers: Vec<Layer> = (0..2).map(|l| layer_vals(0, 0.0, l)).collect();
+        let mut g = globals(1);
+        g[0][0] = 0.0;
+        let a = model(&d, "a", &layers, &g, ty, None);
+        layers[1] = layer_vals(3, 0.05, 1);
+        // 0.75 of this number lies halfway between two f32 values, 0.7499999999999999 of it just below the middle:
+        // the merged number tells which of the two weights was used.
+        g[0][0] = 1.0 + f32::EPSILON;
+        let b = model(&d, "b", &layers, &g, ty, None);
+        (d, a, b)
+    }
+
+    fn files(d: &Path) -> Vec<String> {
+        let names = std::fs::read_dir(d).unwrap();
+        names.map(|e| e.unwrap().file_name().into_string().unwrap()).collect()
     }
 
     #[test]
-    fn nxdb83_recipe_only_merge_and_materialize() {
-        let d = tmp("nxdb83-recipe");
-        let la: Vec<Layer> = (0..2).map(|l| layer_vals(0, 0.0, l)).collect();
-        let lb: Vec<Layer> = (0..2)
-            .map(|l| if l == 0 { la[0].clone() } else { layer_vals(3, 0.05, l) })
-            .collect();
-        let g = globals(1);
-        let a = model(&d, "a", &la, &g, T_F32, None);
-        let b = model(&d, "b", &lb, &g, T_F32, None);
-        let recipe_dir = d.join("recipe");
-        let mat_dir = d.join("mat");
+    fn nxdb73_78_evidence_is_checked_and_compared_only_with_its_like() {
+        let (d, a, b) = pair("evidence", T_F32);
+        let m = d.join("m");
+        merge_linear(&[&a, &b], &[1.0, 1.0], &m, &open_lim(&GrowthCaps::default())).unwrap();
+        let mut output = rec("output", "sanity", 7, 10);
+        output.distillation_id = Some("dst-20261224-01".into());
+        attach_evidence(&m, &[rec("source:0", "sanity", 6, 10), output.clone()]).unwrap();
+        assert!(
+            !read_lineage(&m)
+                .unwrap()
+                .evaluate_evidence()
+                .regressed_below_best_source
+        );
+        // 60 of 100 is another measurement than 7 of 10: it gets a row of its own.
+        attach_evidence(&m, &[rec("source:1", "sanity", 60, 100)]).unwrap();
+        let c = read_lineage(&m).unwrap().evaluate_evidence();
+        assert_eq!(c.benchmarks.len(), 2, "{c:?}");
+        assert!(!c.regressed_below_best_source);
+        // The same subject and benchmark again: replaced.
+        let all = attach_evidence(&m, &[rec("source:1", "sanity", 8, 10)]).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[1], output);
+        let c = read_lineage(&m).unwrap().evaluate_evidence();
+        assert_eq!(
+            (c.benchmarks[0].output_score, c.benchmarks[0].best_source_score),
+            (Some(7), Some(8))
+        );
+        assert!(c.regressed_below_best_source);
+        // Refused, and nothing of the call is kept.
+        type Change = fn(&mut EvidenceRec);
+        let bad: [Change; 7] = [
+            |r| r.subject = "source:2".into(),
+            |r| r.record_sha256 = "C".repeat(64),
+            |r| r.kind = String::new(),
+            |r| r.signer = "a\nb".into(),
+            |r| r.benchmark = "b".repeat(129),
+            |r| r.score = 11,
+            |r| r.distillation_id = Some(" ".into()),
+        ];
+        for (i, change) in bad.iter().enumerate() {
+            let mut r = rec("output", "other", 1, 10);
+            change(&mut r);
+            assert!(attach_evidence(&m, &[rec("output", "new", 1, 1), r]).is_err(), "{i}");
+        }
+        assert_eq!(read_lineage(&m).unwrap().evidence, all);
+        // SECURITY: a record that holds such an entry is refused as a whole.
+        let mut l = read_lineage(&m).unwrap();
+        l.evidence[0].subject = "source:9".into();
+        write_lineage(&m, &l).unwrap();
+        assert_eq!(read_lineage(&m).unwrap_err(), "bad_evidence_subject");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn nxdb83_a_recipe_is_only_its_record_and_needs_no_room_for_tensors() {
+        let (d, a, b) = pair("recipe-room", T_F32);
+        let run = |recipe_only: bool, cap: u64| {
+            let caps = GrowthCaps {
+                max_storage_bytes: Some(cap),
+                ..GrowthCaps::default()
+            };
+            let (out, opts) = (d.join("out"), MergeOptions { recipe_only, ..RECIPE });
+            let r = merge_linear_with(&[&a, &b], &[0.1, 0.3], &out, &open_lim(&caps), &opts).ok()?;
+            let names = files(&out);
+            std::fs::remove_dir_all(&out).unwrap();
+            Some((r, names))
+        };
+        // The smallest storage cap each of the two passes with.
+        let least = |recipe_only: bool| {
+            let (mut no, mut yes) = (0u64, 1 << 22);
+            while yes - no > 1 {
+                let mid = (no + yes) / 2;
+                *(if run(recipe_only, mid).is_some() {
+                    &mut yes
+                } else {
+                    &mut no
+                }) = mid;
+            }
+            yes
+        };
+        let (merge, recipe) = (run(false, 1 << 22).unwrap(), run(true, 1 << 22).unwrap());
+        assert_eq!(recipe.1, [LINEAGE_FILE]);
+        assert_eq!((recipe.0.tensor_bytes_written, recipe.0.written_parts), (0, 0));
+        assert_eq!(recipe.0.output_root, merge.0.output_root);
+        assert!(merge.0.tensor_bytes_written > 0);
+        assert_eq!(least(false) - least(true), merge.0.tensor_bytes_written);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn nxdb83_a_recipe_builds_its_model_and_keeps_its_evidence() {
         let caps = GrowthCaps::default();
         let lim = open_lim(&caps);
-        let recipe_rep = merge_linear_with(
-            &[&a, &b],
-            &[0.5, 0.5],
-            &recipe_dir,
-            &lim,
-            &MergeOptions {
-                soft_metadata: false,
-                recipe_only: true,
+        let (d, a, b) = pair("recipe-build", T_F32);
+        let (recipe, built) = (d.join("recipe"), d.join("built"));
+        // Normalised once, 0.1 and 0.3 are 0.25 and 0.7499999999999999; a second time, 0.25000000000000006 and 0.75.
+        let made = merge_linear_with(&[&a, &b], &[0.1, 0.3], &recipe, &lim, &RECIPE).unwrap();
+        let sha = read_lineage(&recipe).unwrap().output_sha256.unwrap();
+        let line = |file: &str, value: u32| {
+            format!(
+                r#"{{"format":"nexus-bench-evidence-v1","kind":"result","record_sha256":"{h}","record_id":"{id}","signer":"{h}","model_cid":"{id}","benchmark":"gsm8k","value_micro":{value},"direction":"higher","items":100,"hardware_class":"cpu","time_ms":1,"benchmark_version":"1","settings_sha256":"{h}","model_sha256":"{file}"}}"#,
+                h = "0".repeat(64),
+                id = format!("bafkreia{}", "a".repeat(51)),
+            )
+        };
+        let source = read_lineage(&recipe).unwrap().sources[1].source_sha256.clone();
+        let lines = format!("{}\r\n\n{}\n", line(&sha, 500_000), line(&source, 600_000));
+        let (l, taken) = attach_results(&recipe, &lines, None).unwrap();
+        assert_eq!(taken, 2);
+        assert_eq!(
+            (&l.results[0].subject[..], &l.results[1].subject[..]),
+            ("output", "source:1")
+        );
+        assert!(l.evaluate_evidence().regressed_below_best_source);
+        assert_eq!(attach_results(&recipe, &lines, None).unwrap().1, 0, "nothing newer");
+        attach_evidence(&recipe, &[rec("output", "sanity", 1, 1)]).unwrap();
+        // One line that is not about this model: none is kept.
+        let foreign = format!(
+            "{}\n{}",
+            line(&sha, 1).replace(r#""time_ms":1"#, r#""time_ms":2"#),
+            line(&"1".repeat(64), 1)
+        );
+        assert_eq!(
+            attach_results(&recipe, &foreign, None).unwrap_err(),
+            "line 2: evidence_other_model"
+        );
+        assert_eq!(attach_results(&recipe, "\n", None).unwrap_err(), "no_evidence");
+        let l = read_lineage(&recipe).unwrap();
+        assert_eq!(l.results[0].line.value_micro, 500_000);
+
+        assert!(open_composed(&recipe, &[&a, &b]).err().unwrap().contains("materialize"));
+        let rep = materialize_recipe(&recipe, &[&a, &b], &built, &lim).unwrap();
+        assert_eq!(rep.output_root, made.output_root);
+        let (m, got) = open_composed(&built, &[&a, &b]).unwrap();
+        assert_eq!(m.export_gguf(&d.join("out.gguf")).unwrap().sha256, sha);
+        assert_eq!(
+            (got.weights, got.evidence, got.results),
+            (l.weights, l.evidence, l.results)
+        );
+        assert_eq!(got.output_sha256, Some(sha));
+        assert!(!got.recipe_only);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn nxdb83_a_recipe_is_refused_with_other_models_or_other_numbers() {
+        let caps = GrowthCaps::default();
+        let lim = open_lim(&caps);
+        let (d, a, b) = pair("recipe-refused", T_F32);
+        let (recipe, out) = (d.join("recipe"), d.join("out"));
+        merge_linear_with(&[&a, &b], &[0.1, 0.3], &recipe, &lim, &RECIPE).unwrap();
+        let refused = |sources: &[&Path], why: &str| {
+            let e = materialize_recipe(&recipe, sources, &out, &lim).unwrap_err();
+            assert!(e.contains(why), "{e}");
+            assert!(!out.exists());
+        };
+        refused(&[&b, &a], "not the one the lineage record names");
+        refused(&[&a], "number of source folders");
+        refused(&[], "source models are needed");
+        // SECURITY: a recipe from elsewhere with changed numbers.
+        let good = read_lineage(&recipe).unwrap();
+        for (weights, why) in [
+            (vec![0.5, 0.5], "not the one the recipe names"),
+            (vec![0.25, 0.25], "positive and finite, with a sum of 1"),
+            (vec![1.5, -0.5], "positive and finite, with a sum of 1"),
+            (vec![1.0], "one weight each"),
+        ] {
+            let l = Lineage {
+                weights,
+                ..good.clone()
+            };
+            write_lineage(&recipe, &l).unwrap();
+            refused(&[&a, &b], why);
+        }
+        write_lineage(
+            &recipe,
+            &Lineage {
+                recipe_only: false,
+                ..good.clone()
             },
         )
-        .expect("recipe_only merge");
-        assert_eq!(recipe_rep.tensor_bytes_written, 0);
-        assert_eq!(recipe_rep.written_parts, 0);
-        assert!(!recipe_dir.join(MODEL_FILE).exists());
-
-        let mat_rep = materialize_recipe(&recipe_dir, &[&a, &b], &mat_dir, &lim).expect("materialize");
-        assert_eq!(mat_rep.output_root, recipe_rep.output_root);
-        let probe = vec![EvidenceRec {
-            kind: "merge-sanity-probe".into(),
-            subject: "output".into(),
-            record_sha256: "c".repeat(64),
-            signer: "nexus-runtime".into(),
-            benchmark: "nxdb96-sanity".into(),
-            score: 1,
-            items: 1,
-            distillation_id: None,
-        }];
-        let attached = attach_evidence(&mat_dir, &probe).expect("attach_evidence");
-        assert_eq!(attached.len(), 1);
-        assert_eq!(read_lineage(&mat_dir).unwrap().evidence.len(), 1);
-        let _ = std::fs::remove_dir_all(&d);
+        .unwrap();
+        refused(&[&a, &b], "not a recipe");
+        // A hash of the output that is no hash.
+        let odd = Some("x".repeat(64));
+        write_lineage(
+            &recipe,
+            &Lineage {
+                output_sha256: odd,
+                ..good
+            },
+        )
+        .unwrap();
+        refused(&[&a, &b], "lineage record refused");
+        std::fs::remove_dir_all(&d).unwrap();
     }
+
+    /// The same sources and weights give the same model on every machine and in every later version: whoever changes
+    /// one of these values breaks the recipes that people already have.
+    #[test]
+    fn nxdb83_merged_models_have_fixed_roots() {
+        let caps = GrowthCaps::default();
+        for (ty, root, sha) in GOLDEN {
+            let (d, a, b) = pair(&format!("golden{ty}"), ty);
+            let out = d.join("m");
+            merge_linear(&[&a, &b], &[0.1, 0.3], &out, &open_lim(&caps)).unwrap();
+            let l = read_lineage(&out).unwrap();
+            assert_eq!(
+                (&l.output_model_root[..], l.output_sha256.as_deref()),
+                (root, Some(sha)),
+                "type {ty}"
+            );
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+    }
+
+    /// Tensor type, model root, SHA-256 of the model as a GGUF file.
+    const GOLDEN: [(u32, &str, &str); 3] = [
+        (
+            T_F32,
+            "6928888720c2de9f2c7953c4723d4ea367c240ea6344c84c733e9ef63897da4f",
+            "e0ec2c58975beaff1c8bbf2b920e7e7c3ad0c6d364732ec6a52913a98202e827",
+        ),
+        (
+            T_F16,
+            "b39c41c181ad09ac0d01d474dff8049799fb3660d04bef8583cfa11295ee3519",
+            "54a2e6df605349fd289c3ae6f5e9d991175b0e9e4c6ae450126673a9fac1f0a1",
+        ),
+        (
+            T_BF16,
+            "52d453280556698adf33ea1fa067d10627238c39030494d02e5f62710da83a14",
+            "453ea6b9395792327a5bd58bc84f2b9c092501d393e596758af77607e54ca73a",
+        ),
+    ];
 }

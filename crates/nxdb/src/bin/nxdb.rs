@@ -86,7 +86,8 @@ const USAGE: &str = "usage:
   nxdb lineage grow <new-dir> --source DIR ... --seg SOURCE:FROM:TO ...
                [--max-parameters N] [--max-storage-bytes N] [--min-free-bytes N (default 10 GiB)]
   nxdb lineage export <dir> <new.gguf> --source DIR ...
-  nxdb lineage show <dir> --source DIR ...
+  nxdb lineage show <dir> [--source DIR ...]   (with the sources: checks them too)
+  nxdb lineage evidence <dir> --file LINES|- [--subject output|source:N]   (LINES: from `nexus-bench evidence`)
   nxdb lineage kinship <dir-a> <dir-b>
   nxdb model import <model.gguf> <new-model-dir> [--wear-ledger FILE]
   nxdb model export <model-dir> <new.gguf> [--wear-ledger FILE]
@@ -1603,11 +1604,33 @@ fn cmd_lineage(args: &[String]) -> Result<(), (u8, String)> {
             print(&rep).map_err(rt)
         }
         Some("show") => {
-            let (_, l) = nxdb::lineage::open_composed(dest, &sources).map_err(rt)?;
-            let evidence_comparison = l.evaluate_evidence();
+            // Without the sources only the record is read; `sources_checked` says so.
+            let l = nxdb::lineage::read_lineage(dest).map_err(rt)?;
+            match (sources.is_empty(), l.recipe_only) {
+                (true, _) => {}
+                (false, true) => nxdb::lineage::check_sources(&l, &sources).map_err(rt)?,
+                (false, false) => drop(nxdb::lineage::open_composed(dest, &sources).map_err(rt)?),
+            }
             let out = serde_json::json!({
                 "lineage": l,
-                "evidence_comparison": evidence_comparison,
+                "output_sha256": l.output_sha256,
+                "results": l.results,
+                "evidence_comparison": l.evaluate_evidence(),
+                "sources_checked": !sources.is_empty(),
+            });
+            print(&out).map_err(rt)
+        }
+        Some("evidence") => {
+            // NXDB-73: results that `nexus-bench evidence` verified, for the output or one of its sources.
+            use nxdb::lineage_evidence::{MAX_LINE, MAX_RESULTS};
+            let file = flag(args, "--file").ok_or_else(|| usage("lineage evidence needs --file LINES"))?;
+            // SECURITY: read with a cap (CWE-400).
+            let lines = read_text_capped(file, MAX_RESULTS * (MAX_LINE + 2)).map_err(rt)?;
+            let (l, taken) = nxdb::lineage::attach_results(dest, &lines, flag(args, "--subject")).map_err(rt)?;
+            let out = serde_json::json!({
+                "taken": taken,
+                "results": l.results,
+                "evidence_comparison": l.evaluate_evidence(),
             });
             print(&out).map_err(rt)
         }
@@ -1627,7 +1650,9 @@ fn cmd_lineage(args: &[String]) -> Result<(), (u8, String)> {
             let rep = nxdb::lineage::materialize_recipe(dest, &sources, out_dir, &lim).map_err(rt)?;
             print(&rep).map_err(rt)
         }
-        _ => Err(usage("lineage needs merge, grow, export, show, kinship or materialize")),
+        _ => Err(usage(
+            "lineage needs merge, materialize, grow, export, show, evidence or kinship",
+        )),
     }
 }
 
