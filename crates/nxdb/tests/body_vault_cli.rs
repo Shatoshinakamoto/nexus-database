@@ -97,9 +97,21 @@ fn read_only_vault_commands_never_mint_a_key() {
     assert!(put(o, "a.b", k3s).status.success());
     refused(put(b, "c.d", k3s), "wrong_key");
     shows(k3s, "wrong_key");
+    // A damaged key file is a lost key, too.
+    let k4 = d.join("k4");
+    std::fs::create_dir_all(&k4).unwrap();
+    for f in std::fs::read_dir(&k1).unwrap().flatten() {
+        let there = k4.join(f.file_name());
+        std::fs::copy(f.path(), &there).unwrap();
+        std::fs::write(&there, b"cut").unwrap();
+    }
+    let k4s = k4.to_str().unwrap();
+    refused(put(b, "c.d", k4s), "bad_key");
+    shows(k4s, "bad_key");
     // `forget` works with any key or none; the body then takes the key of the folder.
     assert!(put(b, "e.f", k1s).status.success());
-    for (name, keys) in [("a.b", k3s), ("e.f", k2s)] {
+    assert!(put(b, "g.h", k1s).status.success());
+    for (name, keys) in [("a.b", k3s), ("e.f", k2s), ("g.h", k4s)] {
         assert!(nxdb(&["body", "vault", "forget", b, name, "--key-dir", keys]).status.success());
     }
     assert!(!k2.exists());

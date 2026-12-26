@@ -368,7 +368,13 @@ struct CatalogLock {
 }
 
 /// Takes the database's commit lock, waiting up to 5 s for another committer.
+///
+/// # Errors
+/// Also when the database folder is missing: said in words, before a file is made (CWE-209: without its path).
 fn lock(db: &Path) -> Result<CatalogLock, String> {
+    if !db.is_dir() {
+        return Err("no nxdb database there: the folder is missing or is no folder".into());
+    }
     let f = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -764,11 +770,20 @@ fn read_current(db: &Path) -> Result<(Catalog, String), String> {
 }
 
 /// Reads generation `g` (None: the current catalog).
+///
+/// # Errors
+/// As [`read_current`]; a generation that this database does not have is said in words.
 pub fn load(db: &Path, g: Option<u64>) -> Result<(Catalog, String), String> {
     match g {
         None => read_current(db),
         Some(g) => {
-            let (c, r) = read_catalog(&generation_path(db, g))?;
+            let file = generation_path(db, g);
+            if matches!(std::fs::symlink_metadata(&file), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+                // Correctness: a wrong folder is named as such, not as a missing generation.
+                let now = read_current(db)?.0.generation;
+                return Err(format!("this database has no generation {g} (the current one is {now}; `nxdb db log` lists them)"));
+            }
+            let (c, r) = read_catalog(&file)?;
             if c.generation != g {
                 return Err(format!("generation file {g} holds generation {}", c.generation));
             }

@@ -177,10 +177,16 @@ pub struct Lesson {
     pub fix_source: Option<String>,
     /// 0..1: how much the fix is trusted (verified successes raise it, regressions halve it).
     pub confidence: f64,
-    /// Consolidated summary (set once samples were cleared).
+    /// Consolidated summary (set once samples were cleared). Always for the state above, also while the store still has an
+    /// older text about this lesson.
     pub summary: Option<String>,
     /// Raw samples still stored for this lesson.
     pub samples: i64,
+}
+
+/// Whether a verified fix of the lesson failed later and none was verified since.
+fn has_failed_fix(r: &Rec) -> bool {
+    matches!(r.status.as_str(), "regressed" | "learned") && r.reg > 0
 }
 
 /// Result of recording a failure.
@@ -195,8 +201,8 @@ pub struct FailureOutcome {
     pub known_fix: Option<String>,
     pub confidence: f64,
     /// Why the lesson's text in the store could not be brought up to date (a code of [`LessonError`]); absent when nothing
-    /// was to be done or it worked. The failure is recorded either way. Until the next record of this lesson, a question
-    /// to the store may get the old text, which still praises the fix.
+    /// was to be done or it worked. The failure is recorded either way. Until the next failure or verified success of this
+    /// lesson, a question to the store may get the old text, which still praises the fix.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary_not_updated: Option<&'static str>,
 }
@@ -1407,7 +1413,11 @@ impl Lessons {
             fix: r.fix.clone(),
             fix_source: r.fix_source.clone(),
             confidence: r.conf,
-            summary: r.summary.clone(),
+            // Correctness: the text in the store can be behind (it could not be changed, or a fix was recorded since).
+            summary: match &r.summary {
+                Some(_) if self.summary_is_old(r) => Some(cut(&self.summary(r), MAX_SUMMARY_BYTES)),
+                s => s.clone(),
+            },
             samples: self.by_sig.get(&r.sig).map_or(0, |s| s.len() as i64),
         }
     }
@@ -1645,24 +1655,16 @@ impl Lessons {
             let mut summary_not_updated = None;
             // The taught summary goes into prompts: it must not praise a fix that failed again, also not when a new fix
             // was recorded since then (`learned`).
-            if matches!(rec.status.as_str(), "regressed" | "learned") && rec.reg > 0 && rec.summary.is_some() {
-                let lead = |t: &str| t.split(". ").next().unwrap_or("").to_string();
-                let taught = lead(rec.summary.as_deref().unwrap_or(""));
-                // Taught again when its first sentence is out of date: for a fix that nobody has tried, and otherwise
-                // only until the text says that the fix failed. An untried fix has a failure of its own after the next
-                // failure, so each is taught once, and a storm of failures does not edit the store each time (CWE-400).
-                let untried = rec.fixes.iter().any(|c| c.f == 0 && Some(&c.fix) == rec.fix.as_ref());
-                let old = (untried || !taught.ends_with(&format!("{FIX_FAILED})"))) && lead(&s.summary(&rec)) != taught;
-                if regressed || rec.passage.is_none() || old {
-                    // SECURITY: a store that cannot be edited (its lessons partition is archived or damaged) must not
-                    // stop the failure from being counted: the fix would keep its trust (CWE-755). The record then
-                    // names the passage that is still in the store, or none, and the next failure tries again.
-                    let mut next = rec.clone();
-                    match s.reteach(&mut next) {
-                        Ok(()) => rec = next,
-                        // Correctness: whoever records the failure learns that the old text still stands.
-                        Err(e) => (rec.passage, summary_not_updated) = (next.passage, Some(e.0)),
-                    }
+            let behind = regressed || rec.passage.is_none() || s.summary_is_old(&rec);
+            if has_failed_fix(&rec) && rec.summary.is_some() && behind {
+                // SECURITY: a store that cannot be edited (its lessons partition is archived or damaged) must not stop
+                // the failure from being counted: the fix would keep its trust (CWE-755). The record then names the
+                // passage that is still in the store, or none, and the next failure tries again.
+                let mut next = rec.clone();
+                match s.reteach(&mut next) {
+                    Ok(()) => rec = next,
+                    // Correctness: whoever records the failure learns that the old text still stands.
+                    Err(e) => (rec.passage, summary_not_updated) = (next.passage, Some(e.0)),
                 }
             }
             let out = FailureOutcome {
@@ -1890,6 +1892,17 @@ impl Lessons {
             s.push_str(&format!(" While: {}.", cut(&c, 200)));
         }
         s
+    }
+
+    /// Whether the first sentence of the lesson's taught summary is out of date: for a fix that nobody has tried, and
+    /// otherwise only until the text says that the fix failed. An untried fix has a failure of its own after the next
+    /// failure, so each is taught once, and a storm of failures does not edit the store each time (CWE-400).
+    fn summary_is_old(&self, r: &Rec) -> bool {
+        let lead = |t: &str| t.split(". ").next().unwrap_or("").to_string();
+        let taught = lead(r.summary.as_deref().unwrap_or(""));
+        let untried = r.fixes.iter().any(|c| c.f == 0 && Some(&c.fix) == r.fix.as_ref());
+        let said = !untried && taught.ends_with(&format!("{FIX_FAILED})"));
+        has_failed_fix(r) && !said && lead(&self.summary(r)) != taught
     }
 
     /// Replaces the lesson's taught summary with one for its state now and notes it in `r`; the caller commits `r`, also

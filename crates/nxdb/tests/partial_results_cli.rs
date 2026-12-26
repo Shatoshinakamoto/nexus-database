@@ -698,6 +698,13 @@ fn a_missing_store_folder_is_named() {
         (vec!["mcp", "--lessons", g], store),
         (vec!["db", "show", g], "no nxdb database there"),
         (vec!["db", "log", g], "no nxdb database there"),
+        (vec!["db", "commit", g], "no nxdb database there"),
+        (vec!["db", "show", g, "--generation", "1"], "no nxdb database there"),
+        (vec!["db", "verify", g, "--generation", "1"], "no nxdb database there"),
+        (vec!["lessons", "query", g, "cargo"], folder),
+        (vec!["tiers", "verify-seals", g], folder),
+        (vec!["body", "journal", "pending", s(&mind), "--root", g], folder),
+        (vec!["body", "journal", "undo", s(&mind), "1", "--root", g], folder),
         (vec!["body", "status", g], body),
         (vec!["body", "log", g], body),
         (vec!["body", "task", "add", s(&t.0), "x"], body),
@@ -717,6 +724,21 @@ fn a_missing_store_folder_is_named() {
         assert!(!gone.exists(), "{args:?}");
     }
     assert!(!t.0.join("body.lock").exists() && !mind.join("edit.lock").exists());
+
+    // A folder that is there: a question makes nothing in it, and a check that has nothing to check does not pass.
+    let empty = t.0.join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    assert_eq!(ok(&["lessons", "query", s(&empty), "cargo"]), Value::Array(Vec::new()));
+    let e = err_of(&nxdb(&["tiers", "verify-seals", s(&empty)]));
+    assert!(e.contains("no tiers.json") && e.contains("store tiers <store> verify"), "{e}");
+    assert_eq!(std::fs::read_dir(&empty).unwrap().count(), 0);
+    // A generation that the database does not have.
+    let base = t.0.join("base");
+    ok(&["db", "init", s(&base), "--name", "kb"]);
+    for cmd in ["show", "verify"] {
+        let e = err_of(&nxdb(&["db", cmd, s(&base), "--generation", "99"]));
+        assert!(e.contains("has no generation 99") && e.contains("db log"), "{e}");
+    }
 }
 
 /// Point 60: a failure after a verified fix is always counted, but when the text about it in the store cannot be changed,
@@ -748,6 +770,12 @@ fn an_old_lesson_text_that_stays_in_the_store_is_said() {
     assert_eq!(v["summary_not_updated"], "store_part_away", "{v}");
     let e = err_of(&out);
     assert!(e.contains("the failure is recorded") && e.contains("move --to hot"), "{e}");
+    // The way on does not end in a second record of the same failure.
+    assert!(e.contains("do not record it again") && !e.contains("not done") && !e.contains("try again"), "{e}");
+    // The lesson itself is right at once: its text goes with its status.
+    let now = ok(&["lessons", "lookup", s(&st), "cargo", error]);
+    assert_eq!(now["status"], "regressed", "{now}");
+    assert!(now["summary"].as_str().unwrap().contains("status regressed: the error came back"), "{now}");
     to("hot");
     let lessons = || ok(&["store", "passages", s(&st), "--topic", "lessons"]).to_string();
     assert!(!lessons().contains("regressed"), "{}", lessons());

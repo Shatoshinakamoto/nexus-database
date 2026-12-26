@@ -70,6 +70,13 @@ impl LessonStore {
         })
     }
 
+    /// The memory at `root` for questions only: nothing is made, and a folder without lessons answers none.
+    pub fn read_only(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+        }
+    }
+
     fn part_path(&self) -> PathBuf {
         self.root.join(LESSONS_PART)
     }

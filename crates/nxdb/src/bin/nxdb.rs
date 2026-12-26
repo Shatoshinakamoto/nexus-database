@@ -3181,25 +3181,29 @@ fn body_journal_vault_saga_cmd(args: &[String], sub: &str, d: &Path) -> Result<(
             let num_at = |i: usize, what: &str| -> Result<i64, (u8, String)> {
                 i64::try_from(body_id_at(args, i, what)?).map_err(|_| usage(&format!("{what} is too large")))
             };
+            let files = |b: &Body| {
+                nxdb::body_saga_fs::FileSaga::open(b, root)
+                    .map_err(|e| rt(if e == "bad_root" { no_folder("--root ", root) } else { e }))
+            };
             match Some(sub) {
                 Some("journal pending") => {
                     let b = Body::open(d).map_err(rt)?;
-                    let g = nxdb::body_saga_fs::FileSaga::open(&b, root).map_err(rt)?;
+                    let g = files(&b)?;
                     print(&g.pending(&b).map_err(rt)?).map_err(rt)
                 }
                 Some("journal status") => {
                     let b = Body::open(d).map_err(rt)?;
-                    let g = nxdb::body_saga_fs::FileSaga::open(&b, root).map_err(rt)?;
+                    let g = files(&b)?;
                     print(&g.steps(&b, num_at(4, "a saga id")?).map_err(rt)?).map_err(rt)
                 }
                 Some("journal approve") => {
                     let mut b = Body::open_rw(d).map_err(rt)?;
-                    let g = nxdb::body_saga_fs::FileSaga::open(&b, root).map_err(rt)?;
+                    let g = files(&b)?;
                     print(&g.approve(&mut b, num_at(4, "a step id")?).map_err(rt)?).map_err(rt)
                 }
                 _ => {
                     let mut b = Body::open_rw(d).map_err(rt)?;
-                    let g = nxdb::body_saga_fs::FileSaga::open(&b, root).map_err(rt)?;
+                    let g = files(&b)?;
                     print(&g.undo(&mut b, num_at(4, "a saga id")?).map_err(rt)?).map_err(rt)
                 }
             }
@@ -3212,9 +3216,9 @@ fn body_journal_vault_saga_cmd(args: &[String], sub: &str, d: &Path) -> Result<(
             // SECURITY (PC-NXDB-24 finding): only `put` on a body with NO vault fields may create a key; a put into a
             // body that already has fields needs the key that opens them, so a wrong --key-dir cannot silently give one
             // body two keys (NIST SC-12). `list` and `forget` open nothing and never create a key, so they go on without
-            // the right one: they are the way on when it is lost.
+            // the right one, and with a damaged one: they are the way on when it is lost.
             let kd = Path::new(kd);
-            let lost = |e: &String| matches!(e.as_str(), "no_key" | "wrong_key");
+            let lost = |e: &String| matches!(e.as_str(), "no_key" | "wrong_key" | "bad_key");
             match Some(sub) {
                 Some("vault list") => {
                     let b = Body::open(d).map_err(rt)?;
@@ -4340,7 +4344,11 @@ fn cmd_lessons(args: &[String]) -> Result<(), (u8, String)> {
                 .map(Path::new)
                 .ok_or_else(|| usage("lessons query needs <dir> <query>"))?;
             let q = args.get(3).ok_or_else(|| usage("lessons query needs <dir> <query>"))?;
-            let st = lessons::LessonStore::open(dir).map_err(rt)?;
+            if !dir.is_dir() {
+                return Err(rt(no_folder("", &args[2])));
+            }
+            // A question makes no folder and no file, also where there are no lessons yet.
+            let st = lessons::LessonStore::read_only(dir);
             print(&st.query_for_chat(q, 10).map_err(rt)?).map_err(rt)
         }
         _ => Err(usage(
@@ -4359,7 +4367,15 @@ fn cmd_tiers(args: &[String]) -> Result<(), (u8, String)> {
                 .get(2)
                 .map(Path::new)
                 .ok_or_else(|| usage("tiers verify-seals needs <dir>"))?;
-            let st = tiers::TierStore::open(dir).map_err(rt)?;
+            if !dir.is_dir() {
+                return Err(rt(no_folder("", &args[2])));
+            }
+            // Correctness: "0 seals verified" for a folder without such a store would read like a passed check.
+            let st = tiers::TierStore::open_existing(dir).map_err(rt)?.ok_or_else(|| {
+                rt("there is no tiers.json, so there is no chain of seals to check. This command is for the earlier kind \
+                    of tier folder; for a store with tiers use `nxdb store tiers <store> verify`"
+                    .into())
+            })?;
             let count = st.verify_seal_chain().map_err(rt)?;
             print(&serde_json::json!({"verified_seals": count})).map_err(rt)
         }
@@ -4987,6 +5003,12 @@ const VAULT_WRONG_KEY: &str = "wrong_key: the vault key in the key folder (or cr
     fields; pass the folder that holds this body's key. If that key is lost, remove the fields that `nxdb body vault \
     list` shows with `nxdb body vault forget` and store the values again";
 
+/// What to do about the vault's `bad_key`: a damaged key file, or one that Windows does not open for this account.
+const VAULT_BAD_KEY: &str = "bad_key: the vault key file in the key folder (or credential) is damaged, is no regular \
+    file, or was protected by Windows for another account or computer. Put it back from a copy, or run nxdb as the \
+    account that made it. If that key is lost, remove the fields that `nxdb body vault list` shows with `nxdb body vault \
+    forget` and store the values again with a key in a new folder";
+
 /// What to do about a vault key that other accounts can use. Not the text for signing keys: a vault key has no readers
 /// who could revoke it, and a new key does not open the old fields.
 const VAULT_KEY_NOT_PRIVATE: &str =
@@ -5001,6 +5023,7 @@ fn vault_key_error(e: String) -> String {
     match e.as_str() {
         "no_key" => VAULT_NO_KEY.into(),
         "wrong_key" => VAULT_WRONG_KEY.into(),
+        "bad_key" => VAULT_BAD_KEY.into(),
         "key_not_private" => VAULT_KEY_NOT_PRIVATE.into(),
         _ => e,
     }
@@ -5295,10 +5318,17 @@ fn lessons_cli(sub: &str, args: &[String]) -> Result<(), (u8, String)> {
             // Exit code 0 all the same: the failure is recorded, and a caller that tries again would count it twice.
             if let Some(code) = out.summary_not_updated {
                 eprintln!(
-                    "nxdb: warning: the failure is recorded, but the text about this lesson in the store could not be \
-                     brought up to date. Until the next record of this lesson, questions to the store may get the old \
-                     text, which does not say that the fix failed. {}",
-                    e(nxdb::lessons::LessonError(code)).1
+                    "nxdb: warning: the failure is recorded; do not record it again. But the text about this lesson in the \
+                     store could not be brought up to date ({code}). Until the next `record-failure` or `verify` of this \
+                     lesson, questions to the store may get the old text, which does not say that the fix failed.{}",
+                    // Not the general text of the code: that one says "try again", which would count the failure twice.
+                    if code == "store_part_away" {
+                        " The part of the store with that text is in an archive or on a warm drive that is not connected: \
+                         `nxdb store tiers <store> status` shows where it is, and `nxdb store tiers <store> move --to hot \
+                         --part NAME --wear-ledger FILE` (or --all) brings it back"
+                    } else {
+                        ""
+                    }
                 );
             }
             serde_json::to_value(out)
