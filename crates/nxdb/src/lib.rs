@@ -218,6 +218,7 @@ pub mod snapshot_server;
 pub mod snapshot_bench;
 pub mod storage;
 pub mod store;
+pub mod table;
 pub mod tiers;
 /// NXDB-46: partitions as sweep slices: router order, hash-chained signed full-audit receipt, incremental sweep.
 pub mod sweep_slices;

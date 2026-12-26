@@ -107,6 +107,14 @@ const USAGE: &str = "usage:
   nxdb model show <model-dir> [--tensors] [--metadata]
   nxdb model row <model-dir> <table> <row> [<row> ...] (at most 1024 rows)
   nxdb model vocab|template <model-dir>
+  nxdb import <sheet.nxs> <new-table.nxdbp> --nxs [--wear-ledger FILE]   (a table kept with its calculated columns)
+  nxdb export <table.nxdbp> [<new-sheet.nxs>] --nxs   (without a second name: on stdout)
+  nxdb table show <sheet.nxs | table.nxdbp> [--sheet NAME] [--rows FROM..TO (0..100)] [--no-cache]
+  nxdb table check <sheet.nxs | table.nxdbp> [--no-cache]   (exit 1 when a value has an error or a stored value is wrong)
+  nxdb table eval <sheet.nxs | table.nxdbp> <formula> [--no-cache]
+  nxdb view new <rows.csv | rows.parquet> <new-view.nxs> [--sheet NAME]   (types from the rows; same folder)
+  nxdb view check <view.nxs> [--no-cache] [--verify]   (--verify: compare the SHA-256 of the row files too;
+                  exit 1 when view and rows do not fit; a view also works wherever a sheet does)
   nxdb nxm pack <uuid> <new.nxm> <id=folder> [<id=folder> ...]
   nxdb nxm verify <file.nxm>
   nxdb nxm unpack <file.nxm> <id> <new-folder>
@@ -116,6 +124,8 @@ const USAGE: &str = "usage:
                [--sliced auto|off|ram|disk|one-shot] [--span-reads 0..64] [--min-overlap 0..1] [--count-uses]
   nxdb compose-batch <store-dir> <questions.jsonl> [flags of compose, but not render and chat]
   nxdb explain <store-dir> <question | -> [flags of compose, but not render and chat]
+  nxdb explain <sheet.nxs | table.nxdbp> <Sheet.Column[row] | constant> --table [--depth 1..8]
+               (which cells a value was made from; rows count from 0)
   nxdb sweep-slices <store-dir> <question | -> [--max-docs N (2000)] [--max-bytes N (8 MiB)] [--count-uses]
       (--count-uses, also of serve and mcp: the tiers of the store count this reader too; one small file is written)
   nxdb compose-bench --store STORE_DIR --dir <prepared-dataset-dir> [--queries 1..100000] [--budget 64..32768]
@@ -217,7 +227,7 @@ const USAGE: &str = "usage:
   nxdb store forget <store-dir> <id> [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
   nxdb store research-lookup <store-dir> <link> [--no-count]
   nxdb store research-remember <store-dir> <link> --leaf TOPIC --file TEXT-FILE|- [--title T] [--ttl-days 0..3650] [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
-  nxdb store import <store-dir> <document | - (Markdown on stdin, needs --name)> --leaf TOPIC [--name NAME] [--chunk-chars 500..12000] [--timeout 1..600] [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
+  nxdb store import <store-dir> <document, sheet.nxs or table.nxdbp | - (Markdown on stdin, needs --name)> --leaf TOPIC [--name NAME] [--chunk-chars 500..12000] [--timeout 1..600] [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
   nxdb store op <store-dir> [--write]   (one JSON request on stdin, one nxdb-op-v1 JSON answer on stdout)
   nxdb store stats <store-dir>
   nxdb store passages <store-dir> [--topic TOPIC] [--limit 1..200] [--offset 0..1000000]
@@ -291,7 +301,7 @@ const USAGE: &str = "usage:
        define only adds words to it)
   nxdb topic-guard eval <guards.json> <query>
   nxdb topic-guard list <guards.json>
-  --wear-ledger FILE [--enforce-wear]: pack, gguf import, gguf export, store build, store slice and probe-write take it
+  --wear-ledger FILE [--enforce-wear]: pack, gguf import, gguf export, import, store build, store slice and probe-write take it
                  too; --enforce-wear (not for store tiers) refuses a job over the day's budget instead of warning
   An option that a command does not have, an option without its value or a word too many stops the command (exit 2)";
 
@@ -1115,7 +1125,12 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
         Some("decide-eval") => cmd_decide_eval(args),
         Some("escalate") => escalate_cmd(args),
         Some("safeguards") => safeguards_cmd(args),
+        Some("explain") if args.iter().any(|a| a == "--table") => cmd_table_explain(args),
         Some(cmd @ ("compose" | "compose-batch" | "explain")) => cmd_compose(cmd, args),
+        Some("import") => cmd_table_import(args),
+        Some("export") => cmd_table_export(args),
+        Some("table") => cmd_table(args),
+        Some("view") => cmd_view(args),
         Some("sweep-slices") => cmd_sweep_slices(args),
         Some("compose-bench") => cmd_compose_bench(args),
         Some("route-calib") => cmd_route_calib(args),
@@ -1394,6 +1409,226 @@ fn cmd_guards(args: &[String]) -> Result<(), (u8, String)> {
             print(&reg.evaluate(&input)).map_err(rt)
         }
         _ => Err(usage("guards needs check or eval")),
+    }
+}
+
+/// Opens a sheet, a view or a table file for a `nxdb table` command.
+fn table_open(args: &[String], at: usize) -> Result<nxdb::table::view::View, (u8, String)> {
+    let p = args
+        .get(at)
+        .ok_or_else(|| usage("name a sheet (.nxs) or a table file"))?;
+    let opt = nxdb::table::view::Options {
+        no_cache: args.iter().any(|a| a == "--no-cache"),
+        verify: args.iter().any(|a| a == "--verify"),
+    };
+    nxdb::table::context::load(Path::new(p), opt).map_err(rt)
+}
+
+/// The sheet format must be named, so that another format can be added without a guess.
+fn needs_nxs(args: &[String]) -> Result<(), (u8, String)> {
+    if args.iter().any(|a| a == "--nxs") {
+        return Ok(());
+    }
+    Err(usage("say the format: --nxs"))
+}
+
+/// Runs `nxdb import --nxs`: a sheet becomes a table file with its calculated columns (OMS-D1, OMS-D4).
+#[inline(never)]
+fn cmd_table_import(args: &[String]) -> Result<(), (u8, String)> {
+    use nxdb::table::{calc, context, file, sheet};
+    needs_nxs(args)?;
+    let (Some(from), Some(to)) = (args.get(1), args.get(2)) else {
+        return Err(usage("import needs a sheet and the name of the new table file"));
+    };
+    let text = read_text_capped(from, sheet::MAX_FILE).map_err(rt)?;
+    let b = sheet::Book::parse(&text).map_err(|d| rt(sheet::diag_text(from, &d)))?;
+    if context::is_view(&b) {
+        return Err(rt(format!(
+            "{from} is a view: its rows stay in their own file, and nxdb keeps a copy by itself"
+        )));
+    }
+    let c = calc::calculate(&b).map_err(rt)?;
+    let charge = wear_begin(args, Path::new(to), (text.len() as u64).saturating_mul(4) + (1 << 20))?;
+    let saved = file::save(&b, &c, Path::new(to), &[], false).map_err(rt)?;
+    wear_end(charge, file_len(Path::new(to)));
+    let mut faults = c.faults(&b);
+    let errors = faults.len();
+    faults.truncate(20);
+    print(&serde_json::json!({
+        "table": saved, "byte_identical": b.to_nxs() == text, "errors": errors, "first_errors": faults,
+    }))
+    .map_err(rt)
+}
+
+/// Runs `nxdb export --nxs`: the sheet of a table file, as text for review and editing (OMS-D4).
+#[inline(never)]
+fn cmd_table_export(args: &[String]) -> Result<(), (u8, String)> {
+    use std::io::Write;
+    needs_nxs(args)?;
+    let from = args.get(1).ok_or_else(|| usage("export needs a table file"))?;
+    let t = nxdb::table::file::TableFile::open(Path::new(from)).map_err(rt)?;
+    let text = t.book.to_nxs();
+    match args.get(2).filter(|a| !a.starts_with("--") && *a != "-") {
+        Some(to) => {
+            // SECURITY: a new file only, so an export never replaces somebody's work (CWE-367, CWE-59).
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(to)
+                .map_err(|e| rt(format!("cannot create {to}: {}", e.kind())))?;
+            f.write_all(text.as_bytes())
+                .and_then(|()| f.sync_all())
+                .map_err(|e| rt(format!("cannot write {to}: {}", e.kind())))
+        }
+        None => say(&text).map(|_| ()).map_err(rt),
+    }
+}
+
+/// Runs `nxdb explain --table`: the cells a value was made from, step by step (OMS-D6).
+#[inline(never)]
+fn cmd_table_explain(args: &[String]) -> Result<(), (u8, String)> {
+    let cell = args
+        .get(2)
+        .ok_or_else(|| usage("explain --table needs a cell such as Runs.Rate[3]"))?;
+    let depth = bounded_flag(args, "--depth", 8, 1, 8)? as usize;
+    let t = table_open(args, 1)?;
+    print(&nxdb::table::calc::trace(&t.book, &t.calc, cell, depth).map_err(rt)?).map_err(rt)
+}
+
+/// Runs `nxdb table show | check | eval`.
+#[inline(never)]
+fn cmd_table(args: &[String]) -> Result<(), (u8, String)> {
+    use nxdb::table::{calc, file::TableFile};
+    let sub = args.get(1).map(String::as_str);
+    if !matches!(sub, Some("show" | "check" | "eval")) {
+        return Err(usage("table needs show, check or eval"));
+    }
+    let t = table_open(args, 2)?;
+    let b = &t.book;
+    match sub {
+        Some("show") => {
+            let rows = match flag(args, "--rows") {
+                None => 0..100,
+                Some(r) => {
+                    let ends = r
+                        .split_once("..")
+                        .and_then(|(a, z)| Some((a.parse().ok()?, z.parse().ok()?)));
+                    let (a, z) = ends.ok_or_else(|| usage("--rows must be FROM..TO, for example 100..200"))?;
+                    a..z
+                }
+            };
+            let only = match flag(args, "--sheet") {
+                Some(n) => Some(b.sheet(n).ok_or_else(|| rt("no sheet has this name".to_string()))?),
+                None => None,
+            };
+            let (from, to): (usize, usize) = (rows.start, rows.end);
+            for (si, s) in b
+                .sheets
+                .iter()
+                .enumerate()
+                .filter(|(si, _)| only.is_none_or(|o| o == *si))
+            {
+                if !say(&format!("sheet {}\n\n{}\n", s.name, calc::print_sheet(b, &t.calc, si, from..to))).map_err(rt)? {
+                    break; // nobody reads any more
+                }
+                if s.rows > to {
+                    eprintln!("nxdb: {}: rows {from} to {to} of {} (see --rows)", s.name, s.rows);
+                }
+            }
+            Ok(())
+        }
+        Some("eval") => {
+            let f = args.get(3).ok_or_else(|| usage("table eval needs a formula"))?;
+            match calc::eval(b, &t.calc, f).map_err(rt)? {
+                nxdb::table::sheet::Value::Error(e) => Err(rt(e.to_string())),
+                v => {
+                    say(&format!("{}\n", calc::show(&v))).map_err(rt)?;
+                    Ok(())
+                }
+            }
+        }
+        _ => {
+            // Stored values are calculated again and compared, so a changed or old file does not pass (CWE-354).
+            let stored = nxdb::table::file::open_any(Path::new(&args[2])).map_err(rt)?.1;
+            let checked = match stored {
+                Some(mut f) => Some(TableFile::check(&mut f).map_err(rt)?),
+                None => None,
+            };
+            table_report(&t, serde_json::json!({ "stored_values_checked": checked }))
+        }
+    }
+}
+
+/// Prints what is wrong in a table; exit 1 when something is.
+fn table_report(t: &nxdb::table::view::View, mut more: serde_json::Value) -> Result<(), (u8, String)> {
+    let mut faults = t.calc.faults(&t.book);
+    let (errors, drift) = (faults.len(), t.drift.len());
+    faults.truncate(100);
+    let sheets: Vec<_> = t
+        .book
+        .sheets
+        .iter()
+        .map(|s| serde_json::json!({ "name": s.name, "rows": s.rows, "columns": s.cols.len() }))
+        .collect();
+    let lines: Vec<String> = t.drift.iter().take(100).map(|d| d.to_string()).collect();
+    more["ok"] = (errors + drift == 0).into();
+    more["sheets"] = sheets.into();
+    more["errors"] = errors.into();
+    more["first_errors"] = serde_json::json!(faults);
+    more["rounded"] = t.calc.rounded().into();
+    more["drift"] = lines.into();
+    print(&more).map_err(rt)?;
+    if errors + drift > 0 {
+        return Err((
+            1,
+            format!("{errors} errors, {drift} differences between the view and its rows"),
+        ));
+    }
+    Ok(())
+}
+
+/// Runs `nxdb view new | check` (OMS-D2).
+#[inline(never)]
+fn cmd_view(args: &[String]) -> Result<(), (u8, String)> {
+    use nxdb::table::view;
+    use std::io::Write;
+    match args.get(1).map(String::as_str) {
+        Some("new") => {
+            let (Some(rows), Some(to)) = (args.get(2), args.get(3)) else {
+                return Err(usage("view new needs a row file and the name of the new view"));
+            };
+            let folder = |p: &str| {
+                let d = Path::new(p).parent().filter(|d| !d.as_os_str().is_empty());
+                d.unwrap_or(Path::new(".")).canonicalize().ok()
+            };
+            // SECURITY: a view reads only its own folder (CWE-22), so it has to be made there.
+            if folder(rows).is_none() || folder(rows) != folder(to) {
+                return Err(usage("put the view into the folder of its row file"));
+            }
+            let text = view::describe(Path::new(rows), flag(args, "--sheet").unwrap_or("Rows")).map_err(rt)?;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(to)
+                .map_err(|e| rt(format!("cannot create {to}: {}", e.kind())))?;
+            f.write_all(text.as_bytes())
+                .map_err(|e| rt(format!("cannot write {to}: {}", e.kind())))?;
+            say(&text).map_err(rt)?;
+            Ok(())
+        }
+        Some("check") => {
+            let t0 = std::time::Instant::now();
+            let t = table_open(args, 2)?;
+            if !nxdb::table::context::is_view(&t.book) {
+                return Err(rt("this sheet names no row file: see `nxdb table check`".to_string()));
+            }
+            let ms = (t0.elapsed().as_secs_f64() * 1e4).round() / 10.0;
+            table_report(
+                &t,
+                serde_json::json!({ "cached": t.cached, "cache_error": t.cache_error, "ms": ms }),
+            )
+        }
+        _ => Err(usage("view needs new or check")),
     }
 }
 
@@ -3866,11 +4101,15 @@ fn store_import_research_cmd(args: &[String], sf: &StoreFlags) -> Result<(), (u8
             if stdin_md && flag(args, "--name").is_none() {
                 return Err(usage("store import - needs --name NAME (the citation)"));
             }
-            let label = if stdin_md {
+            // OMS-D5: a sheet, view or table file is taught as one sentence per row, so every number keeps its unit
+            // and uncertainty wherever the document is cut.
+            let is_table = !stdin_md && (f.ends_with(".nxs") || f.ends_with(".nxdbp"));
+            let label = if stdin_md || is_table {
                 "md"
             } else {
-                store::label_for_name(f)
-                    .ok_or_else(|| usage("store import takes .md, .markdown, .txt or a format nexus-docconv reads"))?
+                store::label_for_name(f).ok_or_else(|| {
+                    usage("store import takes .md, .markdown, .txt, .nxs, a table file or a format nexus-docconv reads")
+                })?
             };
             let name = flag(args, "--name").unwrap_or(f);
             let text = store::is_text_label(label);
@@ -3895,6 +4134,11 @@ fn store_import_research_cmd(args: &[String], sf: &StoreFlags) -> Result<(), (u8
             let bytes = if stdin_md {
                 // SECURITY: the same cap as a Markdown file, read from the open handle (CWE-400).
                 read_text_capped("-", cap).map_err(rt)?.into_bytes()
+            } else if is_table {
+                let t = nxdb::table::context::load(Path::new(f), Default::default()).map_err(rt)?;
+                nxdb::table::context::sentences(&t.book, &t.calc, cap)
+                    .map_err(rt)?
+                    .into_bytes()
             } else {
                 read_file_capped(f, cap).map_err(rt)?
             };

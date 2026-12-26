@@ -166,7 +166,7 @@ of that command on stderr. How the check works: [features/command-options.md](..
 | | `--title T` | string | empty | no control characters, <= 1,200 bytes | Page title (kept to 300 characters) |
 | | `--ttl-days N` | int | 0 | 0..3,650 | Days until the entry is stale (0 = never) |
 | | `--sketch-ram-mb`, `--sliced`, `--wear-ledger FILE`, `--enforce-wear` | | | | As for teach (planned charge per expected part, settled to every byte really written: all partition files as a whole, research cache, journal, checkpoint and edit log) |
-| `store import <dir> <document>` | folder, file | paths | required | a regular file (no link or folder); `.md`, `.markdown`, `.txt` read as UTF-8 (<= 16 MiB), or a converter format (`doc docx docm odt pdf ppt pps pot pptx pptm ppsx ppsm rtf epub xlsx xlsm xlsb xls ods odp csv`, <= 32 MiB) | NXDB-38: converts the document with `nexus-docconv` (absolute `NEXUS_DOCCONV_BIN`, or next to `nxdb`; never PATH) and teaches it as heading-aware parts cited `name` / `name#part-N`; the same document again writes nothing. NXDB-38b: all parts are one edit with one commit (120 parts 0.08 s vs 0.94 s), and a finished import is recorded in `imports.nxdbp`; importing the same file again (same bytes, topic, name, part size, format and converter) with all its documents still there answers from the record without converting (4 ms; report `bytes_written` 0), also for a document that was cut. Prints `{topic, source, doc_ids, new, parts, truncated, bytes_written, ms}`; `truncated` is true only when text was left out (more than 1,024 parts), and the command then ends with exit 1 and names the last document; what was stored stays ([feature](../features/document-import.md)) |
+| `store import <dir> <document>` | folder, file | paths | required | a regular file (no link or folder); `.md`, `.markdown`, `.txt` read as UTF-8 (<= 16 MiB), a sheet `.nxs` or table file `.nxdbp` (one sentence per row, [tables](../features/tables.md)), or a converter format (`doc docx docm odt pdf ppt pps pot pptx pptm ppsx ppsm rtf epub xlsx xlsm xlsb xls ods odp csv`, <= 32 MiB) | NXDB-38: converts the document with `nexus-docconv` (absolute `NEXUS_DOCCONV_BIN`, or next to `nxdb`; never PATH) and teaches it as heading-aware parts cited `name` / `name#part-N`; the same document again writes nothing. NXDB-38b: all parts are one edit with one commit (120 parts 0.08 s vs 0.94 s), and a finished import is recorded in `imports.nxdbp`; importing the same file again (same bytes, topic, name, part size, format and converter) with all its documents still there answers from the record without converting (4 ms; report `bytes_written` 0), also for a document that was cut. Prints `{topic, source, doc_ids, new, parts, truncated, bytes_written, ms}`; `truncated` is true only when text was left out (more than 1,024 parts), and the command then ends with exit 1 and names the last document; what was stored stays ([feature](../features/document-import.md)) |
 | | `--leaf TOPIC` | string | required | 1 to 6 levels | Topic |
 | | `--name NAME` | string | the file name | control characters removed, folders stripped, <= 512 characters | Citation name. A link that carries a secret is refused, as for `teach --source` |
 | | `--chunk-chars N` | int | 4,000 | 500..12,000 | Part size in characters |
@@ -391,6 +391,14 @@ of that command on stderr. How the check works: [features/command-options.md](..
 
 | Command | Arguments / flags | Allowed values and defaults | What it does |
 |---|---|---|---|
+| `import <sheet.nxs> <new-table.nxdbp>` | `--nxs` (required: names the format), `--wear-ledger FILE`, `--enforce-wear` | output must not exist | Keeps a sheet with its calculated columns in one file ([feature](../features/tables.md)). Prints `byte_identical`, `errors`, `rounded` |
+| `export <table.nxdbp> [<new-sheet.nxs>]` | `--nxs` (required) | without a second name: stdout; the file must not exist | Gives the sheet back |
+| `explain <table> <Sheet.Column[row] \| constant>` | `--table` (required for a table), `--depth N` | depth 1..8, default 8; rows count from 0 | The value, its exact fraction, its formula and the cells it was made from. At most 200 cells |
+| `table show <table>` | `--sheet NAME`, `--rows FROM..TO`, `--no-cache` | all sheets, rows 0..100 | Prints calculated values as Markdown tables. `<table>` is a sheet, a view or a table file, here and below |
+| `table check <table>` | `--no-cache` | | Lists cells with an error; for a table file also calculates every stored value again. Exit 1 when something is wrong |
+| `table eval <table> <formula>` | `--no-cache` | | Calculates one formula over the table, for example `Runs.Rate.max()` |
+| `view new <rows.csv \| rows.parquet> <new-view.nxs>` | `--sheet NAME` | name `Rows`; same folder as the rows | Writes a view with the types and units found in the row file |
+| `view check <view.nxs>` | `--no-cache`, `--verify` | | Differences between view and rows, cells with an error, whether the kept copy was used, and the time. `--no-cache`: neither read nor write the copy. `--verify`: compare the SHA-256 of the row files too (reads them whole). Exit 1 when they do not fit |
 | `convert detect <file-or-folder>` | | | Read-only: names the model format from the first bytes of the file ([feature](../features/convert.md)). Nothing in the file is run |
 | `convert import <model-file> <new.nxdbp>` | `--wear-ledger FILE` | output must not exist | Writes any supported model file into one partition, so that the original can be rebuilt byte for byte |
 | `convert export <part.nxdbp> <new-model-file>` | `--wear-ledger FILE` | output must not exist | Rebuilds the original file from such a partition |
@@ -436,6 +444,10 @@ already done: look before you run it again. **Output:** pretty JSON on stdout; o
 ## Examples
 
 ```sh
+# tables (OMS-D1..D6): keep a sheet with its results, ask it, see where a value came from; formulas over a CSV file
+nxdb import runs.nxs runs.nxdbp --nxs && nxdb table eval runs.nxdbp "Runs.Rate.max()"
+nxdb explain runs.nxdbp "Runs.Total[3]" --table
+nxdb view new ops.csv ops.nxs --sheet Ops && nxdb view check ops.nxs
 # embodied body (NXDB-58): screen map + task list in one journal
 nxdb body init ~/agent-body && nxdb body observe ~/agent-body --app editor --tree home.json
 nxdb body task add ~/agent-body "Ship it" && nxdb body verify ~/agent-body

@@ -4,7 +4,8 @@
 
 Teach a whole document to a topic of an NXDB store: office files (doc, docx, odt, rtf, ppt, pptx, odp, xls, xlsx,
 ods, csv, ...), PDFs and e-books (epub) are converted to Markdown by nexus-engine's isolated `nexus-docconv`;
-Markdown (`.md`, `.markdown`) and text (`.txt`) files are read directly. The Markdown is split into heading-aware
+Markdown (`.md`, `.markdown`) and text (`.txt`) files are read directly. Sheets (`.nxs`) and table files are taught as one
+sentence per row, so that numbers keep their units ([tables.md](tables.md)). The Markdown is split into heading-aware
 parts of about 4,000 characters, each taught as one document with the file name as its source (`report.docx`,
 `report.docx#part-2`, ...), so `compose` cites the file and part an answer came from.
 

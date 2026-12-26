@@ -2,6 +2,20 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — Tables with formulas, units and exact numbers (OMS-D1 to D6)
+
+### Added
+- `nxdb import SHEET.nxs TABLE.nxdbp --nxs` keeps a plain-text sheet with its calculated columns in one checked file, and
+  `nxdb export TABLE.nxdbp SHEET.nxs --nxs` gives the same sheet back byte for byte.
+- `nxdb table show | check | eval` reads a sheet, a table or a view. All problems of a sheet come at once, with their place.
+- `nxdb view new | check`: formulas over rows that stay in a CSV or Parquet file. The first open packs the rows into a copy,
+  later opens read the copy. Columns that only one side has are reported.
+- `nxdb explain FILE CELL --table` shows which cells a calculated value was made from.
+- `nxdb store import` takes `.nxs` and `.nxdbp` files and writes one sentence per row, so that a number that reaches a model
+  keeps its unit and its uncertainty.
+- Guide with measurements: [features/tables.md](features/tables.md). Format: [files/nxdb-table-format.md](files/nxdb-table-format.md).
+  Idea source credited in [CREDITS.md](../CREDITS.md). No new dependency.
+
 ## 2026-12-26 — The secret scan judges the change, not the branches of others
 
 ### Changed

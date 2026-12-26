@@ -1,0 +1,31 @@
+// Decode speed of one model on two machines, five runs each (illustrative numbers).
+const Target = 20tok/s
+const Weights = 4.1GB
+
+sheet Runs
+
+Seconds : Number s
+Tokens  : Number tok
+Rate    : Number tok/s
+
+| Machine | Run | Tokens | Seconds | Rate | Beats | Total |
+| ------- | --- | ------ | ------- | ---- | ----- | ----- |
+| laptop  | 1   | 256    | 13.9    | *    | *     | *     |
+| laptop  | 2   | 256    | 14.2    | *    | *     | *     |
+| laptop  | 3   | 256    | 13.7    | *    | *     | *     |
+| desktop | 1   | 256    | 9.8     | *    | *     | *     |
+| desktop | 2   | 256    | 10.1    | *    | *     | *     |
+
+Rate  := Tokens / Seconds
+Beats := Rate >= Target
+Total := prev(Total, 0s) + Seconds
+
+sheet Summary
+
+| Label            | Value                                  |
+| ---------------- | -------------------------------------- |
+| Mean rate        | = Runs.Rate.estimate()                 |
+| Fastest          | = Runs.Rate.max()                      |
+| Wall time        | = Runs.Seconds.sum().to('min')         |
+| Bandwidth needed | = (Weights * Target / 1tok).to('GB/s') |
+| Runs over target | = Runs.Beats.trues()                   |
