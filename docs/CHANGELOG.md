@@ -2,6 +2,12 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — Public site: search engines find the site map
+
+### Added
+- `site/robots.txt` names the site map. Two tests check that every address in the site map is a page, and that the title and
+  the description of every page are filled in (`site/tools/browse.test.mjs`).
+
 ## 2026-12-26 — Public site: every Visual Lab follows the code
 
 ### Changed
