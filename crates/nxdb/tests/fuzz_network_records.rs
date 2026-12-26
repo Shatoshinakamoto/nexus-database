@@ -619,7 +619,16 @@ fn head_of(format: &str, created_at: i64, apps: &Value, app_fps: &Value, segment
 
 /// Signs `head` with `k` (envelope v1: Ed25519 over the exact head text) and returns the pack.
 fn sign_pack(k: &Ed25519KeyPair, head: &Value, segments: BTreeMap<String, String>) -> Pack {
-    let head = head.to_string();
+    // Honest object heads are serialized through the same typed field order as the
+    // production writer. Preserve malformed/array objects verbatim for refusal tests.
+    let head = if head.is_object() {
+        match serde_json::from_value::<bp::Head>(head.clone()) {
+            Ok(parsed) => serde_json::to_string(&parsed).expect("canonical test head"),
+            Err(_) => head.to_string(),
+        }
+    } else {
+        head.to_string()
+    };
     Pack {
         public_key: public(k),
         signature: sign_hex(k, head.as_bytes()),
