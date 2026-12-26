@@ -2,6 +2,20 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — The secret scan judges the change, not the branches of others
+
+### Changed
+- CI: the secret scan fails for a finding in the history of the tested commit or in its files. A finding on another branch is a
+  warning in the log. Before, a made-up test token on one unfinished branch failed all pull requests
+  ([commands/ci.md](commands/ci.md)).
+
+## 2026-12-26 — A release holds the licence texts
+
+### Fixed
+- `release.yml` adds `LICENSE-MIT` and `LICENSE-APACHE` to the files of a release. Until now the programs were published without
+  them. The next release has them; published releases are unchanged ([commands/ci.md](commands/ci.md)). The licences of the
+  packages inside the program are named in its SBOM file (`nxdb-*.cdx.json`), without their full texts.
+
 ## 2026-12-26 — Public site: pages and labs follow the database code of 26 December
 
 ### Added
