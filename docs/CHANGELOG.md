@@ -2,6 +2,18 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — Public site: a guide for tables, and skills that send stay here
+
+### Added
+- Guide "Tables with formulas and units" (`site/content/learn/tables.page`): sheets, table files, views over CSV and Parquet files, where a
+  value comes from, and tables in a store. Every command was run with a program built from main
+  ([features/tables.md](features/tables.md)).
+
+### Changed
+- The pages on skills and on sharing say that a pack leaves out skills that send, pay or delete, and that text typed on the last
+  screen is named. The library, command and MCP pages are built from the current source.
+- After #61: a copy of a server copies the signed votes, `GET /v1/pack-votes-export` is listed, and the roadmap shows
+  NXDB-24 as built without a gain and NXDB-78 as not used yet in this repository.
 ## 2026-12-26 — NXDB-24 measured: a learned index needs 100,000 evenly spread keys, which nothing here has
 
 ### Added

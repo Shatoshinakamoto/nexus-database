@@ -11,10 +11,9 @@ lab: nxdb-serve-snapshot
 # HTTP routes
 
 :::plain What this page is
-HTTP is the way a browser talks to a web site, and other programs can use it too. `nxdb` has two servers that speak it.
+HTTP is how a browser talks to a web site. `nxdb` has two servers that speak it.
 `nxdb serve` keeps your store and answers questions about it. `nxdb snapshot serve` hands out a frozen copy, which you
-can sign. A *route* is one address of a server together with what you may do there: `GET` asks for something, `POST`
-sends something. To set a server up, take the [tutorial](../tutorials/snapshot-http-server.html).
+can sign. A *route* is one address of a server and what you may do there: `GET` asks, `POST` sends. To set a server up, take the [tutorial](../tutorials/snapshot-http-server.html).
 :::
 
 | | `nxdb serve` | `nxdb snapshot serve` |
@@ -82,6 +81,7 @@ given answers 404.
 | `GET /v1/packs/{sha256}/replays` | main, reader | `--packs` | How many keys said that each skill worked |
 | `POST /v1/packs/{sha256}/replays` | main, reader | `--packs` | Takes one signed report on one skill |
 | `GET /v1/pack-warnings?app=` | main, reader | `--packs` | Packs that several voters report as broken |
+| `GET /v1/pack-votes-export?after=&limit=` | main, reader | `--packs` | Signed votes, for a copy |
 | `GET /v1/pack-consensus?kind=&app=&name=` | main, reader | `--packs` | Skills or recipes that several publishers share. `kind` is `skills` or `recipes` |
 | `GET /v1/bodies?capability=&app=&os=&sandbox=&device=&after=&limit=` | main, reader | `--embodied` | Machines that offer help, from their signed notices. `limit` up to 200, 50 without it |
 | `POST /v1/bodies` | main, reader | `--embodied` | Takes one signed notice |

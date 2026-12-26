@@ -47,7 +47,6 @@ export const LIBRARY_ONLY = {
   'NXDB-28': [['SsmStateStore'], 'families.rs'],
   'NXDB-22': [['SparseFfnSelector'], 'tiers.rs'],
   'NXDB-23': [['MemoryLookupPartition'], 'tiers.rs'],
-  'NXDB-24': [['LearnedCdfIndex'], 'tiers.rs'],
   'NXDB-9d': [['safeguard_map'], 'guards.rs'],
   'NXDB-9e': [['apply_steering_toggle'], 'self_train.rs'],
   'NXDB-9h': [['ContentSafetyDetector'], 'guards.rs'],
@@ -89,7 +88,9 @@ export function statusOf(cell) {
   const start = t.slice(0, 400);
   if (/^(not planned|not needed|closed)/.test(t)) return 'no';
   // A row may keep the day it was finished and say behind it that nothing uses the part (NXDB-78).
-  if (/^(?:done\b[^|]{0,200}?\. )?library, nothing calls it yet/.test(t)) return 'library';
+  if (/^(?:done\b[^|]{0,200}?\. )?library(?:, nothing calls it yet| in this repository)/.test(t)) return 'library';
+  // Library code that was measured and gave nothing (NXDB-24): built, and its goal missed.
+  if (/^library, measured\b[^.|]{0,80}?\bno gain\b/.test(t)) return 'missed';
   if (/^(partly|partial|harness done|40a and 40b done)/.test(t) || /^done [\d-]+ except/.test(t)) return 'partial';
   if (/^(done|built|passed|study done)/.test(t)) return /(?:goal|targets?) not met|no gain on every shape|\bnegative\b/.test(start.slice(0, 160)) ? 'missed' : 'done';
   if (/^router part tested [\d-]+: negative/.test(t)) return 'missed';

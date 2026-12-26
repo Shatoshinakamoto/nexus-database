@@ -43,10 +43,9 @@
 <div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">Both servers have tests, and every example on this page was run on one Linux computer. A run between two computers over a real network is still open.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-serve-snapshot.html">See it move: Reading a shared store piece by piece, with checks</a><a class="pill" href="../reference/features/network-server.html">Full document: NXDB network server</a><a class="pill" href="../reference/features/snapshot-sharing.html">Full document: Snapshot sharing: read-only stores, remote range mirrors, pulls</a><a class="pill" href="../reference/features/embodied-network.html">Full document: Network records of embodied bodies: directory, consensus skills, witnessed done, reputation</a><a class="pill" href="../reference/features/body-gaps.html">Full document: "Cannot do yet" counts, gap reports and the gap board</a><a class="pill" href="../reference/files/nxdb-serve-tenants.html">Full document: nxdb serve tenants file</a><a class="pill" href="../reference/commands/nxdb-snapshot.html">Full document: nxdb snapshot</a></p></div>
 
 <aside class="callout plain"><p class="callout-title">What this page is</p><div class="callout-body">
-<p>HTTP is the way a browser talks to a web site, and other programs can use it too. <code>nxdb</code> has two servers that speak it.
+<p>HTTP is how a browser talks to a web site. <code>nxdb</code> has two servers that speak it.
 <code>nxdb serve</code> keeps your store and answers questions about it. <code>nxdb snapshot serve</code> hands out a frozen copy, which you
-can sign. A <em>route</em> is one address of a server together with what you may do there: <code>GET</code> asks for something, <code>POST</code>
-sends something. To set a server up, take the <a href="../tutorials/snapshot-http-server.html">tutorial</a>.</p>
+can sign. A <em>route</em> is one address of a server and what you may do there: <code>GET</code> asks, <code>POST</code> sends. To set a server up, take the <a href="../tutorials/snapshot-http-server.html">tutorial</a>.</p>
 </div></aside>
 <div class="table-wrap"><table>
 <thead>
@@ -236,6 +235,12 @@ given answers 404.</p>
 <td>main, reader</td>
 <td><code>--packs</code></td>
 <td>Packs that several voters report as broken</td>
+</tr>
+<tr>
+<td><code>GET /v1/pack-votes-export?after=&amp;limit=</code></td>
+<td>main, reader</td>
+<td><code>--packs</code></td>
+<td>Signed votes, for a copy</td>
 </tr>
 <tr>
 <td><code>GET /v1/pack-consensus?kind=&amp;app=&amp;name=</code></td>
@@ -813,7 +818,7 @@ whole store, use a snapshot.</li>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (235)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (242)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

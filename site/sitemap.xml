@@ -74,6 +74,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb-roles.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb-snapshot.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb-store-tiers.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb-tables-bench.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb34-score.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb36-oneshot.html</loc></url>
@@ -93,6 +94,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/site-check-labs.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/site-check-pages.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/win-cross-check.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/configuration/gitattributes.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/configuration/site-live-workflow.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/configuration/site-tools-package.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/configuration/site-vercel.html</loc></url>
@@ -159,6 +161,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/storage-planner.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/store-edits.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/sweep-slices.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/features/tables.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/tiers.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/tool-routing.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/wear-budget.html</loc></url>
@@ -174,6 +177,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/files/nxdb-sliced-sketch.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/files/nxdb-store-edits.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/files/nxdb-store-layout.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/files/nxdb-table-format.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/files/nxdb-temperatures.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/files/nxdb-wear-ledger.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/files/placement-input.html</loc></url>
@@ -188,6 +192,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb-verified-map-bench.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb-word-variants.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb18-partition-cache.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb24-learned-index.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb27-decision-primitives.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb27b-router-temperature.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb34-vs-catdb.html</loc></url>
@@ -251,7 +256,9 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb64b-https-cost.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb7-escalation.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb77-paraphrase-hits.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb81-latent-prefix-bytes.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb82-lowbit-lookup.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb88-body-read-replicas.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb91-notebook-retrieval.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb97-notebook-inflections.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb9c-guard-model.html</loc></url>
@@ -299,6 +306,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/learn/tool-routing.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/escalation.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/research-cache.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/tables.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/notebook-and-roles.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/storage-physics.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/partition-files.html</loc></url>
