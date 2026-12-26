@@ -10,11 +10,12 @@
 //!   - `nxdb store tiers apply | verify`: exit code 1 when nothing could be moved or a check found an error.
 //!   - A part of a store that is in an archive is not called damaged: the commands that need it say how to bring it back.
 //!   - A mistake that a command finds late shows the help of that command, not all of it.
+//!   - A text that is one word of the longest length does not make the store unreadable afterwards.
 //!
 //! Inputs / outputs: a private temporary folder per test, removed at the end. No network, no keys.
 //!
 //! Security: regression tests for CWE-754 (unusual conditions not checked), CWE-459 (incomplete cleanup), CWE-248
-//! (uncaught exception) and NIST AC-6 (a command that reads writes nothing unless it was asked to).
+//! (uncaught exception), CWE-190 (a length that wraps) and NIST AC-6 (a command that reads writes nothing unless it was asked to).
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -633,4 +634,33 @@ fn a_late_usage_error_shows_the_help_of_its_command() {
     let out = nxdb(&args);
     assert_eq!(out.status.code(), Some(1), "{}", err_of(&out));
     assert!(err_of(&out).contains("there is no folder") && !gone.exists());
+}
+
+/// Findings of 2026-12-26: a text that is one word of exactly 65,536 bytes was taken, and after it every question, every
+/// removal and every compaction failed. One byte less and one byte more are tried beside it.
+#[test]
+fn the_longest_word_leaves_the_store_usable() {
+    let t = tmp("longest");
+    let st = small_store(&t);
+    let page = t.0.join("page.txt");
+    let mut ids = Vec::new();
+    for (n, c) in [(65_535usize, "q"), (65_536, "w")] {
+        std::fs::write(&page, c.repeat(n)).unwrap();
+        let r = ok(&["store", "teach", s(&st), "--leaf", "A/X/x", "--file", s(&page)]);
+        ids.push(r["id"].as_u64().unwrap().to_string());
+    }
+    // Longer than a taught text may be: refused as a whole, nothing cut.
+    std::fs::write(&page, "z".repeat(65_537)).unwrap();
+    assert!(!nxdb(&["store", "teach", s(&st), "--leaf", "A/X/x", "--file", s(&page)]).status.success());
+    let finds = |q: &str| {
+        let r = ok(&["store", "query", s(&st), q]);
+        r["matches"].as_array().unwrap().len()
+    };
+    assert!(finds("orchard") > 0);
+    ok(&["store", "compact", s(&st)]);
+    assert!(finds("orchard") > 0);
+    for id in &ids {
+        ok(&["store", "forget", s(&st), id]);
+    }
+    assert!(finds("orchard") > 0);
 }

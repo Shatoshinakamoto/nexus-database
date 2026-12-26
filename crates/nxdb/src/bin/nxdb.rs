@@ -5289,7 +5289,18 @@ fn snapshot_cli(args: &[String]) -> Result<(), (u8, String)> {
     let token = || std::env::var("NXDB_SNAPSHOT_TOKEN").ok().filter(|t| !t.is_empty());
     let source = |what: &str| -> Result<Arc<dyn snapshot::RangeSource>, (u8, String)> {
         if what.starts_with("http://") {
-            Ok(Arc::new(snapshot::HttpSource::new(what, token()).map_err(rt)?))
+            let src = snapshot::HttpSource::new(what, token()).map_err(rt)?;
+            // A minute without a word looks like a program that hangs, so each wait is told (stderr, so the JSON on
+            // stdout stays alone).
+            Ok(Arc::new(src.tell_waits(|w| {
+                use std::io::Write;
+                // `writeln!` and not `eprintln!`: a closed stderr must not end the program (CWE-248).
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "nxdb: the server is busy; asking again in {:.1} s",
+                    w.as_secs_f64()
+                );
+            })))
         } else {
             Ok(Arc::new(snapshot::DirSource::new(Path::new(what))))
         }

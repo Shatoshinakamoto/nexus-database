@@ -90,10 +90,19 @@ const MAX_FILE_BYTES: u64 = 4 << 30;
 pub const MAX_RANGE: u64 = 8 << 20;
 /// Largest HTTP response head.
 const MAX_HEAD: usize = 16 << 10;
+/// Cap of the body of an error answer (a short JSON text).
+const MAX_ERROR_BODY: u64 = 4 << 10;
 /// Largest JSON response body the HTTP client accepts (context / query answers).
 pub const MAX_JSON_RESPONSE: u64 = 16 << 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long one request may wait in total for a server that is busy (answer 429, or 503 with a time to wait). The
+/// server's budget is counted in windows of one minute, so a little more than one window always reaches the next one.
+///
+/// SECURITY: bounded, so a server that is always busy cannot hold a question for ever (CWE-400, CWE-835).
+const BUSY_WAIT: Duration = Duration::from_secs(75);
+/// Shortest wait before a request is sent again, also when the server says 0 seconds.
+const BUSY_MIN: Duration = Duration::from_millis(100);
 
 /// One listed file of a snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -638,6 +647,25 @@ pub struct HttpSource {
     pub requests: AtomicU64,
     /// Response bytes received (heads and bodies).
     pub bytes_in: AtomicU64,
+    /// Requests sent again because the server was busy (answer 429, or 503 with a time to wait).
+    pub asked_again: AtomicU64,
+    /// Called with the time before each wait for a busy server, so a program can say why it stands still.
+    on_wait: Option<fn(Duration)>,
+}
+
+/// The wait before a request is sent again to a busy server: what the server asked for (`Retry-After`, in seconds),
+/// else 1, 2, 4, ... seconds by `attempt` (0 for the first). `None` when that wait does not fit into `left`, the rest of
+/// the time this request may still wait.
+///
+/// Security: both bounds are the client's own, so the number of the server decides nothing but a wait inside them
+/// (CWE-400).
+fn busy_wait(attempt: u32, retry_after: Option<u64>, left: Duration) -> Option<Duration> {
+    let w = match retry_after {
+        Some(s) => Duration::from_secs(s),
+        None => Duration::from_secs(1 << attempt.min(5)),
+    };
+    let w = w.max(BUSY_MIN);
+    (w <= left).then_some(w)
 }
 
 /// Parses `http://HOST[:PORT][/PREFIX]` with a loopback host into (address, Host header, path prefix).
@@ -712,10 +740,22 @@ impl HttpSource {
             token,
             requests: AtomicU64::new(0),
             bytes_in: AtomicU64::new(0),
+            asked_again: AtomicU64::new(0),
+            on_wait: None,
         })
     }
 
-    /// One request; returns (status, body). Bodies over `cap` are refused before they are read.
+    /// Calls `f` before each wait for a busy server (see [`HttpSource::request`]).
+    pub fn tell_waits(self, f: fn(Duration)) -> HttpSource {
+        HttpSource {
+            on_wait: Some(f),
+            ..self
+        }
+    }
+
+    /// One request; returns (status, body). Bodies over `cap` are refused before they are read. A server that is busy
+    /// (answer 429, or 503 with a time to wait) is asked again after that wait, for at most [`BUSY_WAIT`] in total;
+    /// then the answer is returned like any other status. Every route here only reads, so asking twice changes nothing on the server.
     pub fn request(
         &self,
         method: &str,
@@ -724,6 +764,37 @@ impl HttpSource {
         body: &[u8],
         cap: u64,
     ) -> Result<(u16, Vec<u8>), String> {
+        let mut left = BUSY_WAIT;
+        let mut attempt = 0;
+        loop {
+            let (status, v, retry_after) = self.request_once(method, target, extra, body, cap)?;
+            let wait = match status {
+                429 => busy_wait(attempt, retry_after, left),
+                503 if retry_after.is_some() => busy_wait(attempt, retry_after, left),
+                _ => None,
+            };
+            let Some(w) = wait else {
+                return Ok((status, v));
+            };
+            left -= w;
+            self.asked_again.fetch_add(1, Ordering::Relaxed);
+            if let Some(f) = self.on_wait {
+                f(w);
+            }
+            std::thread::sleep(w);
+            attempt += 1;
+        }
+    }
+
+    /// Sends one request on a new connection; returns (status, body, `Retry-After` in seconds).
+    fn request_once(
+        &self,
+        method: &str,
+        target: &str,
+        extra: &str,
+        body: &[u8],
+        cap: u64,
+    ) -> Result<(u16, Vec<u8>, Option<u64>), String> {
         self.requests.fetch_add(1, Ordering::Relaxed);
         let mut s =
             TcpStream::connect_timeout(&self.addr, CONNECT_TIMEOUT).map_err(|_| "cannot connect".to_string())?;
@@ -743,8 +814,16 @@ impl HttpSource {
         );
         s.write_all(head.as_bytes()).map_err(|_| "cannot send".to_string())?;
         s.write_all(body).map_err(|_| "cannot send".to_string())?;
-        let (status, len, used) = read_response_head(&mut s)?;
+        let ResponseHead {
+            status,
+            len,
+            used,
+            retry_after,
+        } = read_response_head(&mut s)?;
         let len = len.ok_or("response without Content-Length")?;
+        // The text of an error is longer than a small range that was asked for: it gets its own small cap, so the
+        // answer is told by its status and not as "response too large".
+        let cap = if status >= 400 { cap.max(MAX_ERROR_BODY) } else { cap };
         // SECURITY: cap before allocating (CWE-400).
         if len > cap {
             return Err("response too large".into());
@@ -752,7 +831,7 @@ impl HttpSource {
         let mut v = vec![0u8; len as usize];
         s.read_exact(&mut v).map_err(|_| "short response".to_string())?;
         self.bytes_in.fetch_add(used as u64 + len, Ordering::Relaxed);
-        Ok((status, v))
+        Ok((status, v, retry_after))
     }
 
     fn route(path: &str) -> String {
@@ -774,15 +853,34 @@ impl HttpSource {
             MAX_JSON_RESPONSE,
         )?;
         if st != 200 {
-            return Err(format!("server answered {st}"));
+            return Err(answered(st));
         }
         serde_json::from_slice(&v).map_err(|_| "answer is not JSON".to_string())
     }
 }
 
-/// Reads an HTTP/1.1 response head (capped). Returns (status, Content-Length, head bytes). Leftover body bytes are
-/// not expected because the head is read byte-wise up to the blank line.
-fn read_response_head(s: &mut TcpStream) -> Result<(u16, Option<u64>, usize), String> {
+/// The error text for a status that is not the wanted one; 429 names its cause, because the way back differs.
+fn answered(status: u16) -> String {
+    match status {
+        429 => "server answered 429: too many requests, also after waiting; ask again in a minute".into(),
+        s => format!("server answered {s}"),
+    }
+}
+
+/// What a response head says.
+struct ResponseHead {
+    status: u16,
+    /// `Content-Length`.
+    len: Option<u64>,
+    /// Bytes of the head itself.
+    used: usize,
+    /// `Retry-After` in whole seconds; a date or anything else counts as not sent.
+    retry_after: Option<u64>,
+}
+
+/// Reads an HTTP/1.1 response head (capped). Leftover body bytes are not expected because the head is read byte-wise
+/// up to the blank line.
+fn read_response_head(s: &mut TcpStream) -> Result<ResponseHead, String> {
     let mut head = Vec::with_capacity(512);
     let mut b = [0u8; 1];
     // SECURITY: head capped at 16 KiB (CWE-400); read byte-wise so no body byte is consumed.
@@ -805,9 +903,12 @@ fn read_response_head(s: &mut TcpStream) -> Result<(u16, Option<u64>, usize), St
     }
     let status: u16 = parts.next().and_then(|c| c.parse().ok()).ok_or("bad status")?;
     let mut len = None;
+    let mut retry_after = None;
     for l in lines {
         if let Some((k, v)) = l.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("content-length") {
+            if k.trim().eq_ignore_ascii_case("retry-after") {
+                retry_after = v.trim().parse::<u64>().ok();
+            } else if k.trim().eq_ignore_ascii_case("content-length") {
                 if len.is_some() {
                     return Err("duplicate Content-Length".into());
                 }
@@ -817,7 +918,12 @@ fn read_response_head(s: &mut TcpStream) -> Result<(u16, Option<u64>, usize), St
             }
         }
     }
-    Ok((status, len, head.len()))
+    Ok(ResponseHead {
+        status,
+        len,
+        used: head.len(),
+        retry_after,
+    })
 }
 
 impl RangeSource for HttpSource {
@@ -826,7 +932,7 @@ impl RangeSource for HttpSource {
         match st {
             200 => Ok(Some(v)),
             404 => Ok(None),
-            _ => Err(format!("server answered {st}")),
+            _ => Err(answered(st)),
         }
     }
 
@@ -838,7 +944,7 @@ impl RangeSource for HttpSource {
         let extra = format!("Range: bytes={offset}-{last}\r\n");
         let (st, v) = self.request("GET", &Self::route(path), &extra, &[], len)?;
         if st != 206 || v.len() as u64 != len {
-            return Err(format!("server answered {st} for a range"));
+            return Err(format!("{} (for a range)", answered(st)));
         }
         Ok(v)
     }
@@ -1235,6 +1341,52 @@ mod tests {
         ] {
             assert!(parse_loopback_url(bad).is_err(), "{bad}");
         }
+    }
+
+    /// Findings of 2026-12-26, 31: a busy server made a whole question fail. The client now asks again after the wait
+    /// the server names, and gives up inside its own bound.
+    #[test]
+    fn a_busy_server_is_asked_again() {
+        // A server that gives one scripted answer for each connection.
+        let answers = [
+            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Length: 23\r\n\r\n{\"error\":\"rate_limited\"}",
+            "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 0\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\n\r\nabcd",
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 9999\r\nContent-Length: 0\r\n\r\n",
+        ];
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for a in answers {
+                let (mut s, _) = l.accept().unwrap();
+                let mut head = Vec::new();
+                let mut b = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    s.read_exact(&mut b).unwrap();
+                    head.push(b[0]);
+                }
+                s.write_all(a.as_bytes()).unwrap();
+            }
+        });
+        let src = HttpSource::new(&url, None).unwrap();
+        // The text of the 429 is longer than the 4 bytes that were asked for; that must not hide the status.
+        assert_eq!(src.range("router.nxdbp", 0, 4).unwrap(), b"abcd");
+        assert_eq!(src.asked_again.load(Ordering::Relaxed), 2);
+        // 503 without a time to wait is a fault of the server, not a queue: said at once.
+        assert!(src.range("router.nxdbp", 0, 4).unwrap_err().contains("503"));
+        // A wait longer than the client allows is not begun; the reason is named.
+        let e = src.range("router.nxdbp", 0, 4).unwrap_err();
+        assert!(e.contains("too many requests"), "{e}");
+        assert_eq!(src.asked_again.load(Ordering::Relaxed), 2);
+        server.join().unwrap();
+        // Without a number of the server the waits double, and all of them together stay inside the bound.
+        let (mut left, mut waits) = (BUSY_WAIT, Vec::new());
+        while let Some(w) = busy_wait(waits.len() as u32, None, left) {
+            left -= w;
+            waits.push(w.as_secs());
+        }
+        assert_eq!(waits, [1, 2, 4, 8, 16, 32]);
     }
 
     #[test]
