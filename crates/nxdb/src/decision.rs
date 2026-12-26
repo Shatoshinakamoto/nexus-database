@@ -295,13 +295,13 @@ pub fn evaluate(records: &[Record]) -> Report {
 /// The 1-based numbers of the offending lines, in file order. Empty when no line carries the field.
 ///
 /// # Security
-/// A line with an `escalation` field is the OUTPUT of the escalation policy (`escalate decide`), not a plain
+/// A line with an `escalation` field was written by `nexus-runtime decide --escalate-below`, so it is not a plain
 /// decision: the second model has already answered, so its probabilities say nothing about the first model's
-/// confidence. Fitting a temperature on such lines trains the policy on its own output, and the stored temperature
+/// confidence. Fitting a temperature on such lines measures the policy against itself, and the stored temperature
 /// then looks better than it is, silently, on every later decision that uses it (CWE-1025: comparison of data with
 /// the wrong thing; CWE-754 for the unusual input that nothing checked). `escalate fit` refuses a file with one,
 /// naming the lines, instead of quietly fitting on them. Only the top level is read, because that is where
-/// `escalate decide` writes the field; a decision file is untrusted input, so the check never parses more than the
+/// `nexus-runtime` writes the field; a decision file is untrusted input, so the check never parses more than the
 /// records `parse_jsonl` itself would read.
 pub fn escalated_lines(text: &str) -> Vec<usize> {
     let mut out = Vec::new();

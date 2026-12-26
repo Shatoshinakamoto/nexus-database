@@ -887,8 +887,8 @@ fn escalate_cmd(args: &[String]) -> Result<(), (u8, String)> {
                 return Err(usage("escalate fit takes one decision file"));
             }
             let m = model()?;
-            // SECURITY: a line that carries an `escalation` field is this policy's own output (`escalate decide`),
-            // where the second model has already answered. Fitting a temperature on it trains the policy on itself
+            // SECURITY: a line that carries an `escalation` field was written by `nexus-runtime decide --escalate-below`,
+            // where the second model may have answered already. Fitting a temperature on it trains the policy on itself
             // and makes the stored temperature look better than it is, on every later decision (CWE-1025, CWE-754).
             // Asked for by the benchmark thread (NXDB-74), 2026-12-26.
             for (f, text) in &texts {

@@ -762,13 +762,13 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
     use crate::serve_votes as sv;
     let (cfg, role) = (&sh.cfg, policy.role);
     let status = |code: &str| match code {
-        "bad_pack" | "irreversible_step" | "pq_required" | "bad_id" | "bad_vote" | "bad_app" => 400,
+        "bad_pack" | "irreversible_step" | "pq_required" | "bad_id" | "bad_vote" | "bad_app" | "bad_report" => 400,
         // Content rules of a v2 pack at upload (serve_packs::publish): the caller's pack is at fault.
         "recipe_has_values_or_bad_step" | "needs_consent" | "consent_not_share" => 400,
         "consent_expired" | "bad_consent" => 400,
         "own_pack" => 403,
         "not_found" => 404,
-        "stale_vote" | "limit_reached" => 409,
+        "stale_vote" | "stale_report" | "no_such_pair" | "limit_reached" => 409,
         "too_large" => 413,
         "commons_full" | "index_full" => 503,
         _ => 500,
@@ -842,7 +842,7 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
                     if !hourly_budget(sh, "vote", policy, now) {
                         return Resp::err(429, "vote budget exceeded");
                     }
-                    crate::serve_intents::record(&cfg.root, id, &req.body, now as i64)
+                    crate::serve_intents::record(&cfg.root, id, &req.body, min_publishers(cfg), now as i64)
                         .map(|a| serde_json::to_value(a).unwrap_or_default())
                 }
                 _ => return Resp::err(404, "not found"),
