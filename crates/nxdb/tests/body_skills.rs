@@ -5,19 +5,21 @@
 //! compile, parameters for typed text, a full run, divergence stops the run and replans, wrong start refused,
 //! reliability counts, export / import with the digest check, typed text never stored, the MCP tools. Plus the NXDB
 //! parts: skills and their counts live in the hash-chained journal (reopen, fold, verify, history at a moment), a
-//! read-only body refuses runs, and forgetting a skill ends its runs.
+//! read-only body refuses runs, and forgetting a skill ends its runs. NXDB-70: a run that was cut goes on.
 //!
 //! Security tests: CWE-359 (typed argument absent from every file of the body folder), CWE-20 (unknown / oversized
 //! arguments, bad names), CWE-345 (tampered export refused; unknown fields refused), OWASP LLM06 (skill write tools
-//! hidden without --allow-write).
+//! hidden without --allow-write; an action that cannot be undone is not handed out again after a cut).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use nxdb::body::Body;
 use nxdb::body_atlas::{Action, UiNode};
-use nxdb::body_skills::RunStatus;
+use nxdb::body_records::{RecSet, RecordsView};
+use nxdb::body_skills::{canonical, NextStep, RunStatus, MAX_RUNS};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 /// A body in its own temp folder, removed when dropped.
 struct TmpBody(PathBuf);
@@ -370,7 +372,27 @@ fn mcp_skill_tools() {
         st = call("skill_observe", json!({"run": run, "observed": id}));
     }
     assert_eq!(st["status"], json!("done"));
-    assert_eq!(call("skill_list", json!({}))["skills"][0]["ok"], json!(1));
+    let list = call("skill_list", json!({}));
+    assert_eq!(list["skills"][0]["ok"], json!(1));
+    assert!(list.get("unfinished").is_none());
+    // NXDB-70: a restarted server lists the run that was open and goes on with it.
+    let args = json!({"text_1": "y.txt"});
+    let run = call(
+        "skill_begin",
+        json!({"name": "save-as", "current": ids[0], "args": args}),
+    )["run"]
+        .clone();
+    drop(s);
+    let s = server(true);
+    let call = |n: &str, a: serde_json::Value| s.call(n, a.as_object().unwrap()).unwrap();
+    let left = &call("skill_list", json!({"app": "ed"}))["unfinished"];
+    assert_eq!((&left[0]["run"], &left[0]["skill"]), (&run, &json!("save-as")));
+    assert!(call("skill_list", json!({"intent": "print"}))
+        .get("unfinished")
+        .is_none());
+    let st = call("skill_resume", json!({"run": run, "observed": ids[1], "args": args}));
+    assert_eq!((&st["status"], &st["index"]), (&json!("next"), &json!(1)));
+    call("skill_abort", json!({"run": run}));
     assert_eq!(
         s.call(
             "skill_begin",
@@ -431,6 +453,213 @@ fn cli_skill_commands() {
     let _ = std::fs::remove_file(&f);
     assert_eq!(ok(&["body", "skill", "list", dir]), json!([]));
     assert!(ok(&["body", "verify", dir])["checkpoint_matches"].as_bool().unwrap());
+}
+
+fn text(v: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([("text_1".to_string(), v.to_string())])
+}
+
+/// What `skill_begin`, `skill_observe` or `skill_resume` handed out.
+fn next(s: RunStatus) -> NextStep {
+    match s {
+        RunStatus::Next(n) => n,
+        x => panic!("{x:?}"),
+    }
+}
+
+/// NXDB-70: the body is closed in the middle of a run (as after a restart) and opened again.
+#[test]
+fn nxdb70_a_cut_run_goes_on_where_it_was() {
+    let (t, mut b) = new_body("cut");
+    let ids = app(&mut b, 3);
+    b.skill_compile("save-as", &ids[0], &ids[4], 3).unwrap();
+    let reopen = |b: Body| {
+        drop(b);
+        Body::open_rw(&t.0).unwrap()
+    };
+    let run = b.skill_begin("save-as", &ids[0], text("first-secret.txt")).unwrap().run;
+    next(b.skill_observe(&run, &ids[1]).unwrap());
+    next(b.skill_observe(&run, &ids[2]).unwrap());
+    // Cut before the text was typed.
+    let mut b = reopen(b);
+    assert_eq!(b.skill_observe(&run, &ids[3]).unwrap_err(), "unknown_run");
+    let left = b.skill_unfinished().unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!((&left[0].run, left[0].skill.as_str()), (&run, "save-as"));
+    assert_eq!((left[0].index, left[0].of), (2, 4));
+    assert_eq!(b.skill_resume("0", &ids[2], text("x")).unwrap_err(), "unknown_run");
+    // The text was never kept, so it must be given again.
+    assert_eq!(
+        b.skill_resume(&run, &ids[2], BTreeMap::new()).unwrap_err(),
+        "missing_argument"
+    );
+    let n = next(b.skill_resume(&run, &ids[2], text("second-secret.txt")).unwrap());
+    assert_eq!((n.index, n.of, n.maybe_done), (2, 4, false));
+    assert_eq!(n.text.as_deref(), Some("second-secret.txt"));
+    // Cut again, this time after the text was typed: the screen tells, and no text is needed any more.
+    let mut b = reopen(b);
+    let n = next(b.skill_resume(&run, &ids[3], BTreeMap::new()).unwrap());
+    assert_eq!((n.index, n.action.kind.as_str()), (3, "key"));
+    // Cut after the last action: the run is done.
+    let mut b = reopen(b);
+    let done = b.skill_resume(&run, &ids[4], BTreeMap::new()).unwrap();
+    assert!(matches!(done, RunStatus::Done { skill, .. } if skill == "save-as"));
+    assert_eq!(b.skill_unfinished().unwrap(), []);
+    assert_eq!(
+        b.skill_resume(&run, &ids[4], BTreeMap::new()).unwrap_err(),
+        "unknown_run"
+    );
+    let k = b.skills().unwrap().get("save-as").unwrap();
+    assert_eq!((k.ok, k.fail), (1, 0), "one run, counted once");
+    b.fold().unwrap();
+    drop(b);
+    let raw = all_bytes(&t.0);
+    assert!(
+        !raw.windows(6).any(|w| w == b"secret"),
+        "typed text must never be stored"
+    );
+}
+
+/// NXDB-70: another screen, an abandoned run, a skill that is gone or not the same, and a reader.
+#[test]
+fn nxdb70_a_cut_run_ends_when_it_cannot_go_on() {
+    let (t, mut b) = new_body("cut-ends");
+    let ids = app(&mut b, 3);
+    let export = |b: &mut Body| {
+        b.skill_compile("save-as", &ids[0], &ids[4], 3).unwrap();
+        b.skills().unwrap().export("save-as").unwrap()
+    };
+    let first = export(&mut b);
+    let mut runs = Vec::new();
+    for _ in 0..3 {
+        runs.push(b.skill_begin("save-as", &ids[0], text("a.txt")).unwrap().run);
+    }
+    drop(b);
+    // Only a writer can go on; a reader sees the runs.
+    let mut ro = Body::open(&t.0).unwrap();
+    assert_eq!(ro.skill_unfinished().unwrap().len(), 3);
+    assert_eq!(
+        ro.skill_resume(&runs[0], &ids[0], text("a.txt")).unwrap_err(),
+        "read_only"
+    );
+    drop(ro);
+    let mut b = Body::open_rw(&t.0).unwrap();
+    // Another screen: diverged, with a way from there, and counted. No text is asked for first.
+    match b.skill_resume(&runs[0], &ids[2], BTreeMap::new()).unwrap() {
+        RunStatus::Diverged { expected, replan, .. } => {
+            assert_eq!(expected, ids[1]);
+            assert_eq!(replan.unwrap().steps.len(), 2);
+        }
+        x => panic!("{x:?}"),
+    }
+    // A cut run can be abandoned without being resumed first.
+    b.skill_abort(&runs[1]).unwrap();
+    assert_eq!(b.skill_abort(&runs[1]).unwrap_err(), "unknown_run");
+    assert_eq!(b.skills().unwrap().get("save-as").unwrap().fail, 2);
+    assert_eq!(b.skill_unfinished().unwrap().len(), 1);
+    // Forgetting the skill ends its runs, also when a skill of the same name comes back.
+    b.skill_forget("save-as").unwrap();
+    assert_eq!(export(&mut b), first);
+    assert_eq!(
+        b.skill_resume(&runs[2], &ids[0], text("a.txt")).unwrap_err(),
+        "unknown_run"
+    );
+    // SECURITY: a position that names other content of the skill is not used (CWE-345).
+    let run = b.skill_begin("save-as", &ids[0], text("a.txt")).unwrap().run;
+    let mut at = b.stores().unwrap().get("skill_run", &run).unwrap();
+    at["digest"] = json!("0".repeat(64));
+    b.stores_write(vec![RecSet::put("skill_run", &run, at)]).unwrap();
+    assert_eq!(
+        b.skill_resume(&run, &ids[0], text("a.txt")).unwrap_err(),
+        "skill_changed"
+    );
+}
+
+/// NXDB-70, OWASP LLM06: the run is cut at "Send". Nobody knows whether it was pressed, so it is not handed out again.
+#[test]
+fn nxdb70_an_action_that_cannot_be_undone_is_not_handed_out_again() {
+    let (t, mut b) = new_body("cut-send");
+    let ids: Vec<String> = ["Draft", "Ready", "Sent", "Inbox"]
+        .iter()
+        .map(|n| b.observe_tree("mail", &screen(n, &["Send"])).unwrap().id)
+        .collect();
+    let acts = [
+        act("click", "button:Check"),
+        act("click", "button:Send"),
+        act("click", "button:Close"),
+    ];
+    for _ in 0..3 {
+        for (k, a) in acts.iter().enumerate() {
+            b.record(&ids[k], a, &ids[k + 1], true).unwrap();
+        }
+    }
+    b.skill_compile("send", &ids[0], &ids[3], 3).unwrap();
+    let run = b.skill_begin("send", &ids[0], BTreeMap::new()).unwrap().run;
+    // Without a cut the step is handed out as always (the executor asks the person).
+    assert_eq!(next(b.skill_observe(&run, &ids[1]).unwrap()).action, acts[1]);
+    drop(b);
+    let mut b = Body::open_rw(&t.0).unwrap();
+    for _ in 0..2 {
+        match b.skill_resume(&run, &ids[1], BTreeMap::new()).unwrap() {
+            RunStatus::AskPerson(n) => assert_eq!((n.index, n.action), (1, acts[1].clone())),
+            x => panic!("{x:?}"),
+        }
+        assert_eq!(b.skill_observe(&run, &ids[2]).unwrap_err(), "unknown_run", "not open");
+    }
+    // The person has pressed it (or it had been pressed): the run goes on after it.
+    let n = next(b.skill_resume(&run, &ids[2], BTreeMap::new()).unwrap());
+    assert_eq!((n.index, &n.action), (2, &acts[2]));
+    let done = b.skill_observe(&run, &ids[3]).unwrap();
+    assert!(matches!(done, RunStatus::Done { .. }));
+    let answer = serde_json::to_value(RunStatus::AskPerson(n)).unwrap();
+    assert_eq!(answer["status"], json!("ask_person"));
+}
+
+/// NXDB-70: a step of an imported skill that leaves the screen as it is.
+#[test]
+fn nxdb70_a_step_that_does_not_change_the_screen_may_have_been_done() {
+    let (t, mut b) = new_body("cut-same");
+    let ids = app(&mut b, 3);
+    b.skill_compile("save-as", &ids[0], &ids[4], 3).unwrap();
+    let mut skill = b.skills().unwrap().export("save-as").unwrap()["skill"].take();
+    skill["name"] = json!("again");
+    let mut same = skill["steps"][2].clone();
+    same["expect_to"] = same["expect_from"].clone();
+    skill["steps"].as_array_mut().unwrap().insert(2, same);
+    let hash = Sha256::digest(canonical(&skill));
+    let sha256: String = hash.iter().map(|x| format!("{x:02x}")).collect();
+    b.skill_import(&json!({"skill": skill, "sha256": sha256}), false)
+        .unwrap();
+    let run = b.skill_begin("again", &ids[0], text("a.txt")).unwrap().run;
+    next(b.skill_observe(&run, &ids[1]).unwrap());
+    let first = next(b.skill_observe(&run, &ids[2]).unwrap());
+    assert!(!first.maybe_done && serde_json::to_value(&first).unwrap().get("maybe_done").is_none());
+    drop(b);
+    let mut b = Body::open_rw(&t.0).unwrap();
+    let n = next(b.skill_resume(&run, &ids[2], text("a.txt")).unwrap());
+    assert!(n.maybe_done && n.index == 2);
+    assert_eq!(serde_json::to_value(&n).unwrap()["maybe_done"], json!(true));
+}
+
+/// NXDB-70 (CWE-400): positions nobody comes back to give way, oldest first; open runs stay.
+#[test]
+fn nxdb70_kept_positions_are_bounded() {
+    let (t, mut b) = new_body("cut-many");
+    let ids = app(&mut b, 3);
+    b.skill_compile("save-as", &ids[0], &ids[4], 3).unwrap();
+    let begin = |b: &mut Body| b.skill_begin("save-as", &ids[0], text("a.txt")).map(|n| n.run);
+    let old: Vec<String> = (0..MAX_RUNS).map(|_| begin(&mut b).unwrap()).collect();
+    assert_eq!(begin(&mut b).unwrap_err(), "too_many_runs");
+    drop(b);
+    let mut b = Body::open_rw(&t.0).unwrap();
+    let new: Vec<String> = (0..3).map(|_| begin(&mut b).unwrap()).collect();
+    let left = b.skill_unfinished().unwrap();
+    assert_eq!(left.len(), MAX_RUNS);
+    let held = |r: &String| left.iter().any(|u| u.run == *r);
+    assert!(new.iter().all(held));
+    assert_eq!(old.iter().filter(|r| held(r)).count(), MAX_RUNS - 3);
+    b.skill_forget("save-as").unwrap();
+    assert_eq!(b.stores().unwrap().count("skill_run"), 0);
 }
 
 /// ENW-34: a renamed control is resolved by closest name in the run only; the stored skill is unchanged.

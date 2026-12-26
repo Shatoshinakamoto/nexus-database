@@ -75,7 +75,7 @@ use crate::body_kb;
 use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
 use crate::body_pack::target_irreversible;
 use crate::body_records::{self, RecSet, Records};
-use crate::body_skills::{self, NextStep, Run, RunStatus, Skill, SkillRec, SkillStep, Skills};
+use crate::body_skills::{Skill, SkillRec, SkillStep, Skills};
 use crate::body_trails::{self, Associate, Link, NamedTrail, TrailStep, Trails};
 use crate::body_waits::{self, WaitRecommendation, Waits};
 use crate::partition::{LazySegment, PartitionReader, PartitionWriter, SegmentKind};
@@ -94,6 +94,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[path = "body_fork.rs"]
 mod fork;
 pub use fork::ForkReport;
+
+/// Runs of a skill, and how a run that was cut goes on (NXDB-70).
+#[path = "body_runs.rs"]
+mod runs;
+pub use runs::UnfinishedRun;
 
 /// Folder format name (checkpoint attribute `body_format`) written now. NXDB-58.33c: v12 holds v11's segments; a
 /// small checkpoint may place them on 64-byte boundaries (partition attribute `segment_align`), which a v11 reader
@@ -3057,8 +3062,8 @@ pub struct Body {
     journal_len: u64,
     writer: Option<Writer>,
     poisoned: bool,
-    /// Open skill runs (NXDB-58.5): memory only, never journaled (they hold the text an agent types).
-    runs: Runs,
+    /// Open skill runs (NXDB-58.5): memory only (they hold the text an agent types); only the position is journaled.
+    runs: runs::Runs,
     auto_fold: u64,
     rng: SystemRandom,
     /// Undo bytes kept for code edits (runtime setting, never journaled).
@@ -3091,16 +3096,6 @@ pub struct Body {
     /// NXDB-58.33b: journal history bytes a writer keeps (0 = all; runtime setting, never journaled). A fold that
     /// leaves more than twice this cuts the history down to about this much ([`Body::trim_keep`]).
     history_keep: u64,
-}
-
-/// Open skill runs. Debug prints the count only, never the typed text a run holds (CWE-532).
-#[derive(Default)]
-struct Runs(BTreeMap<String, Run>);
-
-impl std::fmt::Debug for Runs {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Runs({})", self.0.len())
-    }
 }
 
 /// Debug-printable holder (faculties can be large; Debug prints counts only).
@@ -3280,7 +3275,7 @@ impl Body {
             ckpt: c,
             writer,
             poisoned: false,
-            runs: Runs::default(),
+            runs: runs::Runs::default(),
             half_life_ms: body_competence::DEFAULT_HALF_LIFE_MS,
             auto_fold: DEFAULT_AUTO_FOLD,
             rng: SystemRandom::new(),
@@ -4276,153 +4271,13 @@ impl Body {
     /// `unknown_skill`, `read_only`, journal errors.
     pub fn skill_forget(&mut self, name: &str) -> Result<(), String> {
         self.fac.0.skills()?.check_known(name)?;
-        self.commit(&Op::SkillForget { name: name.to_string() }, self.next_t())?;
-        self.runs.0.retain(|_, r| r.name != name);
-        Ok(())
+        self.end_runs_of(name)?;
+        self.commit(&Op::SkillForget { name: name.to_string() }, self.next_t())
     }
 
     /// Proven multi-step routes between labelled states of `app` that could become skills (nothing stored).
     pub fn skill_suggest(&self, app: &str, min_successes: u64) -> Result<Vec<(String, String, usize)>, String> {
         self.fac.0.skills()?.suggest(self.fac.0.atlas()?, app, min_successes)
-    }
-
-    /// Starts a run of skill `name` from screen `current` with values for its parameters; returns the first step.
-    /// The values live only in this in-memory run (never journaled, CWE-359).
-    ///
-    /// # Errors
-    /// `read_only` (a run's outcome must be journaled), `unknown_skill`, `irreversible_step` (a step that sends, pays
-    /// or deletes and that this machine knows only from a peer), `wrong_start`, `bad_argument` (unknown name, above
-    /// 4 KiB, or a NUL byte), `missing_argument`, `too_many_runs`.
-    pub fn skill_begin(
-        &mut self,
-        name: &str,
-        current: &str,
-        args: BTreeMap<String, String>,
-    ) -> Result<NextStep, String> {
-        if self.writer.is_none() {
-            return Err("read_only".into());
-        }
-        let skills = self.fac.0.skills()?;
-        let skill = skills.get(name).ok_or("unknown_skill")?;
-        // SECURITY: ENW-12 also for what was stored before imports refused it (OWASP LLM06): a peer's skill with such a
-        // step, and a skill compiled here over a step that only a peer has shown. Both stay in the body and can be read
-        // or forgotten, but are never handed out step by step. The atlas is read only when a step's name asks for it.
-        for s in skill.steps.iter().filter(|s| target_irreversible(&s.action.target)) {
-            if skills.is_peer(name)
-                || self
-                    .fac
-                    .0
-                    .atlas()?
-                    .step_blocked(&s.expect_from, &s.action, &s.expect_to)
-            {
-                return Err("irreversible_step".into());
-            }
-        }
-        if current != skill.start_state {
-            return Err("wrong_start".into());
-        }
-        for (k, v) in &args {
-            if !skill.params.contains(k) || v.len() > body_skills::MAX_ARGUMENT_BYTES || v.contains('\0') {
-                return Err("bad_argument".into());
-            }
-        }
-        if skill.params.iter().any(|p| !args.contains_key(p)) {
-            return Err("missing_argument".into());
-        }
-        if self.runs.0.len() >= body_skills::MAX_RUNS {
-            return Err("too_many_runs".into());
-        }
-        let mut raw = [0u8; 16];
-        // SECURITY: run ids from the OS CSPRNG, so a model cannot guess another agent's run (CWE-330).
-        self.rng.fill(&mut raw).map_err(|_| "no randomness".to_string())?;
-        let id = hex(&raw);
-        let run = Run {
-            name: name.to_string(),
-            skill,
-            index: 0,
-            args,
-        };
-        let next = body_skills::step_of(&id, &run);
-        self.runs.0.insert(id, run);
-        Ok(next)
-    }
-
-    /// Reports the screen seen after the current step: the next step, done (counted ok), or diverged (counted as a
-    /// failure, with a fresh route from `observed` to the goal when the atlas knows one).
-    ///
-    /// # Errors
-    /// `unknown_run`, journal errors.
-    pub fn skill_observe(&mut self, run: &str, observed: &str) -> Result<RunStatus, String> {
-        let r = self.runs.0.get_mut(run).ok_or("unknown_run")?;
-        let expected = r.skill.steps[r.index].expect_to.clone();
-        if observed != expected {
-            let r = self.runs.0.remove(run).ok_or("unknown_run")?;
-            self.skill_counted(&r.name, false)?;
-            let replan = if self.fac.0.atlas()?.app_of(observed).is_some() {
-                self.fac.0.atlas()?.plan(observed, &r.skill.goal_state, 0.2)?
-            } else {
-                None
-            };
-            return Ok(RunStatus::Diverged {
-                run: run.to_string(),
-                expected,
-                observed: observed.to_string(),
-                replan,
-            });
-        }
-        r.index += 1;
-        if r.index == r.skill.steps.len() {
-            let r = self.runs.0.remove(run).ok_or("unknown_run")?;
-            self.skill_counted(&r.name, true)?;
-            return Ok(RunStatus::Done {
-                run: run.to_string(),
-                skill: r.name,
-            });
-        }
-        Ok(RunStatus::Next(body_skills::step_of(run, r)))
-    }
-
-    /// ENW-34: the current step's control is not on the screen. Tries the visible control with the most similar
-    /// name (same role, `body_resolve::MIN_RATIO`, clear lead `MIN_LEAD`) before the executor asks a model. On a
-    /// match the run's current step uses the new target (in memory only; the stored skill is unchanged) and the
-    /// updated step is returned with it. Irreversible steps or candidates answer `Stop` (a person decides).
-    ///
-    /// # Errors
-    /// `unknown_run`, `bad_control`, `too_many_controls`.
-    pub fn skill_resolve(
-        &mut self,
-        run: &str,
-        visible: &[String],
-    ) -> Result<(crate::body_resolve::Resolution, Option<NextStep>), String> {
-        let r = self.runs.0.get_mut(run).ok_or("unknown_run")?;
-        let action = r.skill.steps[r.index].action.clone();
-        let res = crate::body_resolve::resolve(&action.kind, &action.target, visible)?;
-        if let crate::body_resolve::Resolution::Matched { target, .. } = &res {
-            // SECURITY: only this in-memory run changes; the journaled skill and its digest stay as recorded.
-            r.skill.steps[r.index].action.target = target.clone();
-            return Ok((res, Some(body_skills::step_of(run, r))));
-        }
-        Ok((res, None))
-    }
-
-    /// Abandons a run (counted as a failure).
-    ///
-    /// # Errors
-    /// `unknown_run`, journal errors.
-    pub fn skill_abort(&mut self, run: &str) -> Result<(), String> {
-        let r = self.runs.0.remove(run).ok_or("unknown_run")?;
-        self.skill_counted(&r.name, false)
-    }
-
-    fn skill_counted(&mut self, name: &str, ok: bool) -> Result<(), String> {
-        self.fac.0.skills()?.check_known(name)?;
-        self.commit(
-            &Op::SkillCount {
-                name: name.to_string(),
-                ok,
-            },
-            self.next_t(),
-        )
     }
 
     /// The competence ledger (read-only; assess with [`Body::competence_assess`]).
@@ -5405,7 +5260,7 @@ fn history_from(dir: &Path, h: History, at: u64) -> Result<Body, String> {
         ckpt: c,
         writer: None,
         poisoned: false,
-        runs: Runs::default(),
+        runs: runs::Runs::default(),
         half_life_ms: body_competence::DEFAULT_HALF_LIFE_MS,
         auto_fold: 0,
         rng: SystemRandom::new(),

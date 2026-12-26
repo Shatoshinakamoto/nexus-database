@@ -2183,6 +2183,7 @@ fn fuzz_skill_exports_are_stored_as_written_and_run_to_an_end() {
     let mut kept: BTreeMap<String, (bool, u64, u64)> = BTreeMap::new();
     let mut answers: BTreeMap<String, usize> = BTreeMap::new();
     let (mut case, mut done, mut diverged, mut aborted, mut matched, mut typed) = (0usize, 0, 0, 0, 0, 0);
+    let mut resumed = 0;
     run("skill-exports", iters(600), |r| {
         case += 1;
         let v = match r.below(10) {
@@ -2305,6 +2306,24 @@ fn fuzz_skill_exports_are_stored_as_written_and_run_to_an_end() {
         // SECURITY: bounded (CWE-835): a run has exactly the skill's steps; one pass more would be a bug.
         for i in 0..s.steps.len() {
             let want = &s.steps[i];
+            if r.chance(15) {
+                // The agent starts over in the middle of the run (NXDB-70) and gets the same step again, unless the
+                // step cannot be undone.
+                match b.skill_resume(&step.run, &want.expect_from, args.clone()).unwrap() {
+                    bs::RunStatus::Next(again) => {
+                        assert_eq!(again.maybe_done, want.expect_from == want.expect_to);
+                        step = bs::NextStep {
+                            maybe_done: false,
+                            ..again
+                        };
+                    }
+                    bs::RunStatus::AskPerson(ask) => {
+                        assert!(bp::target_irreversible(&want.action.target) && ask.index == i && ask.text.is_none());
+                    }
+                    other => panic!("{other:?}"),
+                }
+                resumed += 1;
+            }
             assert_eq!(
                 (step.index, step.of, &step.expect, &step.action),
                 (i, s.steps.len(), &want.expect_to, &want.action)
@@ -2347,7 +2366,14 @@ fn fuzz_skill_exports_are_stored_as_written_and_run_to_an_end() {
             } else {
                 want.expect_to.clone()
             };
-            match b.skill_observe(&step.run, &seen).unwrap() {
+            // Both ways of reporting it give the same answer.
+            let answer = if seen != want.expect_from && r.chance(20) {
+                b.skill_resume(&step.run, &seen, args.clone())
+            } else {
+                b.skill_observe(&step.run, &seen)
+            };
+            match answer.unwrap() {
+                bs::RunStatus::AskPerson(ask) => panic!("{ask:?}"),
                 bs::RunStatus::Next(next) => {
                     assert!(seen == want.expect_to && i + 1 < s.steps.len() && next.run == step.run);
                     step = next;
@@ -2378,6 +2404,7 @@ fn fuzz_skill_exports_are_stored_as_written_and_run_to_an_end() {
         let ok = ended.expect("the run ended within the skill's own steps");
         // The run is over and was counted once.
         assert_eq!(b.skill_observe(&step.run, &s.goal_state).unwrap_err(), "unknown_run");
+        assert_eq!(b.skill_unfinished().unwrap(), []);
         let after = b.skills().unwrap().get(&name).unwrap();
         assert_eq!((after.ok, after.fail), (u64::from(ok), u64::from(!ok)));
         if r.chance(85) {
@@ -2428,14 +2455,14 @@ fn fuzz_skill_exports_are_stored_as_written_and_run_to_an_end() {
         );
     }
     let counts = format!(
-        "answers {answers:?}; runs: {done} done, {diverged} diverged, {aborted} aborted, {matched} missing controls \
-         matched, {typed} typed steps; {} skills kept, {} files scanned for typed text",
+        "answers {answers:?}; runs: {done} done, {diverged} diverged, {aborted} aborted, {resumed} resumed, {matched} \
+         missing controls matched, {typed} typed steps; {} skills kept, {} files scanned for typed text",
         kept.len(),
         files.len()
     );
     reach(
         600,
-        done > 100 && diverged > 5 && aborted > 0 && matched > 3 && typed > 40 && files.len() > 2,
+        done > 100 && diverged > 5 && aborted > 0 && resumed > 20 && matched > 3 && typed > 40 && files.len() > 2,
         &counts,
     );
     eprintln!("skill export fuzz: {counts}");

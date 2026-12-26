@@ -56,8 +56,6 @@ pub const KIND_STEP: &str = "saga_step";
 pub const KIND_ROLLBACK: &str = "saga_rollback";
 /// Records kind of the counters (`seq`, `rollback`).
 pub const KIND_META: &str = "saga_meta";
-/// NXDB-70: Resumable skill run checkpoint kind (key `<session_id>`, never stores typed values).
-pub const KIND_RUN_CHECKPOINT: &str = "run_checkpoint";
 /// Record kinds whose values may name saga files: this module's steps and the file-journal steps of
 /// `body_saga_fs` (kind `saga_fs_step`), the rehearsal runs of `body_rehearsal` (kind `reh_run`, whose large
 /// diffs are kept files too), large device attributes of `body_world` (`world_state`), demo steps of `body_demo`
@@ -1022,104 +1020,4 @@ mod tests {
         assert_eq!(hex_dec(&hex_enc(&b)).unwrap(), b);
         assert!(hex_dec("0").is_none() && hex_dec("zz").is_none() && hex_dec("AB").is_none());
     }
-
-    #[test]
-    fn nxdb70_skill_run_resume_checks_screen_and_marks_diverged() {
-        let d = tmp("nxdb70-resume");
-        let mut b = Body::create(&d).unwrap();
-        let digest = "ab".repeat(32);
-        let screen_fp = "cd".repeat(32);
-        let cp =
-            save_run_checkpoint(&mut b, "sess-1", &digest, 4, &screen_fp, "awaiting_person").expect("save checkpoint");
-        assert_eq!(cp.step_index, 4);
-        assert_eq!(cp.status, "paused");
-
-        let resumed = resume_run_checkpoint(&mut b, "sess-1", &screen_fp).expect("resume matching screen");
-        assert_eq!(resumed.step_index, 4);
-        assert_eq!(resumed.skill_digest, digest);
-
-        // Screen changed: must mark diverged and refuse resume.
-        let other_fp = "ef".repeat(32);
-        assert_eq!(
-            resume_run_checkpoint(&mut b, "sess-1", &other_fp).unwrap_err(),
-            "diverged"
-        );
-        let after = load_run_checkpoint(&b, "sess-1").expect("load").expect("present");
-        assert_eq!(after.status, "diverged");
-        let _ = std::fs::remove_dir_all(&d);
-    }
-}
-
-/// NXDB-70: Persisted skill run position (skill digest + step index + screen fingerprint; never a typed value).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RunCheckpoint {
-    pub session_id: String,
-    pub skill_digest: String,
-    pub step_index: u32,
-    pub screen_fingerprint: String,
-    pub paused_reason: String,
-    pub status: String, // paused | diverged
-}
-
-fn valid_hex_64(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-/// Journals a paused skill run position (`KIND_RUN_CHECKPOINT`), never storing typed input values.
-pub fn save_run_checkpoint(
-    body: &mut Body,
-    session_id: &str,
-    skill_digest: &str,
-    step_index: u32,
-    screen_fingerprint: &str,
-    paused_reason: &str,
-) -> Result<RunCheckpoint, String> {
-    if session_id.trim().is_empty() || session_id.len() > 64 {
-        return Err("invalid_session_id".into());
-    }
-    if !valid_hex_64(skill_digest) || !valid_hex_64(screen_fingerprint) {
-        return Err("invalid_digest".into());
-    }
-    if paused_reason.trim().is_empty() || paused_reason.len() > 64 {
-        return Err("invalid_reason".into());
-    }
-    let cp = RunCheckpoint {
-        session_id: session_id.to_string(),
-        skill_digest: skill_digest.to_string(),
-        step_index,
-        screen_fingerprint: screen_fingerprint.to_string(),
-        paused_reason: paused_reason.to_string(),
-        status: "paused".to_string(),
-    };
-    let val = to_value(&cp).map_err(|e| e.to_string())?;
-    body.stores_change(|_| Ok(((), vec![RecSet::put(KIND_RUN_CHECKPOINT, session_id, val)])))?;
-    Ok(cp)
-}
-
-/// Loads the saved checkpoint for `session_id`, if any.
-pub fn load_run_checkpoint(body: &Body, session_id: &str) -> Result<Option<RunCheckpoint>, String> {
-    get_as::<RunCheckpoint>(body.stores()?, KIND_RUN_CHECKPOINT, session_id)
-}
-
-/// Resumes a paused skill run only if the re-read screen fingerprint matches; otherwise marks `diverged`.
-pub fn resume_run_checkpoint(
-    body: &mut Body,
-    session_id: &str,
-    current_screen_fingerprint: &str,
-) -> Result<RunCheckpoint, String> {
-    if !valid_hex_64(current_screen_fingerprint) {
-        return Err("invalid_digest".into());
-    }
-    let mut cp = load_run_checkpoint(body, session_id)?.ok_or_else(|| "checkpoint_not_found".to_string())?;
-    if cp.status != "paused" {
-        return Err(cp.status);
-    }
-    if cp.screen_fingerprint != current_screen_fingerprint {
-        cp.status = "diverged".to_string();
-        let val = to_value(&cp).map_err(|e| e.to_string())?;
-        body.stores_change(|_| Ok(((), vec![RecSet::put(KIND_RUN_CHECKPOINT, session_id, val)])))?;
-        return Err("diverged".into());
-    }
-    Ok(cp)
 }
