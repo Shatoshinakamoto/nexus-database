@@ -370,7 +370,8 @@ impl Server {
             ToolDef {
                 name: "nxdb_import",
                 description: "Teach a Markdown document (at most 1 MiB) as heading-aware parts cited by its name \
-                              (name, name#part-2, ...). Importing the same document again changes nothing.",
+                              (name, name#part-2, ...). Importing the same document again changes nothing. At most \
+                              1,024 parts are kept; `truncated` in the answer is true when the rest was left out.",
                 input: json!({"type": "object", "properties": {
                     "store": {"type": "string", "enum": store_names},
                     "topic": {"type": "string", "maxLength": 256},
@@ -481,7 +482,10 @@ impl Server {
                                "structuredContent": v, "isError": false})
                     }
                     Err(e) => {
-                        audit_refusal(self.known_tool(name), e.0);
+                        // An offered store write tool wrote its own line, with the store name, in `call`.
+                        if !(self.store_write && WRITE_TOOLS.contains(&name)) {
+                            audit_refusal(self.known_tool(name), e.0);
+                        }
                         json!({"content": [{"type": "text", "text": json!({"error": e.0}).to_string()}],
                                "isError": true})
                     }
@@ -550,10 +554,17 @@ impl Server {
             .into_iter()
             .find(|d| d.name == name)
             .ok_or(McpError("unknown_tool"))?;
-        validate(&def.input, args)?;
         if WRITE_TOOLS.contains(&name) {
-            return self.write(def.name, args);
+            // A refusal of an offered store write tool leaves this one audit line, with the store name; the general line
+            // of the message loop is left out for these tools, so one refusal is one line (NIST AU-3).
+            let r = validate(&def.input, args).and_then(|()| self.write(def.name, args));
+            if let Err(e) = &r {
+                let store = args.get("store").and_then(Value::as_str).unwrap_or("");
+                audit_write(def.name, store, None, Some(e.0));
+            }
+            return r;
         }
+        validate(&def.input, args)?;
         let s = |k: &str| args.get(k).and_then(Value::as_str);
         let u = |k: &str, d: u64| args.get(k).and_then(Value::as_u64).unwrap_or(d);
         let f = |k: &str| args.get(k).and_then(Value::as_f64);
@@ -717,7 +728,8 @@ impl Server {
     ///
     /// Security: the budget is taken before the write and given back when the store refuses, so a refused call never
     /// counts, and a session can never make more than `max_writes` changes (CWE-400, CWE-770). One audit line per
-    /// write or refusal: tool, store name, ids, generation; never the text, link or title (NIST AU-2, CWE-532).
+    /// write: tool, store name, ids, generation; never the text, link or title (NIST AU-2, CWE-532). The caller
+    /// ([`Server::call`]) writes the line of a refusal.
     fn write(&self, tool: &'static str, args: &Map<String, Value>) -> Result<Value, McpError> {
         use std::sync::atomic::Ordering;
         let s = |k: &str| args.get(k).and_then(Value::as_str);
@@ -742,7 +754,6 @@ impl Server {
             }
         };
         if !took {
-            audit_write(tool, store, None, Some("write_budget_spent"));
             return Err(McpError("write_budget_spent"));
         }
         // Store errors are free text that may hold paths: fixed codes by their documented wording (CWE-209).
@@ -807,7 +818,6 @@ impl Server {
             Err(e) => {
                 // A refused write does not use the budget.
                 self.writes.fetch_sub(1, Ordering::SeqCst);
-                audit_write(tool, store, None, Some(e.0));
                 Err(e)
             }
         }
@@ -957,11 +967,8 @@ fn check_value(p: &Value, v: &Value, depth: usize) -> Result<(), McpError> {
     Ok(())
 }
 
-/// Serves MCP over a line-based reader / writer until end of input.
-///
-/// Security: each line is read with a cap (MAX_LINE_BYTES + 1); an oversized line gets an error and is skipped up to
-/// its end without being buffered (CWE-400). Unparseable lines get a JSON-RPC parse error with id null.
-/// Writes one audit line to stderr for a refused tool call (NIST AU-2 / AU-3: what, when, outcome).
+/// Writes one audit line to stderr for a refused tool call (NIST AU-2 / AU-3: what, when, outcome). A refused store
+/// write has its own line instead ([`audit_write`]).
 ///
 /// The line is JSON with a millisecond timestamp, the event, the tool (our own static name or `unknown`) and the
 /// fixed error code. Security: no arguments, paths or query text are logged (CWE-532, CWE-117); stdout stays
@@ -971,6 +978,10 @@ fn audit_refusal(tool: &'static str, code: &'static str) {
     eprintln!("{line}");
 }
 
+/// Serves MCP over a line-based reader / writer until end of input.
+///
+/// Security: each line is read with a cap (MAX_LINE_BYTES + 1); an oversized line gets an error and is skipped up to
+/// its end without being buffered (CWE-400). Unparseable lines get a JSON-RPC parse error with id null.
 pub fn serve<R: BufRead, W: Write>(server: &Server, input: &mut R, output: &mut W) -> std::io::Result<()> {
     loop {
         let mut line = Vec::new();

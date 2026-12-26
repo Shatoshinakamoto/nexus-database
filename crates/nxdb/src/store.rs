@@ -91,8 +91,8 @@ pub use research::{
 pub const MAX_TEACH_BYTES: usize = edit::MAX_TEXT_BYTES;
 pub use edit::MAX_SOURCE_BYTES;
 pub use edit::{
-    compact, edit_bench, history_at, index_ids, parse_moment, read_log, CompactReport, EditBench, EditReport,
-    EditStore, HistoryAt, IdsReport, LogEntry, LogReport, EDITS_FILE,
+    compact, edit_bench, history_at, index_ids, missing_edits_text, parse_moment, read_log, CompactReport, EditBench,
+    EditReport, EditStore, HistoryAt, IdsReport, LogEntry, LogReport, EDITS_FILE,
 };
 
 use crate::cache::{self, CacheStats, Lookup, ParsedPart, PartCache};
@@ -325,8 +325,12 @@ pub fn build_with_codec(
     if let Some((id, why)) = secret {
         return refuse(format!("document {id} of the corpus: {why}"));
     }
+    // A store with fewer topics is refused by every later command, teach included, so it is refused before it exists.
+    if counts.leaves.len() < router::MIN_TOPICS {
+        return refuse(router::too_few_topics(counts.leaves.len()));
+    }
     if shards.len() > MAX_PARTITIONS {
-        return Err("too many partitions".into());
+        return refuse("too many partitions".into());
     }
     let mut written = 0u64;
     let n = shards.len();
@@ -982,6 +986,9 @@ pub struct Store {
     opened_with: (u64, SlicedUse),
     /// Size of the partition cache in MiB (0 = none), for [`Store::refresh`].
     cache_mb: u64,
+    /// Which partitions the questions of this handle used, for the tier planner; None = not counted, the handle then
+    /// writes nothing ([`Store::count_uses`]).
+    uses: Option<std::sync::Mutex<tiers::UseLog>>,
 }
 
 /// (length, modified time in ns) of the three files that say which state a store is in: the router, the edits
@@ -1154,6 +1161,7 @@ impl Store {
         st.set_cache_mb(self.cache_mb);
         st.fetcher = self.fetcher.clone();
         st.edits_written = self.edits_written;
+        st.uses = self.uses.take();
         *self = st;
         Ok(())
     }
@@ -1552,7 +1560,40 @@ impl Store {
             stamp: None, // set by `open_inner`
             opened_with: (sketch_ram_mb, sliced_use),
             cache_mb: 0,
+            uses: None,
         })
+    }
+
+    /// Counts from now on which partitions the questions of this handle use, for a store with tiers (NXDB-56): without
+    /// it, a partition that only this program reads looks unused and is planned for the archive. The counts go to
+    /// `tiers-uses.json` in the store folder after every 64 questions or once a minute, and when the handle is
+    /// dropped. They stay across [`Store::refresh`]. A store without tiers gets no file.
+    ///
+    /// Security: this makes a handle that only reads write one small file, so it is off unless the operator asks for it
+    /// (`--count-uses`; least privilege, NIST AC-6).
+    pub fn count_uses(&mut self) {
+        if self.uses.is_none() {
+            self.uses = Some(std::sync::Mutex::new(tiers::UseLog::new(&self.dir)));
+        }
+    }
+
+    /// Notes one question that used the partitions `parts` (index positions; each counts once).
+    pub(crate) fn note_use(&self, parts: impl IntoIterator<Item = usize>) {
+        if let Some(log) = &self.uses {
+            let files = parts.into_iter().filter_map(|p| self.files.get(p)?.file_name()?.to_str());
+            log.lock().unwrap_or_else(|e| e.into_inner()).note(files);
+        }
+    }
+
+    /// Writes the counts of [`Store::count_uses`] now. Nothing to do without them.
+    ///
+    /// # Errors
+    /// The folder cannot be written, or another program holds the edit lock. The counts are kept for the next try.
+    pub fn flush_uses(&self) -> Result<(), String> {
+        match &self.uses {
+            Some(log) => log.lock().unwrap_or_else(|e| e.into_inner()).flush(tiers::USES_WAIT),
+            None => Ok(()),
+        }
     }
 
     /// Store folder.
@@ -1575,7 +1616,9 @@ impl Store {
         let ord = order(&self.index, &slices, question, OrderMode::Sketch);
         let mut out = SweepExport::default();
         let mut bytes = 0u64;
+        let mut used = Vec::new();
         'parts: for &i in &ord {
+            used.push(i);
             // SECURITY: slices are in index order, so `i` is also the partition's file index.
             let Some(mut r) = self.open_part(i) else {
                 out.unreadable.push(self.index.partitions[i].name.clone());
@@ -1596,6 +1639,7 @@ impl Store {
                 out.docs.push((format!("{}#{}", self.index.partitions[i].name, d.id), d.text));
             }
         }
+        self.note_use(used);
         Ok(out)
     }
 
@@ -1687,6 +1731,7 @@ impl Store {
                 }
             }
         }
+        self.note_use(sel.iter().map(|x| x.0));
         let cost = |p: usize| read_cost(self.class, self.index.partitions[p].bytes);
         // SECURITY: a word table block that failed its read or check made some lookups read as "absent"; the result
         // is withheld and the failure reported (fail closed, NIST SI-7).
@@ -2422,6 +2467,27 @@ mod tests {
         assert_eq!(pos(&st3, "B/Z/z2/s000"), z2);
         let r = st3.query("desert sand dune", 64, 3, 10, true);
         assert!(r.partitions_unreadable.contains(&"B/Z/z2/s000".to_string()), "{r:?}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// C1 of the findings of 2026-12-22: such a corpus built, and then no command could open the store.
+    #[test]
+    fn a_corpus_with_fewer_than_two_topics_is_refused_and_leaves_no_folder() {
+        let d = tmp("one-topic");
+        let line = |i: u32, l3: &str| {
+            let shard = format!("A/X/{l3}/s000");
+            serde_json::json!({"id": i, "l1": "A", "l2": "X", "l3": l3, "shard": shard, "text": "red apple"}).to_string()
+        };
+        let (c, out) = (d.join("c.jsonl"), d.join("store"));
+        for bad in [String::new(), line(0, "x1"), format!("{}\n{}", line(0, "x1"), line(1, "x1"))] {
+            std::fs::write(&c, bad).unwrap();
+            let e = build(&c, &out, 4).unwrap_err();
+            assert!(e.contains("at least two topics"), "{e}");
+            assert!(!out.exists(), "the corrected corpus must be able to go to the same place");
+        }
+        std::fs::write(&c, format!("{}\n{}", line(0, "x1"), line(1, "x2"))).unwrap();
+        build(&c, &out, 4).unwrap();
+        Store::open(&out, 64).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
     }
 

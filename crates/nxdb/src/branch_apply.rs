@@ -85,15 +85,23 @@ pub fn apply_catalog(
         return Err(format!("the catalog holds more than {max} documents"));
     }
     // Preflight 1: keys parse; ids unique; one copy of a text per topic.
-    let mut ids = BTreeSet::new();
+    let mut ids = BTreeMap::new();
     let mut per_topic = BTreeSet::new();
     for (k, d) in target {
         let (leaf, id) = parse_key(k)?;
-        if !ids.insert(id) {
-            return Err(format!("two catalog keys use id {id}"));
+        // `branch merge` reports both as conflicts since 2026-12-22; a catalog merged before that, or written by hand,
+        // can still hold them, so each text says how to go on.
+        if let Some(other) = ids.insert(id, k) {
+            return Err(format!(
+                "two catalog keys use id {id}: {other} and {k}. A store needs one number per document: remove one of the \
+                 keys with `nxdb branch commit <repo> <branch> --delete KEY`"
+            ));
         }
         if !per_topic.insert((leaf, d.as_str())) {
-            return Err(format!("topic {leaf:?} would hold the same text twice ({k})"));
+            return Err(format!(
+                "topic {leaf:?} would hold the same text twice ({k}): remove one of the two keys with \
+                 `nxdb branch commit <repo> <branch> --delete KEY`"
+            ));
         }
     }
     // Plan against the store's verified catalog.
@@ -139,7 +147,11 @@ pub fn apply_catalog(
         .chain(&rep.modified)
         .find(|k| !texts.contains_key(&target[*k]))
     {
-        return Err(format!("no source store holds the text of {k} (digest {})", target[k]));
+        return Err(format!(
+            "no source store holds the text of {k} (digest {}): add `--from STORE` with the store that branch was \
+             snapshotted from",
+            target[k]
+        ));
     }
     if dry_run {
         rep.matches = edits == 0;

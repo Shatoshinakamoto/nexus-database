@@ -166,18 +166,29 @@ pub(crate) fn holds_lock(dir: &Path) -> bool {
 
 /// The edit lock of `dir`, or None when this thread already holds it (the outer holder releases it).
 pub(crate) fn lock_once(dir: &Path) -> Result<Option<EditLock>, String> {
+    lock_once_within(dir, LOCK_WAIT)
+}
+
+/// [`lock_once`], waiting at most `wait` for another editor (zero: one try). For writes that can be left out or done
+/// later, such as use counts: they must not hold up an answer.
+pub(crate) fn lock_once_within(dir: &Path, wait: Duration) -> Result<Option<EditLock>, String> {
     if holds_lock(dir) {
         Ok(None)
     } else {
-        lock(dir).map(Some)
+        lock_within(dir, wait).map(Some)
     }
 }
 
 /// Takes the store's edit lock, waiting up to 5 s for another editor.
+pub(crate) fn lock(dir: &Path) -> Result<EditLock, String> {
+    lock_within(dir, LOCK_WAIT)
+}
+
+/// Takes the store's edit lock, waiting at most `wait` for another editor.
 ///
 /// Security: an advisory OS lock (flock / LockFileEx) is released by the OS when the holder dies, so a crash never
 /// leaves the store locked (CWE-667); the lock file holds no data.
-pub(crate) fn lock(dir: &Path) -> Result<EditLock, String> {
+fn lock_within(dir: &Path, wait: Duration) -> Result<EditLock, String> {
     let f = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -191,7 +202,7 @@ pub(crate) fn lock(dir: &Path) -> Result<EditLock, String> {
                 HOLDS_LOCK.with(|h| *h.borrow_mut() = Some(dir.to_path_buf()));
                 return Ok(EditLock { _file: f });
             }
-            Err(TryLockError::WouldBlock) if t0.elapsed() < LOCK_WAIT => std::thread::sleep(Duration::from_millis(5)),
+            Err(TryLockError::WouldBlock) if t0.elapsed() < wait => std::thread::sleep(Duration::from_millis(5)),
             Err(TryLockError::WouldBlock) => return Err("another process is editing this store; try again".into()),
             Err(TryLockError::Error(_)) => return Err("cannot lock the store for editing".into()),
         }
@@ -389,7 +400,8 @@ fn log_append(
 /// import costs one log sync, not 120). Called under the edit lock, before the commit.
 ///
 /// Security: same entries as one-at-a-time appends (hash chain, text SHA-256 only, NIST AU-2 / AU-10); a crash
-/// mid-write leaves a torn last line, which `log_tail` refuses (edits stop until `nxdb store log` is checked).
+/// mid-write leaves a torn last line, which `log_tail` refuses (edits stop until `nxdb store log` is checked). A last
+/// line that is whole but lost its line end gets one, so that the next entry is not glued to it (NIST AU-9).
 fn log_append_many(dir: &Path, items: &[LogItem<'_>]) -> Result<(), String> {
     let mut tail = log_tail(dir)?;
     let mut line = Vec::new();
@@ -415,9 +427,13 @@ fn log_append_many(dir: &Path, items: &[LogItem<'_>]) -> Result<(), String> {
     }
     let mut f = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(dir.join(LOG_FILE))
         .map_err(|_| "cannot open the edit log for appending".to_string())?;
+    if crate::audit_chain::lacks_line_end(&mut f).map_err(|_| "cannot read the edit log".to_string())? {
+        line.insert(0, b'\n');
+    }
     f.write_all(&line)
         .and_then(|_| f.sync_data())
         .map_err(|_| "cannot write the edit log".to_string())
@@ -460,6 +476,119 @@ fn first_taught_since_compact(dir: &Path, text: &str) -> bool {
     seen
 }
 
+/// Edits generation in force in the store at `dir`, read light. None: no store, or its state cannot be read.
+fn generation_in_force(dir: &Path) -> Option<u64> {
+    let read = || {
+        let r = PartitionReader::open(&dir.join("router.nxdbp")).ok()?;
+        let folded = r
+            .manifest()
+            .attrs
+            .get("edits_generation")
+            .and_then(|g| g.parse::<u64>().ok());
+        edits_state(dir, &r.manifest().root, folded).ok().map(|(_, g)| g)
+    };
+    // Several files make up one state: read again when another program changed them meanwhile (bounded, CWE-400).
+    for _ in 0..3 {
+        let before = super::state_stamp(dir);
+        let g = read();
+        if super::state_stamp(dir) == before {
+            return g;
+        }
+    }
+    None
+}
+
+/// Follows the generations that the log's entries name. A teach or a forget names the one it makes, one more than
+/// before; a compaction names the one it folded. So a jump shows edits without an entry, and a step back shows an edit
+/// that never took effect: its number was used again.
+///
+/// Security: the hash chain covers only the lines that are there. The store knows how many edits it has had, and that
+/// shows lines cut off the end, or a deleted log (NIST AU-9, CWE-778).
+#[derive(Default)]
+struct Logged {
+    entries: u64,
+    last: u64,
+    /// Edits made before the first entry.
+    before: u64,
+    /// Edits after the first entry that no entry names.
+    missing: u64,
+    /// The teaches and forgets still in force: (place in the log, generation), the generations rising.
+    live: Vec<(u64, u64)>,
+    /// Places of the entries whose edit never took effect.
+    dropped: Vec<u64>,
+}
+
+impl Logged {
+    fn entry(&mut self, e: &LogEntry) {
+        let edit = e.op != "compact";
+        let jump = e.generation.saturating_sub(self.last.saturating_add(u64::from(edit)));
+        match self.entries {
+            0 => self.before = jump,
+            _ => self.missing = self.missing.saturating_add(jump),
+        }
+        if edit {
+            while let Some((at, _)) = self.live.pop_if(|(_, g)| *g >= e.generation) {
+                self.dropped.push(at);
+            }
+            self.live.push((self.entries, e.generation));
+        }
+        self.last = e.generation;
+        self.entries += 1;
+    }
+
+    /// (edits before the first entry, edits that should have an entry and have none), once the whole log is read.
+    ///
+    /// `store` is the generation of the store, read BEFORE the log: an entry is written before its edit takes effect, so
+    /// a program that edits meanwhile never looks like a missing entry. A store pulled from a snapshot comes without a
+    /// log, so there the edits before the first entry are not missing.
+    fn finish(&self, dir: &Path, store: Option<u64>) -> (u64, u64) {
+        let (mut before, mut missing) = (self.before, self.missing);
+        if let Some(g) = store {
+            match self.entries {
+                0 => before = g,
+                _ => missing = missing.saturating_add(g.saturating_sub(self.last)),
+            }
+            if !dir.join(crate::snapshot::MANIFEST_FILE).is_file() {
+                missing = missing.saturating_add(before);
+            }
+        }
+        (before, missing)
+    }
+}
+
+/// Opens the edit log; None when there is none.
+///
+/// # Errors
+/// The log cannot be read, is over 1 GiB (CWE-400), or `dir` holds neither a store nor a log (so a mistyped folder is
+/// not taken for a store without edits).
+fn open_log(dir: &Path) -> Result<Option<File>, String> {
+    let f = match File::open(dir.join(LOG_FILE)) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return if dir.join("router.nxdbp").is_file() {
+                Ok(None)
+            } else {
+                Err(format!("no nxdb store: the folder holds no router.nxdbp and no {LOG_FILE}"))
+            };
+        }
+        Err(_) => return Err("cannot read the edit log".into()),
+    };
+    if f.metadata().map_err(|_| "cannot read the edit log".to_string())?.len() > MAX_LOG_BYTES {
+        return Err("the edit log is over 1 GiB".into());
+    }
+    Ok(Some(f))
+}
+
+/// What to say when the store has had more edits than its log names; None when nothing is missing.
+pub fn missing_edits_text(missing: Option<u64>) -> Option<String> {
+    missing.filter(|n| *n > 0).map(|n| {
+        format!(
+            "{n} edit(s) of this store have no entry in {LOG_FILE}: lines were cut off, or the log was deleted, or the \
+             edits are older than the log; compare it with a backup"
+        )
+    })
+}
+
 /// What `read_log` found.
 #[derive(Debug, Clone, Serialize)]
 pub struct LogReport {
@@ -468,8 +597,15 @@ pub struct LogReport {
     pub chain_ok: bool,
     /// First entry (line number from 1) that breaks the chain.
     pub first_bad_line: Option<u64>,
-    /// Entries whose edit did not commit (a crash between log and commit): a later entry repeats its generation.
+    /// Entries whose edit did not commit (a crash between log and commit): a later entry uses their generation again.
     pub uncommitted: u64,
+    /// Edits the store has had (its generation). None: no store here, or its state cannot be read.
+    pub store_generation: Option<u64>,
+    /// Edits made before the first entry. A store pulled from a snapshot starts without a log.
+    pub edits_before_log: u64,
+    /// Edits of the store that should have an entry and have none (lines cut off, a deleted log). None when the chain
+    /// breaks: what comes after the break is not believed.
+    pub missing_edits: Option<u64>,
     pub teach: u64,
     pub forget: u64,
     pub compact: u64,
@@ -478,6 +614,12 @@ pub struct LogReport {
 }
 
 /// NXDB-35b: reads and verifies the edit log (capped at 1 GiB, 4 KiB per line); returns the last `last` entries.
+///
+/// The chain shows a changed entry and one removed from the middle. What is missing at the end, or altogether, shows
+/// against the store (`missing_edits`).
+///
+/// # Errors
+/// As [`open_log`]; a log that is not UTF-8.
 pub fn read_log(dir: &Path, last: usize) -> Result<LogReport, String> {
     use std::io::BufRead;
     let mut rep = LogReport {
@@ -485,23 +627,20 @@ pub fn read_log(dir: &Path, last: usize) -> Result<LogReport, String> {
         chain_ok: true,
         first_bad_line: None,
         uncommitted: 0,
+        // Before the log is opened, see `Logged::finish`.
+        store_generation: generation_in_force(dir),
+        edits_before_log: 0,
+        missing_edits: None,
         teach: 0,
         forget: 0,
         compact: 0,
         tail: Vec::new(),
     };
-    let f = match File::open(dir.join(LOG_FILE)) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(rep),
-        Err(_) => return Err("cannot read the edit log".into()),
-    };
-    if f.metadata().map_err(|_| "cannot read the edit log".to_string())?.len() > MAX_LOG_BYTES {
-        return Err("the edit log is over 1 GiB".into());
-    }
+    let f = open_log(dir)?;
     let mut prev = LOG_GENESIS.to_string();
-    let mut last_gen: Option<(u64, String)> = None;
+    let mut logged = Logged::default();
     let mut tail = std::collections::VecDeque::new();
-    for (i, line) in std::io::BufReader::new(f).lines().enumerate() {
+    for (i, line) in f.into_iter().flat_map(|f| std::io::BufReader::new(f).lines()).enumerate() {
         let line = line.map_err(|_| "the edit log is not valid UTF-8".to_string())?;
         let ok_entry = (line.len() <= MAX_LOG_LINE)
             .then(|| serde_json::from_str::<LogEntry>(&line).ok())
@@ -512,18 +651,13 @@ pub fn read_log(dir: &Path, last: usize) -> Result<LogReport, String> {
             rep.first_bad_line = Some(i as u64 + 1);
             break;
         };
-        if let Some((g, op)) = &last_gen {
-            if *g == e.generation && op != "compact" && e.op != "compact" {
-                rep.uncommitted += 1;
-            }
-        }
+        logged.entry(&e);
         match e.op.as_str() {
             "teach" => rep.teach += 1,
             "forget" => rep.forget += 1,
             _ => rep.compact += 1,
         }
         prev = e.hash.clone();
-        last_gen = Some((e.generation, e.op.clone()));
         rep.entries += 1;
         tail.push_back(e);
         if tail.len() > last {
@@ -531,6 +665,10 @@ pub fn read_log(dir: &Path, last: usize) -> Result<LogReport, String> {
         }
     }
     rep.tail = tail.into();
+    rep.uncommitted = logged.dropped.len() as u64;
+    let (before, missing) = logged.finish(dir, rep.store_generation);
+    rep.edits_before_log = before;
+    rep.missing_edits = rep.chain_ok.then_some(missing);
     Ok(rep)
 }
 
@@ -559,8 +697,13 @@ pub struct HistoryAt {
     pub taught_since: u64,
     pub forgotten_since: u64,
     pub compactions_since: u64,
-    /// Entries skipped because their edit did not commit (a later entry repeats their generation).
+    /// Entries skipped because their edit did not commit (a later entry uses their generation again).
     pub uncommitted: u64,
+    /// As in [`LogReport`]: edits the store has had, edits before the first entry, and edits without an entry. With
+    /// missing edits the counts above are too low.
+    pub store_generation: Option<u64>,
+    pub edits_before_log: u64,
+    pub missing_edits: Option<u64>,
 }
 
 /// Most log entries `history_at` folds (about 1 GiB of log lines; CWE-400).
@@ -569,7 +712,7 @@ const MAX_HISTORY_ENTRIES: usize = 4_000_000;
 /// NXDB-40b: folds the edit log up to `at_unix_ms` (read-only).
 ///
 /// # Errors
-/// The log cannot be read, is over 1 GiB, is not UTF-8, or holds more than 4,000,000 entries.
+/// As [`read_log`], and a log of more than 4,000,000 entries.
 ///
 /// # Security
 /// Read-only; the same per-line and total caps and hash-chain checks as [`read_log`] (NIST AU-9, AU-10); a broken
@@ -590,18 +733,16 @@ pub fn history_at(dir: &Path, at_unix_ms: u64) -> Result<HistoryAt, String> {
         forgotten_since: 0,
         compactions_since: 0,
         uncommitted: 0,
+        // Before the log is opened, see `Logged::finish`.
+        store_generation: generation_in_force(dir),
+        edits_before_log: 0,
+        missing_edits: None,
     };
-    let f = match File::open(dir.join(LOG_FILE)) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(h),
-        Err(_) => return Err("cannot read the edit log".into()),
-    };
-    if f.metadata().map_err(|_| "cannot read the edit log".to_string())?.len() > MAX_LOG_BYTES {
-        return Err("the edit log is over 1 GiB".into());
-    }
+    let f = open_log(dir)?;
     let mut entries: Vec<LogEntry> = Vec::new();
+    let mut logged = Logged::default();
     let mut prev = LOG_GENESIS.to_string();
-    for (i, line) in std::io::BufReader::new(f).lines().enumerate() {
+    for (i, line) in f.into_iter().flat_map(|f| std::io::BufReader::new(f).lines()).enumerate() {
         let line = line.map_err(|_| "the edit log is not valid UTF-8".to_string())?;
         let ok_entry = (line.len() <= MAX_LOG_LINE)
             .then(|| serde_json::from_str::<LogEntry>(&line).ok())
@@ -616,17 +757,18 @@ pub fn history_at(dir: &Path, at_unix_ms: u64) -> Result<HistoryAt, String> {
             return Err("the edit log holds more than 4,000,000 entries".into());
         }
         prev = e.hash.clone();
+        logged.entry(&e);
         entries.push(e);
     }
+    let (before, missing) = logged.finish(dir, h.store_generation);
+    h.edits_before_log = before;
+    h.missing_edits = h.chain_ok.then_some(missing);
     h.log_started_unix_ms = entries.first().map(|e| e.unix_ms);
-    // An edit whose entry is followed by another entry of the same generation did not commit (the same rule as
-    // `read_log`): it changed nothing and is skipped.
-    let committed: Vec<bool> = (0..entries.len())
-        .map(|i| match entries.get(i + 1) {
-            Some(n) => !(n.generation == entries[i].generation && n.op != "compact" && entries[i].op != "compact"),
-            None => true,
-        })
-        .collect();
+    // An edit whose generation a later entry uses again did not commit: it changed nothing and is skipped.
+    let mut committed = vec![true; entries.len()];
+    for at in &logged.dropped {
+        committed[*at as usize] = false;
+    }
     let mut live: HashMap<u64, String> = HashMap::new();
     for (e, ok) in entries.iter().zip(committed) {
         if !ok {
@@ -3419,6 +3561,90 @@ mod tests {
         let mut st = Store::open(&dir, 64).unwrap();
         let e = st.teach("A/X/x1", "another plum", None).unwrap_err();
         assert!(e.contains("edit log"), "{e}");
+    }
+
+    /// C5 of the findings of 2026-12-22: lines cut off the end, or a deleted log, still read as a whole log.
+    #[test]
+    fn a_cut_or_deleted_log_is_reported() {
+        let dir = store("log-cut");
+        let (log, at_end) = (dir.join(LOG_FILE), |d: &Path| history_at(d, u64::MAX).unwrap());
+        assert_eq!(read_log(&dir, 0).unwrap().missing_edits, Some(0), "no edits, no log");
+        let mut st = Store::open(&dir, 64).unwrap();
+        for i in 0..4 {
+            st.teach("A/X/x1", &format!("plum number {i}"), None).unwrap();
+        }
+        drop(st);
+        let whole = read_log(&dir, 9).unwrap();
+        assert_eq!((whole.store_generation, whole.missing_edits), (Some(4), Some(0)));
+        let raw = std::fs::read_to_string(&log).unwrap();
+        let first_two: String = raw.split_inclusive('\n').take(2).collect();
+        std::fs::write(&log, &first_two).unwrap();
+        let cut = read_log(&dir, 9).unwrap();
+        assert_eq!((cut.chain_ok, cut.entries, cut.missing_edits), (true, 2, Some(2)));
+        assert_eq!((at_end(&dir).taught_until, at_end(&dir).missing_edits), (2, Some(2)));
+        assert!(missing_edits_text(cut.missing_edits).unwrap().starts_with("2 edit(s)"));
+        // More edits do not hide the gap, and neither does a compaction.
+        Store::open(&dir, 64)
+            .unwrap()
+            .teach("A/X/x1", "one more plum", None)
+            .unwrap();
+        compact(&dir, false).unwrap();
+        let later = read_log(&dir, 9).unwrap();
+        assert_eq!((later.store_generation, later.missing_edits), (Some(5), Some(2)));
+        std::fs::remove_file(&log).unwrap();
+        let gone = read_log(&dir, 9).unwrap();
+        assert_eq!((gone.chain_ok, gone.entries, gone.missing_edits), (true, 0, Some(5)));
+        // A pulled snapshot never had the log: nothing is missing, and the edits made since are followed.
+        std::fs::write(dir.join(crate::snapshot::MANIFEST_FILE), b"x").unwrap();
+        let pulled = read_log(&dir, 9).unwrap();
+        assert_eq!((pulled.edits_before_log, pulled.missing_edits), (5, Some(0)));
+        // A folder that is no store is an error, not a store without edits.
+        assert!(read_log(&dir.join("nothing"), 9).unwrap_err().contains("no nxdb store"));
+        assert!(history_at(&dir.join("nothing"), 9).is_err());
+    }
+
+    /// A store put back to an earlier state under a log that was kept, as after a crash in the middle of an import.
+    #[test]
+    fn entries_of_edits_that_never_took_effect_are_counted_all() {
+        let dir = store("log-crash");
+        let files = || {
+            let list = |d: &Path| std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>();
+            [list(&dir), list(&dir.join("parts"))].concat().into_iter().filter(|p| p.is_file())
+        };
+        let before: Vec<(PathBuf, Vec<u8>)> = files().map(|p| (p.clone(), std::fs::read(&p).unwrap())).collect();
+        let mut st = Store::open(&dir, 64).unwrap();
+        for i in 0..3 {
+            st.teach("A/X/x1", &format!("plum number {i}"), None).unwrap();
+        }
+        drop(st);
+        for p in files().filter(|p| !p.ends_with(LOG_FILE)) {
+            std::fs::remove_file(p).unwrap();
+        }
+        for (p, bytes) in before {
+            std::fs::write(p, bytes).unwrap();
+        }
+        let mut st = Store::open(&dir, 64).unwrap();
+        st.teach("A/X/x1", "the only plum that counts", None).unwrap();
+        let r = read_log(&dir, 9).unwrap();
+        assert_eq!(
+            (r.entries, r.uncommitted, r.store_generation, r.missing_edits),
+            (4, 3, Some(1), Some(0))
+        );
+        let h = history_at(&dir, u64::MAX).unwrap();
+        assert_eq!((h.taught_until, h.uncommitted, h.missing_edits), (1, 3, Some(0)));
+    }
+
+    #[test]
+    fn an_entry_after_a_lost_line_end_keeps_the_chain() {
+        let dir = store("log-line-end");
+        let mut st = Store::open(&dir, 64).unwrap();
+        st.teach("A/X/x1", "first plum", None).unwrap();
+        let log = dir.join(LOG_FILE);
+        let raw = std::fs::read_to_string(&log).unwrap();
+        std::fs::write(&log, raw.trim_end()).unwrap();
+        st.teach("A/X/x1", "second plum", None).unwrap();
+        let r = read_log(&dir, 9).unwrap();
+        assert_eq!((r.entries, r.chain_ok, r.missing_edits), (2, true, Some(0)));
     }
 
     #[test]

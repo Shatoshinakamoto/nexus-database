@@ -178,10 +178,13 @@ pub fn publish(root: &Path, body: &[u8], policy: Policy) -> Result<(PackSummary,
     let d = dir(root);
     fs::create_dir_all(&d).map_err(|_| "io")?;
     let dest = d.join(format!("{sha}.pack"));
-    if fs::symlink_metadata(&dest).is_ok() {
+    // The stored file counts only while its bytes still match its name; a damaged one is replaced by these bytes, which
+    // do match it (NIST SI-7, CWE-354).
+    if get(root, &sha).is_ok() {
         return Ok((summary, true));
     }
-    if ids(root).len() >= MAX_PACKS {
+    let repair = fs::symlink_metadata(&dest).is_ok();
+    if !repair && ids(root).len() >= MAX_PACKS {
         return Err("commons_full");
     }
     let text = serde_json::to_vec(&summary).map_err(|_| "io")?;
@@ -306,6 +309,7 @@ pub fn get(root: &Path, id: &str) -> Result<Vec<u8>, &'static str> {
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct PullReport {
     pub listed: usize,
+    /// Packs stored by this pull: new ones, and damaged ones that were replaced.
     pub added: usize,
     pub already: usize,
     /// Packs the primary listed but that failed the id check or verification here (never stored).
@@ -342,7 +346,8 @@ pub fn pull(cli: &crate::serve::NxdbClient, root: &Path, policy: Policy) -> Resu
             }
             rep.listed += 1;
             after = Some(id.clone());
-            if fs::symlink_metadata(dir(root).join(format!("{id}.pack"))).is_ok() {
+            // Read and hashed, not only looked up: a damaged copy is fetched again.
+            if get(root, id).is_ok() {
                 rep.already += 1;
                 continue;
             }
@@ -433,6 +438,9 @@ mod tests {
         b[0] = b' ';
         fs::write(&path, b).unwrap();
         assert_eq!(get(&d, &s1.sha256), Err("pack_damaged"));
+        // Published again, the same bytes repair it.
+        assert!(!publish(&d, &ed, Policy::default()).unwrap().1);
+        assert_eq!(get(&d, &s1.sha256).unwrap(), ed);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

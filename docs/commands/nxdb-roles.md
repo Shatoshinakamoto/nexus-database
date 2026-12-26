@@ -16,7 +16,8 @@ nxdb roles eval   <store-dir> <tasks.jsonl> [--mode search|tree] [--k 1..50]
 | `--mode` | `search` \| `tree` | `search` | BM25 vote over roles, or catdb's tree walk (beam 3) |
 | `--k` | 1..50 | 5 | roles that vote in `search` mode |
 
-`import` builds a new store when `<store-dir>` does not exist, else teaches the roles into it (wear-charged edits).
+`import` builds a new store when `<store-dir>` does not exist, else teaches the roles into it. A new store needs at least
+two roles, because a store with one topic cannot route. `import` does not charge a wear ledger.
 Roster files are untrusted: read with caps, symlinks skipped, never executed; requested tools are reported in
 `tools_requested_by`, never granted. `eval` reads JSONL rows `{"task": ..., "division": ...}` (64 MiB cap) and
 prints accuracy, in-suggestion rate, per-division counts and misses.

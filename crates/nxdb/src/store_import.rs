@@ -284,7 +284,12 @@ impl ExternalConverter {
 ///
 /// Security: one linear pass, bounded output (CWE-400); the text is inert data.
 pub fn chunk_markdown(title: &str, source: &str, text: &str, max_chars: usize, max_chunks: usize) -> Vec<String> {
-    let cap = max_chunks.clamp(1, MAX_DOC_CHUNKS);
+    split_parts(title, source, text, max_chars, max_chunks.clamp(1, MAX_DOC_CHUNKS))
+}
+
+/// [`chunk_markdown`] with `cap` as given (at least 1): the import asks for one part more than it keeps, to see
+/// whether there is one.
+fn split_parts(title: &str, source: &str, text: &str, max_chars: usize, cap: usize) -> Vec<String> {
     let max_chars = max_chars.clamp(MIN_CHUNK_CHARS, MAX_CHUNK_CHARS);
     let title: String = title.chars().filter(|c| !c.is_control()).take(MAX_NAME_CHARS).collect();
     let source: String = source.chars().filter(|c| !c.is_control()).collect();
@@ -621,8 +626,10 @@ impl Store {
         // SECURITY: a name that is a link with a secret in it would be shown with every answer (CWE-522, CWE-598).
         super::research::refuse_link_secret("source", name)?;
         let name = citation_name(name);
-        let parts = chunk_markdown(&name, &name, markdown, chunk_chars, MAX_DOC_CHUNKS);
-        let truncated = parts.len() >= MAX_DOC_CHUNKS;
+        // One part more than is kept, so that a document of exactly the cap is not called truncated.
+        let mut parts = split_parts(&name, &name, markdown, chunk_chars, MAX_DOC_CHUNKS + 1);
+        let truncated = parts.len() > MAX_DOC_CHUNKS;
+        parts.truncate(MAX_DOC_CHUNKS);
         // SECURITY: one writer for the whole document (CWE-362).
         let _lock = lock_once(&self.dir)?;
         let mut out = ImportReport {
@@ -729,6 +736,20 @@ mod tests {
         let src = "s".repeat(super::super::edit::MAX_SOURCE_BYTES);
         for p in chunk_markdown(&long, &src, &format!("# {long}\n{wide}"), usize::MAX, 8) {
             assert!(p.len() <= super::super::edit::MAX_TEXT_BYTES, "{}", p.len());
+        }
+    }
+
+    #[test]
+    fn truncated_is_exact_at_the_part_cap() {
+        let dir = super::super::research::tests::small_store("import-cap");
+        let mut st = crate::store::EditStore::open(&dir).unwrap();
+        // Every line fills one part of 500 characters.
+        let text = |lines: usize| -> String { (0..lines).map(|i| format!("{i:0499}\n")).collect() };
+        for (lines, cut) in [(MAX_DOC_CHUNKS, false), (MAX_DOC_CHUNKS + 1, true)] {
+            let r = st
+                .import_document("docs/long", &format!("{lines}.md"), &text(lines), 500)
+                .unwrap();
+            assert_eq!((r.parts, r.truncated), (MAX_DOC_CHUNKS, cut), "{lines} lines");
         }
     }
 

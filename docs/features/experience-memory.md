@@ -68,6 +68,8 @@ serde / serde_json, sha2 (already pinned in Cargo.lock; no new crate). OSV check
 - `not_a_store`: the folder has no NXDB store (`nxdb store build` first).
 - `damaged`: the journal or checkpoint failed its check; restore from backup; nothing is guessed.
 - `no_fix`: verify needs a recorded fix first.
+- `store_needs_two_topics`: the store has one topic. Such a store cannot route, and nothing can be taught to it. Build a
+  new store from a corpus with two or more topics (`nxdb store build` refuses fewer since 2026-12-22).
 
 ## Evidence
 [research/nxdb55-lessons-vs-catdb.md](../research/nxdb55-lessons-vs-catdb.md); tests `crates/nxdb/tests/lessons.rs`.

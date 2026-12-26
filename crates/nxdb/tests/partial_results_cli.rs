@@ -1,0 +1,454 @@
+//! File: crates/nxdb/tests/partial_results_cli.rs
+//!
+//! Purpose: checks through the compiled `nxdb` binary that a command which could do only a part of its work says so
+//! (findings of 2026-12-22):
+//!   - `nxdb escalate decide`: a record with impossible numbers gets a line with an error instead of no line.
+//!   - `nxdb store import`: a document that is longer than the store keeps is reported as cut, also the second time.
+//!   - `nxdb cat`: a damaged segment leaves no file behind; a closed or full output is no crash.
+//!   - `nxdb store query`, `compose` and the tiers: which readers count, and that a count which cannot be written never
+//!     costs the answer.
+//!   - `nxdb store tiers apply | verify`: exit code 1 when nothing could be moved or a check found an error.
+//!
+//! Inputs / outputs: a private temporary folder per test, removed at the end. No network, no keys.
+//!
+//! Security: regression tests for CWE-754 (unusual conditions not checked), CWE-459 (incomplete cleanup), CWE-248
+//! (uncaught exception) and NIST AC-6 (a command that reads writes nothing unless it was asked to).
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+struct Tmp(PathBuf);
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tmp(tag: &str) -> Tmp {
+    let d = std::env::temp_dir().join(format!("nxdb-partial-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    Tmp(d)
+}
+
+fn s(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+fn nxdb(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_nxdb"))
+        .args(args)
+        .output()
+        .expect("spawn nxdb")
+}
+
+fn ok(args: &[&str]) -> Value {
+    let out = nxdb(args);
+    assert!(out.status.success(), "nxdb {args:?} failed: {}", err_of(&out));
+    serde_json::from_slice(&out.stdout).expect("JSON on stdout")
+}
+
+fn err_of(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// A store with one document in each of three topics.
+fn small_store(t: &Tmp) -> PathBuf {
+    let docs = [
+        ("A", "red apple fruit sweet orchard"),
+        ("B", "desert sand dune dry heat"),
+        ("C", "river flows into the sea delta"),
+    ];
+    let lines: Vec<String> = docs
+        .iter()
+        .enumerate()
+        .map(|(i, (l, text))| {
+            json!({"id": i, "l1": l, "l2": "X", "l3": "x", "shard": format!("{l}/X/x/s0"), "text": text}).to_string()
+        })
+        .collect();
+    let (corpus, dir) = (t.0.join("corpus.jsonl"), t.0.join("store"));
+    std::fs::write(&corpus, lines.join("\n") + "\n").unwrap();
+    ok(&["store", "build", s(&corpus), s(&dir)]);
+    dir
+}
+
+/// Every file of a folder with its bytes.
+fn files_of(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut all = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        match e.path() {
+            p if p.is_dir() => all.extend(files_of(&p)),
+            p => all.push((p.clone(), std::fs::read(&p).unwrap())),
+        }
+    }
+    all.sort();
+    all
+}
+
+/// Runs `nxdb` with `input` on stdin.
+fn with_input(args: &[&str], input: &str) -> Output {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_nxdb"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut c.stdin.take().unwrap(), input.as_bytes()).unwrap();
+    c.wait_with_output().unwrap()
+}
+
+/// A caller matches the decisions to its questions, so a record that cannot be used must not just be missing.
+#[test]
+fn a_decision_record_with_impossible_numbers_is_named() {
+    let t = tmp("decide");
+    let rec = |id: &str, probs: Value| {
+        json!({"id": id, "answer": 0, "result": {"probs": probs, "logprobs": [-0.1, -2.0], "chosen": 0, "total_ms": 1.0,
+               "kind": "yes_no"}})
+        .to_string()
+    };
+    let f = t.0.join("d.jsonl");
+    let lines = [
+        rec("good", json!([0.9, 0.1])),
+        rec("bad", json!([1.9, 0.1])),
+        "no json".to_string(),
+    ];
+    std::fs::write(&f, lines.join("\n") + "\n").unwrap();
+    let v = ok(&[
+        "escalate",
+        "decide",
+        s(&f),
+        "--model",
+        "m",
+        "--threshold",
+        "0.5",
+        "--raw",
+    ]);
+    assert_eq!(
+        (v["invalid_records"].as_u64(), v["unparsed_lines"].as_u64()),
+        (Some(1), Some(1)),
+        "{v}"
+    );
+    let d = v["decisions"].as_array().unwrap();
+    assert_eq!((d.len(), &d[0]["id"], &d[1]["id"]), (2, &json!("good"), &json!("bad")));
+    assert!(
+        d[0].get("error").is_none() && d[1]["error"].as_str().unwrap().contains("not decided"),
+        "{v}"
+    );
+    // `eval` needs at least 20 answered decisions of a kind; it counts the unusable record too.
+    let mut lines: Vec<String> = (0..24).map(|i| rec(&format!("g{i}"), json!([0.9, 0.1]))).collect();
+    lines.push(rec("bad", json!([1.9, 0.1])));
+    std::fs::write(&f, lines.join("\n") + "\n").unwrap();
+    let v = ok(&["escalate", "eval", s(&f)]);
+    assert_eq!(v["invalid_records"], 1, "{v}");
+}
+
+/// A document of more than 1,024 parts is cut: the report and stderr say it, also when the same file comes again.
+#[test]
+fn an_import_that_was_cut_says_so_each_time() {
+    let t = tmp("import");
+    let st = small_store(&t);
+    let doc = t.0.join("long.md");
+    let text: String = (0..1100)
+        .map(|i| format!("# Part {i}\n\n{}\n\n", format!("Word{i} text. ").repeat(35)))
+        .collect();
+    std::fs::write(&doc, text).unwrap();
+    let args = [
+        "store",
+        "import",
+        s(&st),
+        s(&doc),
+        "--leaf",
+        "D/doc",
+        "--chunk-chars",
+        "500",
+    ];
+    for turn in ["first", "second"] {
+        let out = nxdb(&args);
+        assert!(out.status.success(), "{turn}: {}", err_of(&out));
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            (v["truncated"].as_bool(), v["parts"].as_u64()),
+            (Some(true), Some(1024)),
+            "{turn}"
+        );
+        let e = err_of(&out);
+        assert!(e.contains("only the first 1024 parts of long.md"), "{turn}: {e}");
+    }
+    // A short one is not called cut.
+    std::fs::write(&doc, "# Short\n\nOne sentence.\n").unwrap();
+    let out = nxdb(&[
+        "store",
+        "import",
+        s(&st),
+        s(&doc),
+        "--leaf",
+        "D/short",
+        "--name",
+        "short.md",
+    ]);
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        v["truncated"] == json!(false) && err_of(&out).is_empty(),
+        "{v} {}",
+        err_of(&out)
+    );
+}
+
+/// `cat --out` gives the file its name only when every byte passed its check.
+#[test]
+fn cat_leaves_no_file_from_a_damaged_segment() {
+    let t = tmp("cat");
+    let (data, part, out) = (t.0.join("data"), t.0.join("p.nxdbp"), t.0.join("out"));
+    let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&data, &bytes).unwrap();
+    ok(&["pack", s(&part), "--seg", "extent", "blob", s(&data)]);
+    let r = nxdb(&["cat", s(&part), "blob", "--out", s(&out)]);
+    assert!(r.status.success(), "{}", err_of(&r));
+    assert_eq!(std::fs::read(&out).unwrap(), bytes);
+    // An existing file is never replaced.
+    assert!(err_of(&nxdb(&["cat", s(&part), "blob", "--out", s(&out)])).contains("must not exist"));
+
+    // One changed byte in the last chunk: the chunks before it are good.
+    let mut raw = std::fs::read(&part).unwrap();
+    let at = raw.windows(16).rposition(|w| w == &bytes[299_900..299_916]).unwrap();
+    raw[at] ^= 1;
+    let bad = t.0.join("bad.nxdbp");
+    std::fs::write(&bad, raw).unwrap();
+    let new = t.0.join("new");
+    let before = std::fs::read_dir(&t.0).unwrap().count();
+    let r = nxdb(&["cat", s(&bad), "blob", "--out", s(&new)]);
+    assert_eq!(r.status.code(), Some(1));
+    assert!(err_of(&r).contains("was not written"), "{}", err_of(&r));
+    assert_eq!(
+        std::fs::read_dir(&t.0).unwrap().count(),
+        before,
+        "nothing is left behind"
+    );
+    let r = nxdb(&["cat", s(&bad), "blob"]);
+    assert_eq!(r.status.code(), Some(1));
+    assert!(err_of(&r).contains("not the whole segment"), "{}", err_of(&r));
+}
+
+/// `nxdb ... | head` is no failure, a full disk is one, and neither is a crash (exit code 101).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_closed_or_full_output_is_no_crash() {
+    use std::io::Read;
+    let t = tmp("pipe");
+    let (data, part) = (t.0.join("data"), t.0.join("p.nxdbp"));
+    std::fs::write(&data, vec![7u8; 2 << 20]).unwrap();
+    ok(&["pack", s(&part), "--seg", "extent", "blob", s(&data)]);
+    for args in [&["cat", s(&part), "blob"][..], &["help"]] {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_nxdb"))
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // One byte is read, then the reading end is closed.
+        c.stdout.take().unwrap().read_exact(&mut [0u8]).unwrap();
+        let out = c.wait_with_output().unwrap();
+        assert_eq!((out.status.code(), err_of(&out)), (Some(0), String::new()), "{args:?}");
+
+        let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_nxdb"))
+            .args(args)
+            .stdout(full)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(!err_of(&out).contains("panicked"), "{}", err_of(&out));
+    }
+}
+
+/// Gives the store tiers with short ages; returns the warm folder, the archive folder and the wear ledger.
+fn with_tiers(t: &Tmp, st: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let (warm, arch) = (t.0.join("warm"), t.0.join("arch"));
+    let ages = ["--warm-after", "3", "--archive-after", "50", "--promote-uses", "2"];
+    let init = [
+        "store",
+        "tiers",
+        s(st),
+        "init",
+        "--warm",
+        s(&warm),
+        "--archive",
+        s(&arch),
+    ];
+    ok(&[&init[..], &ages].concat());
+    (warm, arch, t.0.join("wear.jsonl"))
+}
+
+/// Every reader counts when it is asked to, once per question; without the switch it writes nothing into the store.
+#[test]
+fn readers_count_for_the_tiers_only_when_asked() {
+    let t = tmp("uses");
+    let st = small_store(&t);
+    with_tiers(&t, &st);
+    let questions = t.0.join("q.jsonl");
+    let two = [
+        json!({"id": "1", "question": "red apple"}),
+        json!({"id": "2", "question": "desert sand"}),
+    ];
+    std::fs::write(&questions, format!("{}\n{}\n", two[0], two[1])).unwrap();
+    let store = format!("demo={}", s(&st));
+    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "nxdb_store_query", "arguments": {"store": "demo", "query": "red apple"}}});
+    let call = format!("{call}\n");
+    let readers: [(&[&str], &str, u64); 5] = [
+        (&["compose", s(&st), "red apple"], "", 1),
+        (&["explain", s(&st), "red apple"], "", 1),
+        (&["sweep-slices", s(&st), "red apple"], "", 1),
+        (&["compose-batch", s(&st), s(&questions)], "", 2),
+        (&["mcp", "--store", &store], &call, 1),
+    ];
+    let count = || ok(&["store", "tiers", s(&st), "status"])["queries"].as_u64().unwrap();
+    let mut want = 0;
+    for (args, input, questions) in readers {
+        let before = files_of(&st);
+        let out = with_input(args, input);
+        assert!(
+            out.status.success() && !out.stdout.is_empty(),
+            "{args:?}: {}",
+            err_of(&out)
+        );
+        assert_eq!(files_of(&st), before, "{args:?} changed the store");
+        let out = with_input(&[args, &["--count-uses"]].concat(), input);
+        assert!(out.status.success(), "{args:?}: {}", err_of(&out));
+        want += questions;
+        assert_eq!(count(), want, "{args:?}");
+    }
+    // `store query` counts by itself, and the reports say whose questions they rest on.
+    ok(&["store", "query", s(&st), "red apple"]);
+    assert_eq!(count(), want + 1);
+    for what in ["status", "plan"] {
+        let v = ok(&["store", "tiers", s(&st), what]);
+        assert!(v["uses_counted"].as_str().unwrap().contains("--count-uses"), "{v}");
+    }
+}
+
+/// A partition that only `compose` reads stays where it is, and one from the archive is planned back.
+#[test]
+fn a_partition_that_compose_needs_is_kept_and_brought_back() {
+    let t = tmp("keep");
+    let st = small_store(&t);
+    let (_, _, led) = with_tiers(&t, &st);
+    let plan = |to: &str| -> Vec<String> {
+        ok(&["store", "tiers", s(&st), "plan"])["moves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["to"] == to)
+            .map(|m| m["file"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let compose = || {
+        let args = ["compose", s(&st), "red apple", "--partitions", "1", "--count-uses"];
+        let out = nxdb(&args);
+        assert!(out.status.success(), "{}", err_of(&out));
+    };
+    for _ in 0..5 {
+        ok(&["store", "query", s(&st), "desert sand"]);
+        compose();
+    }
+    // Only the river partition is unused; the apples were counted.
+    assert_eq!(plan("warm").len(), 1, "{:?}", plan("warm"));
+    ok(&[
+        "store",
+        "tiers",
+        s(&st),
+        "move",
+        "--to",
+        "archive",
+        "--all",
+        "--wear-ledger",
+        s(&led),
+    ]);
+    let before = plan("hot").len();
+    compose();
+    compose();
+    assert!(plan("hot").len() > before || before == 2, "{:?}", plan("hot"));
+}
+
+/// Another program that edits the store holds its lock: the question is answered, and only the count is missing.
+#[test]
+fn a_held_edit_lock_does_not_cost_the_answer() {
+    let t = tmp("lock");
+    let st = small_store(&t);
+    with_tiers(&t, &st);
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(st.join("edit.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    for args in [
+        &["store", "query", s(&st), "red apple"][..],
+        &["compose", s(&st), "red apple", "--count-uses"],
+    ] {
+        let out = nxdb(args);
+        assert!(out.status.success(), "{args:?}: {}", err_of(&out));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("red apple"), "{args:?}");
+        assert!(
+            err_of(&out).contains("warning: this use is missing"),
+            "{}",
+            err_of(&out)
+        );
+    }
+    drop(lock);
+    let out = nxdb(&["store", "query", s(&st), "red apple"]);
+    assert!(out.status.success() && err_of(&out).is_empty(), "{}", err_of(&out));
+}
+
+/// A scheduled `apply` that could move nothing, and a `verify` that found a damaged file, end with exit code 1.
+#[test]
+fn tier_apply_and_verify_end_with_an_error_when_they_must() {
+    let t = tmp("exit");
+    let st = small_store(&t);
+    let tiers = |args: &[&str]| nxdb(&[&["store", "tiers", s(&st)][..], args].concat());
+    // The text names a command that exists.
+    let e = err_of(&tiers(&["status"]));
+    assert!(
+        e.contains("nxdb store tiers <store> init --warm DIR --archive DIR"),
+        "{e}"
+    );
+    let (warm, _, led) = with_tiers(&t, &st);
+    for _ in 0..5 {
+        ok(&["store", "query", s(&st), "desert sand"]);
+    }
+    let apply = ["apply", "--wear-ledger", s(&led)];
+    // Nothing can be written there: the warm folder is a file now.
+    let away = t.0.join("away");
+    std::fs::rename(&warm, &away).unwrap();
+    std::fs::write(&warm, b"no folder").unwrap();
+    let out = tiers(&apply);
+    assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(err_of(&out).contains("moves were refused"), "{}", err_of(&out));
+    std::fs::remove_file(&warm).unwrap();
+    std::fs::rename(&away, &warm).unwrap();
+    let out = tiers(&apply);
+    assert!(out.status.success(), "{}", err_of(&out));
+    assert_eq!(ok(&["store", "tiers", s(&st), "verify"])["ok"], true);
+
+    let moved = files_of(&warm)
+        .into_iter()
+        .find(|f| s(&f.0).ends_with(".nxdbp"))
+        .unwrap();
+    // One changed letter of a document (a byte between two blocks would be covered by no hash).
+    let mut bytes = moved.1;
+    let at = [&b"red apple"[..], b"desert sand", b"river flows"]
+        .iter()
+        .find_map(|w| bytes.windows(w.len()).position(|b| b == *w))
+        .expect("the text of a document");
+    bytes[at] ^= 1;
+    std::fs::write(&moved.0, bytes).unwrap();
+    let out = tiers(&["verify"]);
+    assert_eq!(out.status.code(), Some(1));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(v["ok"] == false && !v["errors"].as_array().unwrap().is_empty(), "{v}");
+    assert!(err_of(&out).contains("problems were found"), "{}", err_of(&out));
+}

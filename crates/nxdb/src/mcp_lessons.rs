@@ -154,6 +154,11 @@ impl LessonTools {
         })
     }
 
+    /// Counts the partitions that `lessons_context` reads for the tiers of the store ([`Store::count_uses`]).
+    pub fn count_uses(&mut self) {
+        self.lessons.count_uses();
+    }
+
     /// The lessons handle (tests and benchmarks).
     pub fn lessons(&mut self) -> &mut Lessons {
         &mut self.lessons

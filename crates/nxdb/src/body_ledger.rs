@@ -23,6 +23,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 /// Most tasks in one ledger.
 pub const MAX_TASKS: usize = 100_000;
+/// Lease length of a started step when the caller names none, in seconds. One value for the command line and the MCP
+/// tools: until 2026-12-22 they used 600 and 1,800, so the same step came back at different times.
+pub const DEFAULT_LEASE_SECS: u64 = 1800;
 
 /// One stored task (checkpoint form).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -1750,6 +1750,12 @@ impl CodeGraph {
         self.lazy.is_some()
     }
 
+    /// True when there is an index to answer from: a stored one that opened (also one of an empty folder), or one made by
+    /// [`CodeGraph::index`]. False means that an empty answer says nothing about the folder.
+    pub fn indexed(&self) -> bool {
+        self.lazy.is_some() || self.v1 || !self.idx.files.is_empty()
+    }
+
     /// The canonical root.
     pub fn root(&self) -> &Path {
         &self.root

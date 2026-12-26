@@ -106,6 +106,9 @@ pub struct ServeConfig {
     /// NXDB-58.W2 / W13: serve the body directory and the reputation book (`/v1/bodies`, `/v1/reputation`). Off by
     /// default (NIST CM-7).
     pub embodied: bool,
+    /// Count which partitions the answers use, for stores with tiers ([`Store::count_uses`]). Off by default: a server
+    /// that only reads writes nothing into the store.
+    pub count_uses: bool,
     /// Isolated tenants (validated by `serve_tenants::load`). Empty = single-root server as before.
     pub tenants: Vec<crate::serve_tenants::Tenant>,
 }
@@ -972,6 +975,10 @@ fn witness_route(req: &Req, cfg: &ServeConfig, role: Role) -> Resp {
     }
 }
 
+/// `GET /v1/partitions/<name>/meta` and `/range`: the partition files directly in the folder.
+///
+/// Security: the document partitions of a store lie in `parts/` and are not served here, so a reader token gets search
+/// results and not the whole text of a store; `nxdb snapshot` copies a store (least privilege, NIST AC-6).
 fn partition_route(rest: &str, query: &str, root: &Path) -> Resp {
     if let Some(name) = rest.strip_suffix("/meta") {
         if !valid_part_name(name) {
@@ -991,7 +998,12 @@ fn partition_route(rest: &str, query: &str, root: &Path) -> Resp {
         let len = parse_query_param(query, "len")
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(0);
-        match read_raw_range(&root.join(format!("{name}.nxdbp")), off, len) {
+        let path = root.join(format!("{name}.nxdbp"));
+        // The same answer as `/meta` for a partition that is not there.
+        if !path.is_file() {
+            return Resp::err(404, "partition not found");
+        }
+        match read_raw_range(&path, off, len) {
             Ok(bytes) => Resp {
                 status: 200,
                 ctype: "application/octet-stream",
@@ -1025,7 +1037,10 @@ fn shared_store(sh: &Shared, scope: &Scope) -> Option<Arc<Store>> {
     }
     // Opened under the lock so concurrent first requests open it once, not once each.
     match Store::open(scope.root, 64) {
-        Ok(st) => {
+        Ok(mut st) => {
+            if sh.cfg.count_uses {
+                st.count_uses();
+            }
             c.failed = None;
             c.store = Some(Arc::new(st));
         }
@@ -2477,6 +2492,13 @@ mod tests {
         assert_eq!((r.listed, r.added, r.already, r.refused), (2, 2, 0, 0));
         let r = crate::serve_packs::pull(&reader, &d2, crate::body_pack::Policy::default()).unwrap();
         assert_eq!((r.added, r.already), (0, 2));
+        // A copy whose bytes changed on the disk is fetched again, not counted as there.
+        let hurt = d2.join("packs").join(format!("{id1}.pack"));
+        let good = fs::read(&hurt).unwrap();
+        fs::write(&hurt, [b" ", &good[1..]].concat()).unwrap();
+        let r = crate::serve_packs::pull(&reader, &d2, crate::body_pack::Policy::default()).unwrap();
+        assert_eq!((r.added, r.already), (1, 1));
+        assert_eq!(fs::read(&hurt).unwrap(), good);
         // A replica that requires post-quantum packs refuses the Ed25519-only one.
         let d3 = tmp("packs-replica-pq");
         let r = crate::serve_packs::pull(&reader, &d3, crate::body_pack::Policy { require_pq: true }).unwrap();
@@ -2626,6 +2648,14 @@ mod tests {
             (
                 format!("GET /v1/partitions/sample/range?offset=0&len=99999999 HTTP/1.1\r\n{auth}\r\n").into_bytes(),
                 " 400 ",
+            ),
+            (
+                format!("GET /v1/partitions/missing/range?offset=0&len=1 HTTP/1.1\r\n{auth}\r\n").into_bytes(),
+                " 404 ",
+            ),
+            (
+                format!("GET /v1/partitions/missing/meta HTTP/1.1\r\n{auth}\r\n").into_bytes(),
+                " 404 ",
             ),
             (
                 format!("GET /v1/snapshot/query?q=%ZZ HTTP/1.1\r\n{auth}\r\n").into_bytes(),

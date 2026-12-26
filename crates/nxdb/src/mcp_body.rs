@@ -964,7 +964,7 @@ impl BodyTools {
             }
             "task_start" => {
                 let body = body.ok_or(McpError("not_configured"))?;
-                let secs = u("lease_seconds").unwrap_or(1800).clamp(1, 86_400);
+                let secs = u("lease_seconds").unwrap_or(crate::body_ledger::DEFAULT_LEASE_SECS).clamp(1, 86_400);
                 Ok(json!(body.task_start(req_u("id")?, secs * 1000).map_err(fail)?))
             }
             "task_finish" => {

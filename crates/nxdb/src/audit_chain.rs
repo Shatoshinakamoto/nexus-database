@@ -17,8 +17,8 @@
 //     never hold a line of its own that stops the next start or the check (CWE-770).
 //   - CWE-779 / NIST AU-4: `Counted` turns a flood of equal events into one line with a count per interval.
 //   - Accepted limit (documented in docs/features/network-server.md): a chain alone cannot show that lines were cut
-//     off the END or that the whole file was rewritten; record the head printed by `nxdb serve-audit verify` off-host
-//     (or in a signed note) to anchor it.
+//     off the END, that the last line was changed, or that the whole file was rewritten. Record the head printed by
+//     `nxdb serve-audit verify` off-host (or in a signed note); `verify_with` checks later that the log still has it.
 // Dependencies: sha2 / serde_json / hex helpers already in the crate. No new crates.
 // =============================================================================
 
@@ -97,8 +97,16 @@ impl AuditChain {
         if line.len() > MAX_LINE {
             return Err(std::io::Error::other("audit line too long"));
         }
-        let mut f = OpenOptions::new().create(true).append(true).open(&self.path)?;
-        let mut buf = Vec::with_capacity(line.len() + 1);
+        let mut f = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .append(true)
+            .open(&self.path)?;
+        let mut buf = Vec::with_capacity(line.len() + 2);
+        // A last line without its line end (cut by a crash or an editor) gets one, so this entry is not glued to it.
+        if lacks_line_end(&mut f)? {
+            buf.push(b'\n');
+        }
         buf.extend_from_slice(line.as_bytes());
         buf.push(b'\n');
         // One write call for the whole line keeps it whole under O_APPEND.
@@ -111,6 +119,17 @@ impl AuditChain {
     pub fn head_hex(&self) -> String {
         hex32(&self.head.lock().unwrap_or_else(|p| p.into_inner()))
     }
+}
+
+/// True when `f` holds something and does not end with a line end. Moves the read position; appends are not affected.
+pub(crate) fn lacks_line_end(f: &mut File) -> std::io::Result<bool> {
+    if f.metadata()?.len() == 0 {
+        return Ok(false);
+    }
+    f.seek(SeekFrom::End(-1))?;
+    let mut last = [0u8; 1];
+    f.read_exact(&mut last)?;
+    Ok(last != *b"\n")
 }
 
 /// Hash of the last non-empty line of `f` (GENESIS for an empty file).
@@ -203,6 +222,9 @@ pub struct VerifyReport {
     pub broken_at: Option<u64>,
     /// Why the chain broke there.
     pub reason: Option<String>,
+    /// Whether the log holds the line with the head that was asked for. None: no head given, so nothing vouches for the
+    /// end of the log.
+    pub head_found: Option<bool>,
 }
 
 /// Walks the log at `path`: every chained line's `prev` must equal the hash of the line before it, and once a
@@ -211,6 +233,15 @@ pub struct VerifyReport {
 /// # Errors
 /// I/O errors, a file over `MAX_VERIFY_BYTES`. A broken chain is NOT an error: it is reported in `broken_at`.
 pub fn verify(path: &Path) -> std::io::Result<VerifyReport> {
+    verify_with(path, None)
+}
+
+/// [`verify`], and whether the log still holds the line whose hash is `head` (`head_found`): a head that was printed
+/// earlier and kept elsewhere.
+///
+/// Security: this shows lines cut off the end and a rewritten last line, which the chain alone cannot show (NIST AU-9,
+/// AU-10, CWE-345). What was written after `head` was noted is still vouched for by nothing.
+pub fn verify_with(path: &Path, head: Option<&[u8; 32]>) -> std::io::Result<VerifyReport> {
     let f = File::open(path)?;
     if f.metadata()?.len() > MAX_VERIFY_BYTES {
         return Err(std::io::Error::other("audit log is larger than the verify cap"));
@@ -220,12 +251,14 @@ pub fn verify(path: &Path) -> std::io::Result<VerifyReport> {
     let mut prev = GENESIS;
     let (mut lines, mut legacy, mut chained) = (0u64, 0u64, false);
     let mut buf = Vec::new();
-    let broken = |lines: u64, why: &str, prev: &[u8; 32], legacy: u64| VerifyReport {
+    let mut head_found = head.map(|h| *h == GENESIS);
+    let broken = |lines: u64, why: &str, prev: &[u8; 32], legacy: u64, head_found: Option<bool>| VerifyReport {
         lines,
         legacy,
         head: hex32(prev),
         broken_at: Some(lines),
         reason: Some(why.to_string()),
+        head_found,
     };
     loop {
         buf.clear();
@@ -237,7 +270,7 @@ pub fn verify(path: &Path) -> std::io::Result<VerifyReport> {
         if buf.last() == Some(&b'\n') {
             buf.pop();
         } else if buf.len() > MAX_READ_LINE {
-            return Ok(broken(lines + 1, "line too long", &prev, legacy));
+            return Ok(broken(lines + 1, "line too long", &prev, legacy, head_found));
         }
         if buf.is_empty() {
             continue;
@@ -249,13 +282,20 @@ pub fn verify(path: &Path) -> std::io::Result<VerifyReport> {
             Some(p) => {
                 chained = true;
                 if p != hex32(&prev) {
-                    return Ok(broken(lines, "prev does not match the line before", &prev, legacy));
+                    let why = "prev does not match the line before";
+                    return Ok(broken(lines, why, &prev, legacy, head_found));
                 }
             }
-            None if chained => return Ok(broken(lines, "unchained line after chained lines", &prev, legacy)),
+            None if chained => {
+                let why = "unchained line after chained lines";
+                return Ok(broken(lines, why, &prev, legacy, head_found));
+            }
             None => legacy += 1,
         }
         prev = line_hash(&buf);
+        if head == Some(&prev) {
+            head_found = Some(true);
+        }
     }
     Ok(VerifyReport {
         lines,
@@ -263,6 +303,7 @@ pub fn verify(path: &Path) -> std::io::Result<VerifyReport> {
         head: hex32(&prev),
         broken_at: None,
         reason: None,
+        head_found,
     })
 }
 
@@ -365,6 +406,42 @@ mod tests {
         c.note();
         assert_eq!(c.rest(), Some(2));
         assert_eq!(c.rest(), None);
+    }
+
+    /// C5 of the findings of 2026-12-22: the advice was to note the head, and no command could use it.
+    #[test]
+    fn a_noted_head_shows_a_cut_end_and_a_changed_last_line() {
+        let p = tmp("head");
+        let c = AuditChain::open(&p).unwrap();
+        for i in 0..3 {
+            c.append(&json!({ "i": i })).unwrap();
+        }
+        let noted: [u8; 32] = crate::sign::unhex(&c.head_hex()).unwrap();
+        let found = |p: &Path| {
+            let r = verify_with(p, Some(&noted)).unwrap();
+            assert_eq!(r.broken_at, None, "the chain alone shows nothing");
+            r.head_found
+        };
+        assert_eq!((found(&p), verify(&p).unwrap().head_found), (Some(true), None));
+        let whole = std::fs::read_to_string(&p).unwrap();
+        c.append(&json!({"i": 3})).unwrap();
+        assert_eq!(found(&p), Some(true), "a log that grew still holds it");
+        std::fs::write(&p, whole.split_inclusive('\n').take(2).collect::<String>()).unwrap();
+        assert_eq!(found(&p), Some(false));
+        std::fs::write(&p, whole.replace("\"i\":2", "\"i\":9")).unwrap();
+        assert_eq!(found(&p), Some(false));
+    }
+
+    #[test]
+    fn an_entry_after_a_lost_line_end_keeps_the_chain() {
+        let p = tmp("line-end");
+        let c = AuditChain::open(&p).unwrap();
+        c.append(&json!({"i": 0})).unwrap();
+        let raw = std::fs::read_to_string(&p).unwrap();
+        std::fs::write(&p, raw.trim_end()).unwrap();
+        c.append(&json!({"i": 1})).unwrap();
+        let r = verify(&p).unwrap();
+        assert_eq!((r.lines, r.broken_at), (2, None));
     }
 
     #[test]

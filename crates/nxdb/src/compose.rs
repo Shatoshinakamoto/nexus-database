@@ -750,6 +750,7 @@ pub fn compose(store: &Store, q: &str, cfg: &ComposeCfg) -> Result<Composed, Str
         }
     }
     let Reads {
+        done,
         cands,
         roots,
         read,
@@ -757,6 +758,8 @@ pub fn compose(store: &Store, q: &str, cfg: &ComposeCfg) -> Result<Composed, Str
         bytes,
         ..
     } = rd;
+    // Unreadable ones count too: an archived partition that questions still ask for can then be planned back.
+    store.note_use(done);
 
     // Rank.
     let terms = content_terms(q);

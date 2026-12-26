@@ -40,8 +40,10 @@ flowchart LR
 Capacity comes from `/sys/class/block/<dev>/size` on Linux. When it is unknown, the drive counts as 1 TB. HDD
 workload ratings count reads too; NXDB only counts its own writes, so the HDD budget is generous by that measure.
 
-**Charging.** With `--wear-ledger FILE`, a writer first checks that its output does not exist yet, so a job that
-cannot start is never charged. It then charges its planned bytes to the drive that will hold the output:
+**Charging.** With `--wear-ledger FILE`, a writer that makes something new first checks that its output does not exist
+yet, so a job that cannot start is never charged. It then charges its planned bytes to the drive that will hold the
+output. The commands that change a store in place (`store teach`, `forget`, `import`, `research-remember` and `compact`)
+charge the drive that holds the store:
 
 | Writer | Planned bytes | Settled to |
 |---|---|---|
@@ -49,6 +51,9 @@ cannot start is never charged. It then charges its planned bytes to the drive th
 | `gguf import` | GGUF size + 1 % + 16 MiB | output file size |
 | `gguf export` | partition size | output file size |
 | `store build` | 1.6 x corpus file + 16 MiB (measured 1.24 x on DBpedia) | sum of the store's files |
+| `store teach`, `store forget` | 2 MiB + twice the store's edits files | the partition file and the edits bytes written; a text that is there already writes no partition |
+| `store research-remember`, `store import` | the same for every part of the text (research-remember: also for every old part, and the research file) | bytes written |
+| `store compact` | 1.5 times the router, the id index and the sliced sketch | bytes written |
 | `probe-write` | sequential bytes + appends x 4 KiB | bytes written |
 
 After the job, the charge is replaced by the bytes really written. A job that fails keeps its planned bytes charged:
@@ -156,7 +161,8 @@ No new dependency: std, serde and serde_json (already pinned, OSV-clean 2026-12-
 - Process test (`tests/wear_cli.rs`): probe-write charges exactly the bytes it wrote; `wear status` leaves the
   ledger byte-identical; flags over the caps exit 2; with a tiny rating, `pack --enforce-wear` is refused with no
   output file and no charge, and without it the job is written, warned and settled to the file size; an existing
-  output is refused before charging.
+  output is refused before charging. `store_edits_are_charged_to_the_ledger`: the five store commands that write in place
+  are charged, a repeated text is not, and an edit over the budget is refused with nothing written.
 - Cloud measurements 2026-12-12 (ext4 on a virtio disk `vda`, classed network; tmpfs), raw JSON in
   [data/nxdb25-26](../research/data/nxdb25-26/):
 

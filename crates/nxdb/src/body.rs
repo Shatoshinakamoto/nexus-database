@@ -2823,6 +2823,10 @@ pub struct VerifyReport {
     /// readers ignore it); `damaged` (a block fails its hash: readers drop it when they reach that block). An index
     /// that checks but disagrees with the journal is an error, not a status.
     pub tail_index: String,
+    /// Whether the journal holds the record with the head that was asked for ([`Body::verify_with`]). None: no head
+    /// given; then nothing vouches for the records after the latest checkpoint being all there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_found: Option<bool>,
 }
 
 /// Counts for a status display.
@@ -2831,9 +2835,10 @@ pub struct BodyStatus {
     pub format: String,
     pub seq: u64,
     pub head: String,
+    /// The last record of the latest checkpoint. In a view of an earlier moment it can be larger than `seq`.
     pub folded_seq: u64,
     pub base_seq: u64,
-    /// Records after the latest checkpoint (replayed on every open).
+    /// Records after the latest checkpoint (replayed on every open); 0 in a view of a moment before that checkpoint.
     pub tail_records: u64,
     pub journal_bytes: u64,
     pub checkpoint_bytes: u64,
@@ -3217,7 +3222,7 @@ impl Body {
     /// the body holds keyed data (NXDB-58.5d; NXDB-58.5b: a tail of big records otherwise grew to many times the state
     /// before 20,000 records and every open replayed it).
     fn fold_due(&self) -> bool {
-        let records = self.seq - self.ckpt.seq;
+        let records = self.seq.saturating_sub(self.ckpt.seq);
         if self.auto_fold == 0 || records == 0 {
             return false;
         }
@@ -5071,7 +5076,9 @@ impl Body {
             head: self.head.clone(),
             folded_seq: self.ckpt.seq,
             base_seq: self.ckpt.base_seq,
-            tail_records: self.seq - self.ckpt.seq,
+            // A body read at a past moment (`history_at`) can sit before the latest checkpoint: then no record it holds
+            // comes after that checkpoint. SECURITY: saturating, so a past moment never aborts (CWE-191).
+            tail_records: self.seq.saturating_sub(self.ckpt.seq),
             journal_bytes: self.journal_len,
             checkpoint_bytes: self.checkpoint_bytes,
             last_t: self.last_t,
@@ -5162,6 +5169,18 @@ impl Body {
     /// # Errors
     /// The first problem found.
     pub fn verify(dir: &Path) -> Result<VerifyReport, String> {
+        Self::verify_with(dir, None)
+    }
+
+    /// [`Body::verify`], and whether the journal still holds the record whose hash is `head` (`head_found`): a head that
+    /// `status` or `verify` printed earlier and that was kept elsewhere. A head from before the last `trim` is not kept.
+    ///
+    /// Security: records cut off the end after the latest checkpoint leave a journal that checks; only a head kept
+    /// elsewhere shows them (NIST AU-9, AU-10, CWE-345).
+    ///
+    /// # Errors
+    /// As [`Body::verify`]. A head that is not there is no error: it is reported.
+    pub fn verify_with(dir: &Path, head: Option<&str>) -> Result<VerifyReport, String> {
         check_plain(dir, true)?;
         let cp = dir.join(CHECKPOINT_FILE);
         let mut r = PartitionReader::open(&cp).map_err(|_| "the body checkpoint does not open".to_string())?;
@@ -5215,6 +5234,7 @@ impl Body {
         }
         let (mut facs, mut prev_end, mut prev_head) = (0 as Facs, 0u64, c.base_head.clone());
         let mut tail_checked: Option<Result<&str, String>> = None;
+        let mut head_found = head.map(|h| c.base_head == h);
         let end = scan(&jf, 0, None, c.base_seq, &c.base_head, c.base_t, |rec, end| {
             let op = parse_op(rec.op, rec.seq)?;
             fac.apply(&op, rec.t)
@@ -5253,6 +5273,9 @@ impl Body {
                         Err("the body tail index does not equal a replay of the journal".to_string())
                     }
                 });
+            }
+            if head == Some(rec.h()) {
+                head_found = Some(true);
             }
             prev_end = end;
             prev_head.clear();
@@ -5302,6 +5325,7 @@ impl Body {
             undo_files_checked: checked,
             undo_files_expired: expired,
             tail_index: tail_state.to_string(),
+            head_found,
         })
     }
 }
@@ -5722,6 +5746,9 @@ mod tests {
             (1, 0)
         );
         assert_eq!(then.ledger().unwrap().list().len(), 0);
+        // C4 of the findings of 2026-12-22: the counts of a moment before the last fold ended in a panic.
+        let st = then.status().unwrap();
+        assert_eq!((st.seq, st.folded_seq, st.tail_records), (3, 5, 0));
         let now = Body::open(&d).unwrap();
         assert_eq!(
             now.atlas()

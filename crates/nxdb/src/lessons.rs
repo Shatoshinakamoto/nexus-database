@@ -911,6 +911,13 @@ impl Lessons {
         self.sink = Sink::Full(Box::new(store));
     }
 
+    /// Counts what the attached store reads for its tiers ([`Store::count_uses`]); nothing without one.
+    pub fn count_uses(&mut self) {
+        if let Sink::Full(s) = &mut self.sink {
+            s.count_uses();
+        }
+    }
+
     /// The attached full store, if any (see [`Lessons::attach_store`]).
     pub fn store(&self) -> Option<&Store> {
         match &self.sink {

@@ -23,6 +23,7 @@ use nxdb::compose::{self, ComposeCfg};
 use nxdb::lessons::{LessonError, LessonLimits, Lessons, LESSONS_JOURNAL, SAMPLES_FILE};
 use nxdb::mcp::Server;
 use nxdb::mcp_lessons::LessonTools;
+use nxdb::partition::{PartitionWriter, SegmentKind};
 use nxdb::store::Store;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -928,9 +929,29 @@ fn a_one_topic_store_names_the_cause() {
     let doc = json!({"id": 0, "l1": "Base", "l2": "Things", "l3": "fruit", "shard": "Base/Things/fruit/s000",
         "text": "red apple fruit sweet orchard"});
     std::fs::write(d.join("corpus.jsonl"), format!("{doc}\n")).unwrap();
-    let built = nxdb::store::build(&d.join("corpus.jsonl"), &d.join("store"), 4);
-    assert!(built.is_ok(), "{:?}", built.err());
+    // Since 2026-12-22 such a store is not built any more ...
     let dir = d.join("store");
+    let refused = nxdb::store::build(&d.join("corpus.jsonl"), &dir, 4).unwrap_err();
+    assert!(refused.contains("at least two topics") && !dir.exists(), "{refused}");
+    // ... but one built earlier may still be there: its router by hand, in the older form.
+    std::fs::create_dir_all(dir.join("parts")).unwrap();
+    let topics = nxdb::router::scan_corpus(&d.join("corpus.jsonl"), |_, _, _| {})
+        .unwrap()
+        .encode();
+    let mut w = PartitionWriter::create(&dir.join("router.nxdbp"), 1 << 20, 64 * 1024).unwrap();
+    w.set_attr("store_format", nxdb::store::STORE_FORMAT);
+    w.set_attr("sketch_bits", "4");
+    w.set_attr("partitions", "0");
+    let len = topics.len() as u64;
+    w.add_segment(
+        "router/topics",
+        SegmentKind::Meta,
+        Default::default(),
+        &mut &topics[..],
+        len,
+    )
+    .unwrap();
+    w.finish().unwrap();
     let opened = nxdb::store::EditStore::open(&dir).err().unwrap_or_default();
     assert!(opened.contains("at least two topics"), "{opened}");
     let mut db = Lessons::open(&dir).unwrap();
@@ -942,4 +963,33 @@ fn a_one_topic_store_names_the_cause() {
         .unwrap();
     let r = db.lesson_verify(&a.signature, T0 + 120);
     assert_eq!(r.err(), Some(LessonError("store_needs_two_topics")));
+}
+
+/// C16 of 2026-12-22: a missing argument is a usage error (exit 2, with the help of the command), as in every other
+/// command; it was exit 1 with one word before.
+#[test]
+fn a_missing_argument_of_a_lessons_command_is_a_usage_error() {
+    let dir = store("usage");
+    let dir = dir.to_str().unwrap();
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_nxdb"))
+            .arg("lessons")
+            .args(args)
+            .output()
+            .unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stderr).to_string())
+    };
+    for (args, missing) in [
+        (&["lookup", dir][..], "<tool>"),
+        (&["lookup", dir, "psql"], "<error>"),
+        (&["record-fix", dir], "<signature>"),
+        (&["import-history", dir], "<runs-dir>"),
+    ] {
+        let (code, err) = run(args);
+        assert_eq!(code, Some(2), "{args:?} {err}");
+        assert!(err.contains(missing) && err.contains("nxdb lessons"), "{args:?} {err}");
+    }
+    // A wrong value stays a failure of the command itself.
+    let (code, err) = run(&["verify", dir, "no-signature"]);
+    assert_eq!((code, err.trim().contains("bad_signature")), (Some(1), true), "{err}");
 }

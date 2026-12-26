@@ -511,7 +511,9 @@ impl Repo {
     ///
     /// For each key: unchanged on one side takes the other side's version (including a delete); the same change on
     /// both sides is kept; different changes are conflicts, which refuse the merge with `Strategy::Fail` (nothing is
-    /// written) or are resolved by `Ours` / `Theirs`.
+    /// written) or are resolved by `Ours` / `Theirs`. Two keys that each side alone may hold but no store can hold
+    /// together (one document number in two topics, or one text under two numbers of a topic) are conflicts too
+    /// ([`cannot_live_together`]): without this the merge would report success and `branch apply` refuse the result.
     pub fn merge(&self, src: &str, dst: &str, strategy: Strategy, message: &str) -> Result<MergeReport, String> {
         if message.len() > MAX_MESSAGE || message.chars().any(|c| c.is_control() && c != '\n') {
             return Err(format!(
@@ -541,32 +543,51 @@ impl Repo {
         let base = self.commit(&base_id)?.docs;
         let ours = self.commit(&ours_id)?.docs;
         let keys: BTreeSet<&String> = base.keys().chain(ours.keys()).chain(theirs.keys()).collect();
-        let (mut merged, mut taken, mut conflicts) = (BTreeMap::new(), Vec::new(), Vec::new());
+        let (mut merged, mut conflicts) = (BTreeMap::new(), Vec::new());
         for k in keys {
             let (b, o, t) = (base.get(k), ours.get(k), theirs.get(k));
             let pick = if o == t || t == b {
                 o
             } else if o == b {
-                taken.push(k.clone());
                 t
             } else {
                 conflicts.push(k.clone());
                 match strategy {
                     Strategy::Fail | Strategy::Ours => o,
-                    Strategy::Theirs => {
-                        taken.push(k.clone());
-                        t
-                    }
+                    Strategy::Theirs => t,
                 }
             };
             if let Some(v) = pick {
                 merged.insert(k.clone(), v.clone());
             }
         }
+        // Each key above is fine by itself; some pairs are not. The losing key goes back to the winner's version, which
+        // may be another text, so the check is repeated. It ends: every round leaves fewer keys of the losing side.
+        loop {
+            let pairs = cannot_live_together(&merged, &ours, &theirs);
+            if pairs.is_empty() {
+                break;
+            }
+            for (from_ours, from_theirs) in pairs {
+                let (loser, winner) = match strategy {
+                    Strategy::Theirs => (&from_ours, &theirs),
+                    Strategy::Fail | Strategy::Ours => (&from_theirs, &ours),
+                };
+                match winner.get(loser) {
+                    Some(v) => merged.insert(loser.clone(), v.clone()),
+                    None => merged.remove(loser),
+                };
+                conflicts.extend([from_ours, from_theirs]);
+            }
+        }
+        conflicts.sort();
+        conflicts.dedup();
         if !conflicts.is_empty() && strategy == Strategy::Fail {
             // SECURITY/correctness: nothing is written when the merge is refused (fail closed), so nothing was taken.
             return Ok(report("conflicts", &ours_id, vec![], conflicts));
         }
+        // What the merge changes on `dst`: every key whose version now comes from `src`, deletes included.
+        let taken = diff_keys(&ours, &merged);
         let msg = if message.is_empty() {
             format!("merge {src} into {dst}")
         } else {
@@ -651,6 +672,45 @@ fn diff_docs(a: &BTreeMap<String, String>, b: &BTreeMap<String, String>) -> Diff
     }
     d.removed = a.keys().filter(|k| !b.contains_key(*k)).cloned().collect();
     d
+}
+
+/// Pairs of keys (one only `ours` holds like this, one only `theirs` holds like this) that no store can hold together:
+/// the same document number in two topics, or the same text under two numbers of one topic (branch_apply.rs refuses
+/// both). This is the normal case when both sides taught a new document, because `store teach` takes the next free
+/// number on each. A pair that one side already holds by itself is not reported: the merge did not make it. Keys that
+/// are not `<topic>#<id>`, such as an operator's `notes/ops`, have no number and never clash.
+///
+/// Returns: the pairs in key order, each as (key of `ours`, key of `theirs`).
+fn cannot_live_together(
+    merged: &BTreeMap<String, String>,
+    ours: &BTreeMap<String, String>,
+    theirs: &BTreeMap<String, String>,
+) -> Vec<(String, String)> {
+    use crate::branch_apply::parse_key;
+    // The keys of `merged` whose version is that of `side` and not that of `other`.
+    let only = |side: &BTreeMap<String, String>, other: &BTreeMap<String, String>| -> Vec<(String, String)> {
+        merged
+            .iter()
+            .filter(|(k, v)| side.get(*k) == Some(*v) && other.get(*k) != Some(*v))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    };
+    let (mut by_id, mut by_text) = (BTreeMap::new(), BTreeMap::new());
+    let mine = only(ours, theirs);
+    for (k, text) in &mine {
+        if let Ok((topic, id)) = parse_key(k) {
+            by_id.insert(id, k);
+            by_text.insert((topic, text), k);
+        }
+    }
+    let mut pairs = BTreeSet::new();
+    for (k, text) in &only(theirs, ours) {
+        let Ok((topic, id)) = parse_key(k) else { continue };
+        for o in by_id.get(&id).into_iter().chain(by_text.get(&(topic, text))) {
+            pairs.insert(((*o).clone(), k.clone()));
+        }
+    }
+    pairs.into_iter().collect()
 }
 
 fn diff_keys(a: &BTreeMap<String, String>, b: &BTreeMap<String, String>) -> Vec<String> {
@@ -745,6 +805,86 @@ mod tests {
         let m = r.merge("exp", "main", Strategy::Theirs, "take exp").unwrap();
         assert_eq!(m.outcome, "merged");
         assert_eq!(r.commit(&m.head).unwrap().docs["a"], digest(b"from-exp"));
+        r.verify().unwrap();
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// C9 of 2026-12-22: both sides taught a new document and `store teach` gave both the same number, or both taught the
+    /// same text. The merge said "merged" and only `branch apply` refused the result.
+    #[test]
+    fn keys_no_store_can_hold_together_are_conflicts() {
+        let d = tmp("clash");
+        let r = Repo::init(&d).unwrap();
+        r.commit_changes("main", &puts(&[("t/a#1", "one"), ("t/a#5", "five")]), &del(&[]), "base")
+            .unwrap();
+        for b in ["num", "text", "move", "swap"] {
+            r.create_branch(b, "main").unwrap();
+        }
+        let docs = |id: &str| r.commit(id).unwrap().docs;
+
+        // One number in two topics. Keys without a number never clash.
+        r.commit_changes(
+            "num",
+            &puts(&[("t/b#2", "from src"), ("notes/ops", "a")]),
+            &del(&[]),
+            "",
+        )
+        .unwrap();
+        r.commit_changes(
+            "main",
+            &puts(&[("t/c#2", "from dst"), ("notes/sec", "a")]),
+            &del(&[]),
+            "",
+        )
+        .unwrap();
+        let before = r.head("main").unwrap();
+        r.create_branch("ours", "main").unwrap();
+        let m = r.merge("num", "main", Strategy::Fail, "").unwrap();
+        assert_eq!(m.outcome, "conflicts");
+        assert_eq!(m.conflicts, ["t/b#2", "t/c#2"]);
+        assert!(m.taken.is_empty(), "{:?}", m.taken);
+        assert_eq!(r.head("main").unwrap(), before, "nothing was written");
+        let m = r.merge("num", "ours", Strategy::Ours, "").unwrap();
+        assert_eq!(
+            (m.outcome.as_str(), &m.taken[..]),
+            ("merged", &["notes/ops".to_string()][..])
+        );
+        assert!(docs(&m.head).contains_key("t/c#2") && !docs(&m.head).contains_key("t/b#2"));
+        let m = r.merge("num", "main", Strategy::Theirs, "").unwrap();
+        assert_eq!(m.taken, ["notes/ops", "t/b#2", "t/c#2"], "the dropped key changed too");
+        assert!(docs(&m.head).contains_key("t/b#2") && !docs(&m.head).contains_key("t/c#2"));
+
+        // One text under two numbers of a topic.
+        r.commit_changes("text", &puts(&[("t/a#7", "same words")]), &del(&[]), "")
+            .unwrap();
+        r.commit_changes("main", &puts(&[("t/a#8", "same words")]), &del(&[]), "")
+            .unwrap();
+        assert_eq!(
+            r.merge("text", "main", Strategy::Fail, "").unwrap().conflicts,
+            ["t/a#7", "t/a#8"]
+        );
+        // The same text in two topics is allowed in a store, so it is no conflict here.
+        r.commit_changes("main", &puts(&[("t/z#8", "same words")]), &del(&["t/a#8"]), "")
+            .unwrap();
+        assert_eq!(r.merge("text", "main", Strategy::Fail, "").unwrap().outcome, "merged");
+
+        // A document moved to another topic keeps its number: no clash, the old key is gone.
+        r.commit_changes("move", &puts(&[("t/b#5", "five")]), &del(&["t/a#5"]), "")
+            .unwrap();
+        let m = r.merge("move", "main", Strategy::Fail, "").unwrap();
+        assert_eq!(
+            (m.outcome.as_str(), docs(&m.head).contains_key("t/a#5")),
+            ("merged", false)
+        );
+
+        // A losing key that existed before goes back to the winner's text; it is not deleted.
+        r.commit_changes("swap", &puts(&[("t/a#1", "new words")]), &del(&[]), "")
+            .unwrap();
+        r.commit_changes("main", &puts(&[("t/a#9", "new words")]), &del(&[]), "")
+            .unwrap();
+        let m = r.merge("swap", "main", Strategy::Ours, "").unwrap();
+        assert_eq!(m.conflicts, ["t/a#1", "t/a#9"]);
+        assert_eq!(docs(&m.head)["t/a#1"], digest(b"one"));
         r.verify().unwrap();
         fs::remove_dir_all(&d).unwrap();
     }
