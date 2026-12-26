@@ -58,8 +58,8 @@ at once.
 | Races with teach / forget / compact | moves, seals, detach and attach hold the store's edit lock | CWE-362 |
 | A copied store deletes partitions the original still needs | the owner note: without it naming this store, nothing in a tier folder is written or removed; `claim` needs the person's word and is refused while the original is there | CWE-459, NIST AC-3 |
 | An archive is deleted that holds the only copy | `detach` and the forget's steps say how many partitions are only in it, `deleted` refuses then, and a `move` with a refused partition ends with exit 1 | CWE-754, NIST CP-9 |
-| Forgotten text living on in an older copy | `forget` removes the outdated warm copy at once and names every place that may still hold the text; an old copy that `apply` or `move` cannot remove is listed in `not_removed`. A store that was moved keeps its record of the older copies until `claim`, and `apply`, `move`, `claim` and `verify` list files in the store's own warm folder that it does not use (`unlisted_warm`) | CWE-212, CWE-459 |
-| The only good copy of a partition is deleted | a warm copy goes only after the file in `parts/` passed a full check (`kept_copies` otherwise, exit 1). Files that the store does not use, for example after a backup of the store was put back, are never deleted or replaced without `apply --remove-unlisted` | CWE-354, CWE-459, NIST CP-9 |
+| Forgotten text living on in an older copy | `forget` removes the outdated warm copy at once and names every place that may still hold the text; an old copy that `apply` or `move` cannot remove is listed in `not_removed`. A store that was moved keeps its record of the older copies until `claim`, and `apply`, `move`, `claim` and `verify` list files in the store's own warm folder that it does not use (`unlisted_warm`). After an older backup was put back, `forget` also names an archive of the newer state that holds this partition, and `verify` lists such archives (`unlisted_archives`) | CWE-212, CWE-459 |
+| The only good copy of a partition is deleted | a warm copy goes only after the file in `parts/` passed a full check (`kept_copies` otherwise, exit 1). A warm copy counts as an older one only when it is the very copy that this store made (same Merkle root as noted). Every other file, for example after a backup of the store was put back, is never deleted or replaced without `apply --remove-unlisted`, also not by `forget`; an archive that the store does not know is never replaced or deleted | CWE-354, CWE-459, NIST CP-9 |
 
 ## How to use it
 ```
@@ -81,7 +81,7 @@ partition. What happens to them:
 | Where | What forget does | What stays readable |
 |---|---|---|
 | hot (`parts/`) | the file is replaced without the document | nothing |
-| warm folder | the outdated copy is removed at once | nothing, unless the drive is not connected, refuses the removal, or the folder belongs to another store: the report then says `warm`, and the next `store tiers apply` tries again |
+| warm folder | the outdated copy is removed at once | nothing, unless the drive is not connected, refuses the removal, or the folder belongs to another store: the report then says `warm`, and the next `store tiers apply` tries again. A file that this store did not put there (an older backup of the store was put back) stays too, and the steps say why |
 | sealed archive `aNNNNNN.nxar` | never changed: it is your own sealed file and may hold the only copy of other partitions | **the whole text**, in every archive that was made from this partition while it still held the document, also in archives that were detached |
 | edits files of the store | see [store-edits](store-edits.md#what-stays-readable-after-a-forget) | single words until `store compact` |
 
@@ -113,6 +113,9 @@ serde / serde_json, sha2, ring (tag CSPRNG), libc (`O_NOFOLLOW`); all already pi
 - Counting uses in a one-shot CLI query costs about 1 ms (state read + flush).
 - Questions of programs that do not count are not known to the planner ([Which readers count](#which-readers-count)).
 - Sealed archives keep forgotten text until you delete them (see [Forgetting a document](#forgetting-a-document)).
+- After an older backup of a store was put back, the store knows nothing of what was moved later. A forget then finds later copies only in
+  tier folders that are connected at that moment, and never an archive that was detached. Connect the drives of the tiers before you
+  forget, and look through your detached archives.
 - `nxdb notebook` refuses an answer (`source_unreadable`) when an archived partition is in a topic that holds a part of the
   picked sources, or when a picked document was found nowhere. One in another topic is left out, and the answer says so.
   Bring it back with `move --to hot`, or pick other sources.
@@ -135,14 +138,18 @@ serde / serde_json, sha2, ring (tag CSPRNG), libc (`O_NOFOLLOW`); all already pi
   - Older copies. An nxdb before 2026-12-26 could leave them behind when a moved store brought its partitions back before `claim`.
     They can hold text that was forgotten since.
   - Files of another state of this store: you put back an older backup of the store folder, and the warm folder is newer. Then they
-    may be the only copy of what was moved after the backup.
+    may be the only copy of what was moved after the backup. This is also so when the store has a warm copy of that name noted:
+    it compares the file with its note.
 
   So nothing deletes them on its own. In the first case run `nxdb store tiers STORE apply --dry-run --remove-unlisted`, read the list,
   then run it with `--wear-ledger FILE` instead of `--dry-run`. It removes each file whose partition is whole in `parts/` and lists it in
-  `removed_unlisted`. In the second case keep them and restore the matching state of the store. If you moved a store with an older
+  `removed_unlisted`; for a partition that is in an archive, bring it back first (`move --to hot`). In the second case keep them and restore the matching state of the store. If you moved a store with an older
   nxdb and then forgot a text, run `claim`, these two commands and `verify` once.
 - `the warm folder holds another file of this name, which this store does not use`: the same files, met by a move to warm. The move is
   refused until you decided as above.
+- `unlisted_archives` in the report of `verify`, or `the archive folder already holds aNNNNNN.nxar, which this store does not know`: archives
+  of another state of this store, made after the backup that you put back. The program never changes them. Restore the matching state of
+  the store, or, when no state needs them, move them out of the folder or delete them yourself. They can hold text that you forgot since.
 - `N partitions in parts/ are damaged, so their copies in the warm folder were kept` (exit 1 of `apply` and `move`): the paths are in
   `kept_copies`. Check both files with `nxdb verify FILE` and put the good one into `parts/`.
 - `not_removed` in the report of `apply` or `move`: an outdated warm copy could not be deleted (drive not connected,
@@ -156,7 +163,7 @@ serde / serde_json, sha2, ring (tag CSPRNG), libc (`O_NOFOLLOW`); all already pi
 - attach refused: the archive changed, is from another store (tag) or breaks the seal chain; use the original copy.
 
 ## Evidence
-[research/nxdb56-tiers.md](../research/nxdb56-tiers.md); tests `store::tiers::tests` (17: three follow a forgotten text through the
+[research/nxdb56-tiers.md](../research/nxdb56-tiers.md); tests `store::tiers::tests` (19: three follow a forgotten text through the
 warm folder, an archive and a drive that was taken away, one checks that a copied store leaves the original's files
-alone, one that the printed steps never cost another partition, two that files the store does not use and copies of a damaged
+alone, one that the printed steps never cost another partition, four that files and archives the store does not use and copies of a damaged
 partition are kept) and two in `tests/fail_closed_cli.rs`.

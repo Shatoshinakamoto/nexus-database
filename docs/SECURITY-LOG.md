@@ -29,9 +29,13 @@
     small file cannot ask for much memory.
   - A store that was moved keeps its record of the copies on the warm drive until it owns that folder. Files there that no
     record names are listed, and are removed or replaced only on the person's word (`apply --remove-unlisted`): after an older
-    backup was put back they can be the only copy of newer data. Every removal of a warm copy first checks the current file.
-  - The position of a skill run in the journal is read again under the body's lock before a step is handed out, so two servers
-    cannot both hand out a step, for example one that cannot be undone.
+    backup was put back they can be the only copy of newer data. A file counts as an outdated copy only when its Merkle root is the
+    noted one. Every removal of a warm copy first checks the current file. Archives of another state of the store are listed, named by a
+    forget, and never replaced.
+  - The position of a skill run in the journal, with its time, is read again under the body's lock before a step is handed out, so two
+    servers cannot both hand out a step, for example one that cannot be undone, also when both stand at the same one.
+  - Only a person ends a step that sends, pays or deletes and that the screen does not show (`body skill step-done`, a command and no tool
+    for agents). It names the step by its number, so the same command given twice does not pass over the next one.
   - A skill that would leave out typed text is not compiled until the person decides. A lesson whose text in the store cannot be
     corrected, and a key that may hide behind a damaged record of an engram table, are said, not passed over.
   - A pack holds both ends of every step, a snapshot is not made of a store with parts elsewhere, and a list of checksums is

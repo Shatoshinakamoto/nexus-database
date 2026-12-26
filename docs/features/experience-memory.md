@@ -28,7 +28,8 @@ stateDiagram-v2
   praising the fix. When another fix is shown from then on that did not fail itself, the sentence says "not tried yet" (or
   "not tried since") and that an earlier fix failed; when a fix recorded after that fails too, it says "failed: the error
   came back". Further failures write the summary again at most once for each untried fix and once more. When the store
-  cannot be edited, the failure is counted all the same and the summary follows at the next one.
+  cannot be edited, the failure is counted all the same and the summary follows at the next failure or `verify`. The `summary` that
+  `lookup` and `list` show is always the one for the present state.
 - A lesson forgets only a document whose source is this lesson (`lesson:<signature>`). When its summary was forgotten by
   hand and the number now belongs to another document, that document stays.
 - At `max_lessons` the least useful lesson makes room for a new failure. One whose summary cannot be forgotten at that
@@ -42,7 +43,7 @@ stateDiagram-v2
 |---|---|---|
 | Secrets in error text | scrubbed before storage; text caps | CWE-532, CWE-200 |
 | Storms of failures | per-lesson and global sample caps, lesson cap with eviction, 8 candidates per lesson | CWE-400, CWE-770 |
-| A fix that failed stays recommended in the store's own text | when the text of a lesson cannot be brought up to date, `record-failure` says so (`summary_not_updated`) and warns; the lesson itself is right | CWE-754 |
+| A fix that failed stays recommended in the store's own text | when the text of a lesson cannot be brought up to date, `record-failure` says so (`summary_not_updated`) and warns; the lesson itself is right, and `lookup` and `list` show its text for the state that it is in | CWE-754 |
 | Bad labels or tampered files | allow-lists; journal hash chain; checkpoint chunks checked; changed byte refused | CWE-20, CWE-345, NIST SI-7 |
 | Two writers | edit lock and re-read before every write; torn last line cut | CWE-362, CWE-662 |
 | Model running a fix | fixes are reference text with a confidence; MCP write tools only with `--allow-write` | OWASP LLM01, LLM06 |
@@ -73,7 +74,8 @@ serde / serde_json, sha2 (already pinned in Cargo.lock; no new crate). OSV check
   drive, connect it ([tiers](tiers.md)).
 - `summary_not_updated` in the answer of `record-failure`, with a warning on stderr: the failure is recorded, but the store's text about
   this lesson could not be changed, for the reason that the code names (often `store_part_away`). Questions to the store can get the old
-  text, which still calls the fix good. `lessons lookup` gives the right state. The next record of this lesson tries again.
+  text, which still calls the fix good. `lessons lookup` gives the right state and text. The next `record-failure` or `verify` of this
+  lesson tries again. Do not record the same failure a second time for it: it would count twice.
 - `no nxdb store there: ...`: the folder is missing or holds no `router.nxdbp`. Check the path.
 - `store`: the store did not take the step (a damaged file, or a disk that is full or read-only).
 - `no_fix`: verify needs a recorded fix first.

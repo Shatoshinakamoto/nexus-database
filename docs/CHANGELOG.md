@@ -22,7 +22,7 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   partitions on the warm or archive tier, because the snapshot would look complete and is not.
 - **`nxdb body vault`** and `mcp --vault-key-dir` refuse a key that opens none of the body's fields (`wrong_key`). Before, the key
   folder of another body was taken without a word, and the body then held values under two keys. `vault_check` names a
-  field that the key does not open. `list` and `forget` open no value, so they also work when the key is lost.
+  field that the key does not open. `list` and `forget` open no value, so they also work when the key is lost or its file is damaged.
 - **`nxdb body pack export --labels`** also leaves out names from other machines in a body that an older nxdb wrote, and
   says how many (`names_left_out`). `nxdb body verify` no longer calls such a body damaged. A step into a screen of an app that is
   not exported is left out, because no import takes a pack with one end of a step, and an app named twice counts once.
@@ -46,6 +46,10 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   that was forgotten could stay in such a copy without a word. A warm copy is deleted only after the file in `parts/` passed a full
   check; if that one is damaged, the copy stays (`kept_copies`, exit 1)
   ([features/tiers.md](features/tiers.md#troubleshooting)).
+- **`nxdb store tiers` after an older backup of the store was put back**: a file in the warm folder counts as an outdated copy only when it is
+  the very copy that the store noted. Before, a newer file of the same name was deleted by the next `apply` or `store forget`, although it could
+  be the only copy of newer data. Archives that the store does not know are listed by `verify` (`unlisted_archives`), named by `store forget`
+  when they hold the forgotten partition, and never replaced.
 - **`nxdb code index --index FILE`** and `mcp --code-index FILE` never write over a file that is no code index (`not_a_code_index`).
   Before, a mistyped name destroyed the file.
 - **`nxdb verify`** and every other check of a whole partition file find data that was added behind or between its segments.
@@ -60,21 +64,28 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   no longer loses them.
 - **`nxdb replica pull-packs`** ends with exit 1 when packs were refused or could not be fetched.
 - **A folder without a store, database or body** is named in words by every command that opens one (`no nxdb store there: ...`), a project
-  folder that does not exist too, and `nxdb mcp` says which option it is about. Before, the message was "entity not found", or for
-  `store tiers` the advice to run `init`.
+  folder that does not exist too, and `nxdb mcp` says which option it is about. `lessons query`, `db commit` and `body journal --root` do the
+  same, `db show | verify --generation N` name the current generation, and `tiers verify-seals` refuses a folder that has no such
+  seals. Before, the message was "entity not found", or for `store tiers` the advice to run `init`.
 - **Two programs with one body never carry out the same step of a skill twice.** Before, two MCP servers that had both opened a run could
-  each hand out its next step. The position in the journal now decides; the other program answers `run_moved`.
+  each hand out its next step. The position in the journal now decides, also between two that stand at the same step; the other program
+  answers `run_moved`.
 - **A skill never leaves out typed text without a word.** Text that was typed without changing the screen, such as a filled field, was
   not on the compiled route, so the skill pressed "Save" on an empty form. `body skill compile` and `skill_compile` now stop with
-  `typing_left_out` and ask for `--typing include` or `--typing skip`
+  `typing_left_out` and ask for `--typing include` or `--typing skip`. Text that opens another screen for a moment, such as a list of
+  suggestions, cannot be part of a skill: it is named in `left_out`, with a warning
   ([features/body-skills.md](features/body-skills.md#2-how-it-works)).
 - **A lesson whose fix failed**: when the store's own text about it cannot be changed, `nxdb lessons record-failure` says so
-  (`summary_not_updated`) and warns. Before, the store went on recommending the fix without a word.
+  (`summary_not_updated`) and warns. Before, the store went on recommending the fix without a word. `lessons lookup` and `list` always show
+  the text for the present state of the lesson.
 - **Replay reports** (`POST /v1/packs/{id}/replays`): a malformed report is answered with 400, an old one and an unknown pair with 409.
   Before, all three were 500. The tally in the answer uses `--warn-k` as the board does.
 - `nxdb notebook passage` says in words what `source_unreadable` means.
 
 ### Added
+- **`nxdb body skill runs`** lists the skill runs that were cut, and **`nxdb body skill step-done`** lets the person say that the step a run
+  waits at was done. It is needed for a step that sends, pays or deletes and does not change the screen: `skill_resume` asks a person about it,
+  and there was no way to answer. In Rust: `Body::skill_step_done`. There is no tool for agents.
 - A page for engram tables, which had commands and no page ([features/engram-table.md](features/engram-table.md), plan row
   NXDB-103). `nxdb snapshot serve` sends the seconds to wait (`Retry-After`) with 429 and 503 `busy`.
 
@@ -94,6 +105,7 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   import record of a document that was cut is not read by an older nxdb: it converts the document again.
 - A script that compiles skills can now get `typing_left_out` (exit 1). Decide once whether the texts belong into the skill and add
   `--typing include` or `--typing skip`. Look at skills that you compiled before: one that fills in a form may lack the text.
+- Rust programs: `body_demo::compile_to_skill` takes a `Typing` and answers a `Compiled` (`skill`, `left_out`).
 - If you moved a store with tiers and forgot a text since, run `nxdb store tiers STORE claim` once, then `apply --dry-run
   --remove-unlisted` to see what is left over, the same with `--wear-ledger FILE` instead of `--dry-run` to delete it, and `verify`. Do
   not delete these files if you put back an older backup of the store: then they may be the only copy of newer data.

@@ -16,7 +16,7 @@ Code: `crates/nxdb/src/body_demo.rs`. Records (kind, key -> value):
 
 * `demo_trace` `<demo id>` -> app, steps JSON (embodb's `steps_json` text, kept with `body_saga::keep`), compiled skill name, created time
 
-`compile_to_skill` records each step as a proven transition in the body's screen atlas and calls `Body::skill_compile` from the first to the last screen. Atlas, skills, vault and demos are one body, so they cannot drift apart across files.
+`compile_to_skill` records each step as a proven transition in the body's screen atlas and calls `Body::skill_compile_with` from the first to the last screen. Its last argument says what happens to text that was typed on one of these screens at another time and that the demo does not hold ([`Typing`](body-skills.md#2-how-it-works)): `Ask` refuses with `typing_left_out`, `Include` and `Skip` answer the steps left out. This refusal, a taken name and a bad one come before anything is recorded, so a compile that is tried again does not count the demo twice. Atlas, skills, vault and demos are one body, so they cannot drift apart across files.
 
 Every change goes through `Body::stores_change`: the module reads the current records, decides, and returns the sets
 it wants; the body checks them and writes them as one journal record under the writer lock (all or none).
@@ -47,7 +47,8 @@ use nxdb::{body::Body, body_demo as demo, body_vault::Vault};
 let mut b = Body::open_rw(&body_dir)?;
 let (session, args) = demo::record_demo(&mut b, "checkout-1", "shop", person_consented, &steps, Some(&vault))?;
 // args: text_0 -> "{vault:card.number}", text_1 -> "blue shoes" (keep these with the caller, not in the body)
-let skill = demo::compile_to_skill(&mut b, "checkout-1", "checkout")?;
+let made = demo::compile_to_skill(&mut b, "checkout-1", "checkout", nxdb::body_skills::Typing::Ask)?;
+// made.skill, and made.left_out: steps on these screens that the skill does not do
 ```
 
 ## 5. Dependencies
@@ -66,6 +67,7 @@ serde and serde_json, both pinned already; crate::body_vault for the leak scan. 
 * `raw_secret_detected`: the typed text held more than one vault value; type them as separate steps.
 * `disconnected_steps`: each step must start where the previous one ended.
 * `skill_exists`: pick another skill name or forget the old skill.
+* `typing_left_out`: text was typed on one of the screens before, and the demo does not hold it. Compile with `Typing::Include` or `Typing::Skip`.
 
 ## 8. Test evidence
 

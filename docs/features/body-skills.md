@@ -43,8 +43,13 @@ flowchart LR
   Text that this machine typed on one of its screens without changing the screen (often: a field was filled in) is therefore not on
   the route, and a skill without it would press "Save" on an empty form. `skill_compile` stops with `typing_left_out`, and you say what
   you want: `include` (CLI `--typing include`, MCP `typing`) puts these texts on their screen, in the order in which they were first
-  recorded, each with a parameter; they need the same number of successes as the route (`not_proven` otherwise). `skip` leaves them
-  out and lists them in `left_out` (`state`, `action`; at most 64). Text on the goal screen is not asked about.
+  recorded, each with a parameter; they need the same number of successes as the route (`not_proven` otherwise). A step that an imported
+  pack brought first keeps the place it has in the pack. `skip` leaves them out and lists them in `left_out` (`state`, `action`; at most
+  64). Text on the goal screen is not asked about.
+* **Typing that opens another screen for a moment** (2026-12-26): a list of suggestions opens under the field, one is picked, and the first
+  screen is back. The route does not hold this text either, so `skill_compile` asks as above. No skill can hold it: it is listed in
+  `left_out` with `to`, the screen that it opened, also with `include`, and the command warns on stderr. Make two skills then, one up to the
+  list and one from it, or fill the field in before the skill goes on. Only a list that one step leads out of is recognised.
 * **Suggest** (`skill_suggest`): proven multi-step routes between labelled screens of an app; nothing is stored.
   As for compile, only this machine's own counts make a route proven.
 * **Begin** (`skill_begin`): the agent must be on the start screen (`wrong_start` otherwise) and must give every
@@ -54,8 +59,8 @@ flowchart LR
   another screen -> `diverged` with `expected`, `observed` and `replan` (a fresh route to the goal, or `null`),
   counted as a failure. **Abort** (`skill_abort`) ends a run as a failure, also one that was cut.
 * **Two programs, one body** (2026-12-26): two MCP servers can open the same body in turn. A run belongs to whoever moved it last:
-  before every step the program compares its own copy with the position in the journal. When another program went on with the run, the
-  answer is `run_moved` and no step is handed out; when it ended there, `unknown_run`.
+  before every step the program compares its own copy with the position in the journal. When another program was handed a step of the run
+  since, also the same one again, the answer is `run_moved` and no step is handed out; when it ended there, `unknown_run`.
 * **Resume** (`skill_resume`, NXDB-70, 2026-12-26): a run that was cut (the program was restarted, or the person took
   over) goes on. The body journals the position of every open run before it hands out a step: the skill, the digest of
   its content, the number of the step and the time. Typed text is never in it. `skill_list` lists `unfinished` runs when
@@ -64,9 +69,14 @@ flowchart LR
   | Screen now | Answer |
   |---|---|
   | the one the last step starts on | the same step again. `maybe_done: true` when the step does not change the screen (typing, for example), so nobody can tell from the screen whether it was carried out |
-  | the same, and the step sends, pays or deletes | `ask_person` with the step and without its text. A person looks whether it was done; the run goes on when the screen after it is reported |
+  | the same, and the step sends, pays or deletes | `ask_person` with the step and without its text. A person looks whether it was done, and does it if not; the run goes on when the screen after it is reported. When the step does not change the screen (text typed into "Send to"), the person says that it is done: next line |
   | the one the last step leads to | the step was carried out: the next step, or `done` |
   | any other | `diverged` with a fresh route, as in observe |
+
+  **A step that the screen does not show** is ended by the person: `nxdb body skill runs <body-dir>` lists the runs that were cut, each with
+  the `index` and the `action` that it stands at, and `nxdb body skill step-done <body-dir> <run> <index>` says that this step is done. The
+  run then waits at the step after it, and `skill_resume` hands that one out as always. The index makes sure that the same command, given
+  twice, does not pass over the next step. There is no tool for it, so an agent cannot confirm its own payment.
 
   Texts that the remaining steps type have to be given again in `args`. Forgetting a skill ends its open runs, so a run whose
   skill was forgotten answers `unknown_run`, also when a skill of the same name was compiled since. `skill_changed` says that a
@@ -115,9 +125,9 @@ flowchart LR
 | Threat | Control | Reference |
 |---|---|---|
 | Typed text (names, addresses, secrets) leaking into files | Skills store parameter slots; the text comes in with `begin` or `resume`, lives only in the in-memory run and leaves only in the step that types it; never journaled, checkpointed or logged, also not in the position of an open run; `Debug` of the runs prints only their count | CWE-359, CWE-532, CWE-312 |
-| Something sent, paid or deleted twice after an interruption | Such a step is not handed out a second time: `ask_person`, and the run waits until the screen after it is reported | OWASP LLM06 |
-| Two programs carry out the same step of one run | the journal holds the only valid position; it is read again under the body's lock before a step is handed out (`run_moved`) | CWE-362, CWE-367 |
-| A skill that leaves out what was typed, and nobody notices | `typing_left_out` until the person says `include` or `skip`; `left_out` lists the steps | CWE-754 |
+| Something sent, paid or deleted twice after an interruption | Such a step is not handed out a second time: `ask_person`, and the run waits until the screen after it is reported, or until the person ends the step on the command line (`step-done`; no tool for agents) | OWASP LLM06 |
+| Two programs carry out the same step of one run | the journal holds the only valid position and its time; both are read again under the body's lock before a step is handed out, and a program that resumes writes them anew (`run_moved` for the other one) | CWE-362, CWE-367 |
+| A skill that leaves out what was typed, and nobody notices | `typing_left_out` until the person says `include` or `skip`; `left_out` lists the steps, with a warning for typed text | CWE-754 |
 | A position used for another skill than it was made for | it names the digest of the skill's content (`skill_changed` when it differs), and the irreversible-step rule is applied again at every resume | CWE-345 |
 | A tampered or forged export | SHA-256 over canonical content must match; strict fields (unknown keys refused); every state must already be known to this atlas; steps must chain from start to goal | CWE-345, CWE-20 |
 | A skill that clicks on in the wrong place | Steps are handed out one at a time and the screen is checked after each; a different screen ends the run | CWE-841 |
@@ -146,6 +156,10 @@ nxdb body skill list ~/agent-body --intent print        # NXDB-69: only skills t
 nxdb body skill export ~/agent-body export_pdf > export_pdf.json
 nxdb body skill import ~/other-body export_pdf.json --peer
 nxdb body skill forget ~/agent-body export_pdf
+
+# A run was cut at a step that sends or pays and that does not change the screen: look, do it if needed, then say so.
+nxdb body skill runs ~/agent-body
+nxdb body skill step-done ~/agent-body RUN_ID 2
 ```
 
 Runs are agent work and go through the MCP tools (`nxdb mcp --body ~/agent-body --allow-write`):
@@ -156,7 +170,7 @@ Runs are agent work and go through the MCP tools (`nxdb mcp --body ~/agent-body 
 `skill_list {}` -> `unfinished: [{run, skill, index, of, since_ms}]`, then
 `skill_resume {run, observed, args: {text_2: "again"}}` -> as `skill_observe`, or `ask_person`. From Rust:
 `Body::{skill_compile, skill_import, skill_forget, skill_suggest, skill_begin, skill_observe, skill_resolve, skill_resume,
-skill_unfinished, skill_abort}` and `body.skills().{list, get, export}`.
+skill_unfinished, skill_step_done, skill_abort}` and `body.skills().{list, get, export}`.
 
 ## 5. Dependencies
 
@@ -182,7 +196,7 @@ No new dependency: `serde` / `serde_json` (=1.0.157), `sha2` (=0.10.9), `ring` (
 | `no_route` | no route from `from` to `goal` in the atlas | Record the steps first (`body record ... --ok`) |
 | `not_proven` | an edge has fewer than `min_successes` successes of this machine's own, or reliability < 0.5. Counts imported in a pack do not count | Repeat the route here, or lower `--min-successes` |
 | `already_there` | `from` = `goal` | Pick another goal |
-| `typing_left_out` | text was typed on a screen of the route and did not change the screen; nothing was compiled | compile again with `--typing include`, or with `--typing skip` when the skill shall not type it |
+| `typing_left_out` | text was typed on a screen of the route that the route does not hold, because the screen stayed as it was or opened another one for a moment; nothing was compiled | compile again with `--typing include`, or with `--typing skip` when the skill shall not type it |
 | `bad_typing` | another word than `include` or `skip` | use one of them, or leave the argument out |
 | `skill_exists` | the name is taken | `skill forget` it first, or pick another name |
 | `wrong_start` | the agent is not on the skill's start screen | Plan to the start screen first (`atlas_plan`) |
@@ -192,15 +206,17 @@ No new dependency: `serde` / `serde_json` (=1.0.157), `sha2` (=0.10.9), `ring` (
 | `too_many_runs` | 256 runs open | Finish or `skill_abort` old runs |
 | `irreversible_step` | a skill of someone else holds a step that sends, pays or deletes, or your own skill uses such a step that only others have shown | do the task on this machine yourself, then compile your own skill |
 | `unknown_run` | the run ended (done / diverged / aborted), or the server restarted and the run was not resumed yet | `skill_list` shows unfinished runs: `skill_resume`; otherwise `skill_begin` again |
-| `run_moved` | another program went on with this run | look at the screen; then `skill_resume` with it to take the run over, or leave it to the other program |
+| `run_moved` | another program was handed a step of this run since; or, from `skill step-done`, the run does not wait at that step any more | look at the screen; then `skill_resume` with it to take the run over, or leave it to the other program. For the command: `nxdb body skill runs` |
+| `screen_shows_it` (`skill step-done`) | the step leads to another screen, so the screen tells whether it was done | let the agent report the screen with `skill_resume` |
 | `skill_changed` | the position of the run names another content of the skill than the body holds | `skill_abort` the run, then `skill_begin` |
-| `ask_person` (a status) | the run was cut at a step that sends, pays or deletes | A person looks whether it was done and does it if not; then report the screen after it with `skill_resume` |
+| `ask_person` (a status) | the run was cut at a step that sends, pays or deletes | A person looks whether it was done and does it if not; then report the screen after it with `skill_resume`. When the screen is the same before and after, the person runs `nxdb body skill step-done` first |
 | `damaged_skill_run` | a stored position does not decode | `nxdb body verify`; restore the body |
 
 ## 8. Test evidence
 
-* 2026-12-26: `typing_that_does_not_change_the_screen_is_never_left_out_without_a_word` (`tests/body_skills.rs`, 16 / 16) and
-  `two_servers_never_both_hand_out_the_steps_of_one_run` (`tests/mcp_body.rs`, 6 / 6).
+* 2026-12-26: `typing_that_does_not_change_the_screen_is_never_left_out_without_a_word`,
+  `typing_that_opens_another_screen_for_a_moment_is_named_too` and `nxdb70_the_person_ends_a_step_that_the_screen_does_not_show`
+  (`tests/body_skills.rs`, 18 / 18), and `two_servers_never_both_hand_out_the_steps_of_one_run` (`tests/mcp_body.rs`, 6 / 6).
 * 2026-12-26 NXDB-70: `tests/body_skills.rs` 15 / 15, five of them about cut runs (goes on at the right step after a
   restart, typed text in no body file, no second time for a step that cannot be undone, a changed or forgotten skill, the
   limit of kept positions); `tests/mcp_body.rs` 4 / 4 (38 tools); `tests/fuzz_network_records.rs` cuts and resumes runs
