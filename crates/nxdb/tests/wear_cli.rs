@@ -29,6 +29,19 @@ fn today_operator(ledger: &Path) -> u64 {
         .unwrap()
 }
 
+/// Every file below `dir` with its bytes.
+fn files_under(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        if e.path().is_dir() {
+            out.extend(files_under(&e.path()));
+        } else {
+            out.insert(e.path(), std::fs::read(e.path()).unwrap());
+        }
+    }
+    out
+}
+
 #[test]
 fn wear_budget_and_write_probe_cli() {
     let d = std::env::temp_dir().join(format!("nxdb-wear-cli-{}", std::process::id()));
@@ -201,9 +214,20 @@ fn store_edits_are_charged_to_the_ledger() {
         &["compact", &store],
     ];
     for e in edits {
+        let before = files_under(Path::new(&store));
         json(&run(e));
         let now = today_operator(Path::new(&ledger));
-        assert!(now > last, "{} wrote and was not charged ({last} -> {now})", e[0]);
+        // What is new on the disk: a file that grew at its end counts with what was added, any other with its size.
+        let new: u64 = files_under(Path::new(&store))
+            .iter()
+            .map(|(path, bytes)| match before.get(path) {
+                Some(old) if bytes.starts_with(old) => (bytes.len() - old.len()) as u64,
+                _ => bytes.len() as u64,
+            })
+            .sum();
+        // Files that were written and replaced again in the same command make the charge larger, never smaller.
+        assert!(now - last >= new, "{} wrote {new} bytes, charged {}", e[0], now - last);
+        assert!(now - last <= 4 * new + 4096, "{} wrote {new} bytes, charged {}", e[0], now - last);
         last = now;
     }
     // A text that is there already writes no partition, so its planned bytes are given back.

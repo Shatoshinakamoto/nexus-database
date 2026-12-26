@@ -93,6 +93,7 @@ pub use edit::MAX_SOURCE_BYTES;
 pub use edit::{
     compact, edit_bench, history_at, index_ids, log_fault, parse_moment, read_log, CompactReport, EditBench,
     EditReport, EditStore, HistoryAt, IdsReport, LogEntry, LogReport, EDITS_FILE, IDS_FILE,
+    LOG_FILE,
 };
 
 use crate::cache::{self, CacheStats, Lookup, ParsedPart, PartCache};

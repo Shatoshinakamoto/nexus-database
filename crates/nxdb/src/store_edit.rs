@@ -376,6 +376,7 @@ struct LogItem<'a> {
 }
 
 /// Appends one entry (chained to the current last one) and syncs it. Called under the edit lock, before the commit.
+/// Returns the bytes written.
 #[allow(clippy::too_many_arguments)]
 fn log_append(
     dir: &Path,
@@ -387,7 +388,7 @@ fn log_append(
     root: &str,
     text: Option<&str>,
     words: u64,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     log_append_many(
         dir,
         &[LogItem {
@@ -404,12 +405,12 @@ fn log_append(
 }
 
 /// Appends entries in order, each chained to the one before, with ONE write and ONE sync (NXDB-38b: a 120-part
-/// import costs one log sync, not 120). Called under the edit lock, before the commit.
+/// import costs one log sync, not 120). Called under the edit lock, before the commit. Returns the bytes written.
 ///
 /// Security: same entries as one-at-a-time appends (hash chain, text SHA-256 only, NIST AU-2 / AU-10); a crash
 /// mid-write leaves a torn last line, which `log_tail` refuses (edits stop until `nxdb store log` is checked). A last
 /// line that is whole but lost its line end gets one, so that the next entry is not glued to it (NIST AU-9).
-fn log_append_many(dir: &Path, items: &[LogItem<'_>]) -> Result<(), String> {
+fn log_append_many(dir: &Path, items: &[LogItem<'_>]) -> Result<u64, String> {
     let mut tail = log_tail(dir)?;
     let mut line = Vec::new();
     for it in items {
@@ -443,7 +444,8 @@ fn log_append_many(dir: &Path, items: &[LogItem<'_>]) -> Result<(), String> {
     }
     f.write_all(&line)
         .and_then(|_| f.sync_data())
-        .map_err(|_| "cannot write the edit log".to_string())
+        .map_err(|_| "cannot write the edit log".to_string())?;
+    Ok(line.len() as u64)
 }
 
 /// True when the edit log shows that `text` first came into the store by a teach after the last compaction. False when
@@ -2786,7 +2788,7 @@ impl Store {
                     words: t.len() as u64,
                 })
                 .collect();
-            log_append_many(&self.dir, &items)?;
+            self.count_bytes(log_append_many(&self.dir, &items)?);
             // NXDB-38e: one journal record appended and synced: the commit point.
             let n = e.commit(&self.dir, self.edits.as_ref())?;
             self.edits_written = self.edits_written.saturating_add(n);
@@ -3067,7 +3069,7 @@ impl Store {
         }
         e.text_keys.remove(&id);
         // SECURITY: who removed what stays accountable: the text's hash (not the text) is logged (NIST AU-2).
-        log_append(
+        let logged = log_append(
             &self.dir,
             "forget",
             e.generation,
@@ -3078,6 +3080,7 @@ impl Store {
             Some(&text),
             toks.len() as u64,
         )?;
+        self.count_bytes(logged);
         let n = e.commit(&self.dir, self.edits.as_ref())?; // commit point (NXDB-38e: journal append)
         self.edits_written = self.edits_written.saturating_add(n);
         publish_committed(&self.dir.join("parts").join(&name))?;

@@ -1373,8 +1373,24 @@ fn code_commands_without_a_usable_index_never_say_that_nothing_is_there() {
         &bd,
     ]);
     assert!(code == 0, "{out} {err}");
-    let (code, _, err) = nxdb(&["undo", r, "1", "--body", &bd, "--index", &at("late.idx")]);
+    // A named index that is missing or of another folder is refused before anything is undone, and stays as it is.
+    let other_idx = std::fs::read(at("other.idx")).unwrap();
+    let edited = std::fs::read(root.join("src/lib.rs")).unwrap();
+    for f in ["late.idx", "other.idx"] {
+        let (code, _, err) = nxdb(&["undo", r, "1", "--body", &bd, "--index", &at(f)]);
+        assert!(code == 1 && err.contains("nxdb code index"), "{f}: {code} {err}");
+    }
+    assert!(!Path::new(&at("late.idx")).exists());
+    assert_eq!(std::fs::read(at("other.idx")).unwrap(), other_idx);
+    assert_eq!(std::fs::read(root.join("src/lib.rs")).unwrap(), edited);
+    // With the right index, and without one, the undo is done.
+    let (code, _, err) = nxdb(&["undo", r, "1", "--body", &bd, "--index", &at("root.idx")]);
     assert!(code == 0, "{err}");
-    let (code, out, _) = nxdb(&["find", r, "twice", "--index", &at("late.idx")]);
-    assert!(code == 1 || out.contains("src/lib.rs"), "{code} {out}");
+    assert!(std::fs::read(root.join("src/lib.rs")).unwrap() != edited);
+
+    // A file that was not read is named when the folder is indexed for one question.
+    std::fs::write(root.join("src/big.rs"), "// x\n".repeat(500_000)).unwrap();
+    let (code, out, err) = nxdb(&["find", r, "add"]);
+    assert!(code == 0 && out.contains("src/lib.rs"), "{out}");
+    assert!(err.contains("1 files were not read"), "{err}");
 }

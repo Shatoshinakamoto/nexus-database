@@ -100,6 +100,14 @@ fn with_input(args: &[&str], input: &str) -> Output {
     c.wait_with_output().unwrap()
 }
 
+/// Runs `nxdb`, which must end with exit code 1 and still print its report: the report and the text on stderr.
+fn partly(args: &[&str]) -> (Value, String) {
+    let out = nxdb(args);
+    assert_eq!(out.status.code(), Some(1), "{args:?}: {}", err_of(&out));
+    let v = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+    (v, err_of(&out))
+}
+
 /// A caller matches the decisions to its questions, so a record that cannot be used must not just be missing.
 #[test]
 fn a_decision_record_with_impossible_numbers_is_named() {
@@ -116,16 +124,9 @@ fn a_decision_record_with_impossible_numbers_is_named() {
         "no json".to_string(),
     ];
     std::fs::write(&f, lines.join("\n") + "\n").unwrap();
-    let v = ok(&[
-        "escalate",
-        "decide",
-        s(&f),
-        "--model",
-        "m",
-        "--threshold",
-        "0.5",
-        "--raw",
-    ]);
+    let decide = ["escalate", "decide", s(&f), "--model", "m", "--threshold", "0.5"];
+    let (v, e) = partly(&[&decide[..], &["--raw"]].concat());
+    assert!(e.contains("1 records have impossible numbers") && e.contains("1 lines could not be read"), "{e}");
     assert_eq!(
         (v["invalid_records"].as_u64(), v["unparsed_lines"].as_u64()),
         (Some(1), Some(1)),
@@ -137,6 +138,15 @@ fn a_decision_record_with_impossible_numbers_is_named() {
         d[0].get("error").is_none() && d[1]["error"].as_str().unwrap().contains("not decided"),
         "{v}"
     );
+    // The first check that failed is named.
+    assert!(d[1]["error"].as_str().unwrap().contains("add up to 1"), "{v}");
+    // Without a stored temperature nothing is decided, and the exit code says so.
+    std::fs::write(&f, rec("good", json!([0.9, 0.1])) + "\n").unwrap();
+    let temps = t.0.join("temps.json");
+    std::fs::write(&temps, r#"{"format":"nxdb-temperatures-v1","entries":[]}"#).unwrap();
+    let out = nxdb(&[&decide[..], &["--temps", s(&temps)]].concat());
+    assert_eq!(out.status.code(), Some(1), "{}", err_of(&out));
+    assert!(ok(&[&decide[..], &["--raw"]].concat())["decisions"][0]["step"].is_string());
     // `eval` needs at least 20 answered decisions of a kind; it counts the unusable record too.
     let mut lines: Vec<String> = (0..24).map(|i| rec(&format!("g{i}"), json!([0.9, 0.1]))).collect();
     lines.push(rec("bad", json!([1.9, 0.1])));
@@ -166,15 +176,12 @@ fn an_import_that_was_cut_says_so_each_time() {
         "500",
     ];
     for turn in ["first", "second"] {
-        let out = nxdb(&args);
-        assert!(out.status.success(), "{turn}: {}", err_of(&out));
-        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let (v, e) = partly(&args);
         assert_eq!(
             (v["truncated"].as_bool(), v["parts"].as_u64()),
             (Some(true), Some(1024)),
             "{turn}"
         );
-        let e = err_of(&out);
         assert!(e.contains("only the first 1024 parts of long.md"), "{turn}: {e}");
     }
     // A short one is not called cut.
@@ -208,6 +215,12 @@ fn cat_leaves_no_file_from_a_damaged_segment() {
     let r = nxdb(&["cat", s(&part), "blob", "--out", s(&out)]);
     assert!(r.status.success(), "{}", err_of(&r));
     assert_eq!(std::fs::read(&out).unwrap(), bytes);
+    // A name that is as long as the file system allows is fine too.
+    let long = t.0.join("n".repeat(250));
+    let r = nxdb(&["cat", s(&part), "blob", "--len", "10", "--out", s(&long)]);
+    assert!(r.status.success(), "{}", err_of(&r));
+    assert_eq!(std::fs::read(&long).unwrap(), bytes[..10]);
+    std::fs::remove_file(&long).unwrap();
     // An existing file is never replaced.
     assert!(err_of(&nxdb(&["cat", s(&part), "blob", "--out", s(&out)])).contains("must not exist"));
 
@@ -262,6 +275,76 @@ fn a_closed_or_full_output_is_no_crash() {
         assert_eq!(out.status.code(), Some(1), "{args:?}");
         assert!(!err_of(&out).contains("panicked"), "{}", err_of(&out));
     }
+
+    // The MCP server writes one audit line per edit and per refused call. When stderr takes none, it goes on answering.
+    let st = small_store(&t);
+    let store = format!("demo={}", s(&st));
+    let call = |id: u32, tool: &str, args: Value| {
+        let params = json!({"name": tool, "arguments": args});
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params}).to_string()
+    };
+    let input = [
+        call(
+            1,
+            "nxdb_teach",
+            json!({"store": "demo", "topic": "A/X/x", "text": "one unicorn word"}),
+        ),
+        call(2, "no_such_tool", json!({})),
+        call(3, "nxdb_store_query", json!({"store": "demo", "query": "unicorn"})),
+    ]
+    .join("\n");
+    let mut c = Command::new(env!("CARGO_BIN_EXE_nxdb"))
+        .args(["mcp", "--store", &store, "--allow-store-write"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut c.stdin.take().unwrap(), format!("{input}\n").as_bytes()).unwrap();
+    let out = c.wait_with_output().unwrap();
+    let answers = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert_eq!((out.status.code(), answers.lines().count()), (Some(0), 3), "{answers}");
+    assert!(answers.lines().last().unwrap().contains("unicorn"), "{answers}");
+}
+
+/// Roles that could not be taught, files that are no role and an edit lock that another program holds: the report names
+/// them, the exit code is 1, and a busy store costs one wait, not one per role.
+#[test]
+fn a_roles_import_that_did_not_take_all_says_so() {
+    let t = tmp("roles");
+    let (roster, st) = (t.0.join("roster"), t.0.join("roles"));
+    for (dir, name, text) in [
+        ("engineering", "backend", "designs database schemas and server interfaces"),
+        ("marketing", "writer", "plans campaigns and writes short videos"),
+        ("design", "layout", "draws pages and picks colours"),
+    ] {
+        std::fs::create_dir_all(roster.join(dir)).unwrap();
+        let body = format!("---\nname: {name}\ndescription: {text}\n---\n\n# {name}\n\nThis role {text}.\n");
+        std::fs::write(roster.join(dir).join(format!("{name}.md")), body).unwrap();
+    }
+    let import = ["roles", "import", s(&roster), s(&st)];
+    assert_eq!(ok(&import)["imported"], 3);
+    assert_eq!(ok(&import)["unchanged"], 3);
+
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(st.join("edit.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let t0 = std::time::Instant::now();
+    let (v, e) = partly(&import);
+    assert!(t0.elapsed().as_secs() < 9, "waited for every role: {:?}", t0.elapsed());
+    assert_eq!(v["teach_skipped"].as_array().unwrap().len(), 3, "{v}");
+    assert!(v["teach_skipped"][2]["code"] == "store_busy" && e.contains("another program"), "{v} {e}");
+    drop(lock);
+
+    // A file that is no role is named, the others are taught.
+    std::fs::write(roster.join("design").join("broken.md"), [0xff, 0xfe, 0x00]).unwrap();
+    let (v, e) = partly(&import);
+    assert_eq!((v["unchanged"].as_u64(), v["errors"].as_array().unwrap().len()), (Some(3), 1), "{v}");
+    assert!(e.contains("not everything was done: 1 files could not be used"), "{e}");
 }
 
 /// Gives the store tiers with short ages; returns the warm folder, the archive folder and the wear ledger.
@@ -324,6 +407,10 @@ fn readers_count_for_the_tiers_only_when_asked() {
     // `store query` counts by itself, and the reports say whose questions they rest on.
     ok(&["store", "query", s(&st), "red apple"]);
     assert_eq!(count(), want + 1);
+    // No text holds "orchards": the question is asked again in other forms, and stays one question.
+    let v = ok(&["store", "query", s(&st), "orchards", "--variants", "4"]);
+    assert!(v["path"] == "variant", "{v}");
+    assert_eq!(count(), want + 2);
     for what in ["status", "plan"] {
         let v = ok(&["store", "tiers", s(&st), what]);
         assert!(v["uses_counted"].as_str().unwrap().contains("--count-uses"), "{v}");
@@ -433,6 +520,24 @@ fn tier_apply_and_verify_end_with_an_error_when_they_must() {
     let out = tiers(&apply);
     assert!(out.status.success(), "{}", err_of(&out));
     assert_eq!(ok(&["store", "tiers", s(&st), "verify"])["ok"], true);
+
+    // A partition that should come back but could not is tried again by the next apply: its uses still count.
+    let arch = t.0.join("arch");
+    ok(&["store", "tiers", s(&st), "move", "--to", "archive", "--all", "--wear-ledger", s(&led)]);
+    for _ in 0..3 {
+        ok(&["store", "query", s(&st), "desert sand"]);
+    }
+    let back = |v: &Value| v["moves"].as_array().unwrap().iter().filter(|m| m["to"] == "hot").count();
+    let wanted = back(&ok(&["store", "tiers", s(&st), "plan"]));
+    assert!(wanted > 0);
+    std::fs::rename(&arch, &away).unwrap();
+    assert_eq!(tiers(&apply).status.code(), Some(1));
+    std::fs::rename(&away, &arch).unwrap();
+    assert_eq!(back(&ok(&["store", "tiers", s(&st), "plan"])), wanted, "the uses were forgotten");
+    let out = tiers(&apply);
+    assert!(out.status.success(), "{}", err_of(&out));
+    assert_eq!(back(&ok(&["store", "tiers", s(&st), "plan"])), 0);
+    ok(&["store", "tiers", s(&st), "move", "--to", "warm", "--all", "--wear-ledger", s(&led)]);
 
     let moved = files_of(&warm)
         .into_iter()

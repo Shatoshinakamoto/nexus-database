@@ -3786,9 +3786,13 @@ fn store_admin_cmd(args: &[String], sf: &StoreFlags) -> Result<(), (u8, String)>
                     .map(|f| file_len(&d.join(f)))
                     .sum::<u64>()
             };
+            let log = d.join(store::LOG_FILE);
+            let logged = file_len(&log);
             let charge = wear_begin_edit(args, d, files(d).saturating_mul(3) / 2 + (16 << 20))?;
             let r = store::compact(d, reslice).map_err(rt)?;
-            wear_end(charge, if r.compacted { files(d) } else { 0 });
+            // The new files, and the entry added to the edit log.
+            let wrote = files(d).saturating_add(file_len(&log).saturating_sub(logged));
+            wear_end(charge, if r.compacted { wrote } else { 0 });
             print(&r).map_err(rt)
         }
         Some("index-ids") => {

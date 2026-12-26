@@ -989,6 +989,17 @@ fn a_missing_argument_of_a_lessons_command_is_a_usage_error() {
         assert_eq!(code, Some(2), "{args:?} {err}");
         assert!(err.contains(missing) && err.contains("nxdb lessons"), "{args:?} {err}");
     }
+    // A fix that is too long is refused whole: half a fix would be shown as the known one.
+    let mut db = Lessons::open(Path::new(dir)).unwrap();
+    let sig = db
+        .lesson_record_failure("psql", "connection refused", "nightly job", T0, &LessonLimits::default())
+        .unwrap()
+        .signature;
+    drop(db);
+    let (code, err) = run(&["record-fix", dir, &sig, &"start the server. ".repeat(300)]);
+    assert_eq!((code, err.contains("text_too_long")), (Some(1), true), "{err}");
+    let (code, err) = run(&["record-fix", dir, &sig, "start the server"]);
+    assert_eq!(code, Some(0), "{err}");
     // A wrong value stays a failure of the command itself.
     let (code, err) = run(&["verify", dir, "no-signature"]);
     assert_eq!((code, err.trim().contains("bad_signature")), (Some(1), true), "{err}");
