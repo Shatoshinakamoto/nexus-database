@@ -1258,6 +1258,24 @@ impl Atlas {
             .map_or((0, 0), |&i| (self.edges[i].ok, self.edges[i].fail)))
     }
 
+    /// Steps that THIS machine has carried out on screen `from` with success and that left the screen as it was (text
+    /// typed into a field, a box that was ticked), each with its success and failure counts, in the order in which they
+    /// were first recorded. A route never holds such a step ([`Atlas::plan`] looks for the shortest way between two
+    /// screens), so whoever makes a skill of a route must ask for them. Empty for an unknown screen.
+    ///
+    /// Security: what only a peer has shown is not listed (EMB-15, CWE-345).
+    pub fn local_loops(&self, from: &str) -> Vec<(Action, u64, u64)> {
+        let Some(&f) = self.num.get(from) else {
+            return Vec::new();
+        };
+        let mut at: Vec<u32> = self.out[f as usize].clone();
+        at.retain(|&i| self.meta[i as usize].to == f);
+        // An edge's number is its place in the journal: the order of the first record.
+        at.sort_unstable();
+        let own = at.iter().map(|&i| &self.edges[i as usize]).filter(|e| !e.peer && e.ok > 0);
+        own.map(|e| (Action::from_key(&e.action), e.ok, e.fail)).collect()
+    }
+
     /// Success and failure counts of one edge that THIS machine measured: `(0, 0)` when the edge is unknown, and
     /// also while its counts are still a peer pack's (`peer`; the first local outcome replaces them).
     ///

@@ -153,6 +153,7 @@ const USAGE: &str = "usage:
   nxdb body task list|checklist <body-dir>
   nxdb body skill list <body-dir> [--app APP] [--intent WORD]
   nxdb body skill compile <body-dir> <name> --from ID --goal ID [--min-successes 1..1000] [--intent WORD]
+       [--typing include|skip]
   nxdb body skill suggest <body-dir> --app APP [--min-successes 1..1000]
   nxdb body skill export <body-dir> <name>
   nxdb body skill import <body-dir> <export.json> [--peer]
@@ -2034,10 +2035,9 @@ fn cmd_compose(cmd: &str, args: &[String]) -> Result<(), (u8, String)> {
     {
         // NXDB-6: read-only; question text is untrusted and only used for routing and ranking. NXDB-40a:
         // `explain` takes the same flags and question forms and prints why the question got its context.
-        let dir = args.get(1).ok_or_else(|| usage("compose needs a store folder"))?;
-        let q = args
-            .get(2)
-            .ok_or_else(|| usage("compose needs a question (compose-batch: a questions file)"))?;
+        let dir = args.get(1).ok_or_else(|| usage(&format!("{cmd} needs a store folder")))?;
+        let what = if cmd == "compose-batch" { "a questions file" } else { "a question" };
+        let q = args.get(2).ok_or_else(|| usage(&format!("{cmd} needs {what}")))?;
         let mut cfg = compose::ComposeCfg::default();
         let n = |name: &str, dflt: usize| -> Result<usize, (u8, String)> {
             Ok(num::<usize>(args, name).map_err(|e| usage(&e))?.unwrap_or(dflt))
@@ -2306,7 +2306,10 @@ fn cmd_mcp(args: &[String]) -> Result<(), (u8, String)> {
         flag(args, "--code-index").map(Path::new),
         allow_write,
     )
-    .map_err(|e| rt(code_index_error(e, flag(args, "--code-index"))))?
+    .map_err(|e| match flag(args, "--code-root") {
+        Some(d) if e == "bad_root" => rt(no_folder("--code-root ", d)),
+        _ => rt(code_index_error(e, flag(args, "--code-index"))),
+    })?
     // NXDB-58.17..58.31: store tools, each off unless the operator names it (deny by default, NIST CM-7).
     .with_stores(&nxdb::mcp_body::StoreOptions {
         stores: flag(args, "--stores")
@@ -2316,8 +2319,19 @@ fn cmd_mcp(args: &[String]) -> Result<(), (u8, String)> {
         journal_root: flag(args, "--journal-root").map(PathBuf::from),
         doctwin_root: flag(args, "--doctwin-root").map(PathBuf::from),
     })
-    // A wrong --vault-key-dir for a body that already has fields says what to do instead of the bare code.
-    .map_err(|e| rt(vault_key_error(e)))?;
+    // A wrong --vault-key-dir for a body that already has fields, or a mistyped folder, says what to do instead of the
+    // bare code. The journal answers `bad_root` for its folder, the document twin `bad_path`.
+    .map_err(|e| {
+        let folder = match &e[..] {
+            "bad_root" => Some("--journal-root"),
+            "bad_path" => Some("--doctwin-root"),
+            _ => None,
+        };
+        match folder.and_then(|o| Some((o, flag(args, o)?))) {
+            Some((o, d)) => rt(no_folder(&format!("{o} "), d)),
+            None => rt(vault_key_error(e)),
+        }
+    })?;
     let mut srv = mcp::Server::new(stores, flag(args, "--partitions").map(Path::new), trusted, reg)
         .map_err(rt)?
         .with_body(body_tools);
@@ -2723,7 +2737,16 @@ fn body_skill_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8, Strin
             let mut b = Body::open_rw(d).map_err(rt)?;
             // ENW-29: optional intent word from the remote-hands menu (checked by the body).
             let intent = flag(args, "--intent");
-            print(&b.skill_compile_tagged(name, from, goal, min, intent).map_err(rt)?).map_err(rt)
+            let typing = nxdb::body_skills::Typing::parse(flag(args, "--typing"))
+                .map_err(|_| usage("--typing is include or skip"))?;
+            let made = b.skill_compile_with(name, from, goal, min, intent, typing).map_err(|e| match &e[..] {
+                "typing_left_out" => rt("typing_left_out: on a screen of this route, text was typed that did not change \
+                     the screen, so the route does not hold it. Nothing was compiled. Add --typing include to make it part \
+                     of the skill (each text gets a parameter), or --typing skip to leave it out"
+                    .into()),
+                _ => rt(e),
+            })?;
+            print(&made).map_err(rt)
         }
         Some("skill suggest") => {
             let app = flag(args, "--app").ok_or_else(|| usage("body skill suggest needs --app"))?;
@@ -3418,7 +3441,10 @@ fn cmd_code(args: &[String]) -> Result<(), (u8, String)> {
         }
         let root = pos(2, "a root folder")?;
         let index = flag(args, "--index").map(Path::new);
-        let mut g = CodeGraph::open(root, index).map_err(|e| rt(code_index_error(e, flag(args, "--index"))))?;
+        let mut g = CodeGraph::open(root, index).map_err(|e| match &e[..] {
+            "bad_root" => rt(no_folder("", root)),
+            _ => rt(code_index_error(e, flag(args, "--index"))),
+        })?;
         let asks = matches!(
             sub,
             Some("outline" | "find" | "refs" | "callers" | "read" | "replace" | "bench")
@@ -4624,13 +4650,24 @@ fn run_notebook(args: &[String]) -> Result<(), (u8, String)> {
     let rt = |m: String| (1u8, m);
     let sub = args.get(1).map(String::as_str);
     let dir = args.get(2).ok_or((2u8, "notebook needs a store folder".to_string()))?;
+    // The code stays first, for programs; the rest says what a person can do about it.
+    let unreadable = |e: &str, what: &str| {
+        rt(format!(
+            "{e}: a file that may hold {what} is damaged or on another tier; check the files with `nxdb verify \
+             {dir}/parts/FILE`, and see with `nxdb store tiers {dir} status` which ones are in an archive or on a warm \
+             drive"
+        ))
+    };
     if sub == Some("passage") {
         let id = args
             .get(3)
             .and_then(|v| v.parse::<u64>().ok())
             .ok_or((2u8, "notebook passage needs a document id".to_string()))?;
         let st = notebook::open_store(Path::new(dir)).map_err(rt)?;
-        let p = notebook::passage(&st, id).map_err(rt)?;
+        let p = notebook::passage(&st, id).map_err(|e| match &e[..] {
+            "source_unreadable" => unreadable(&e, "this passage"),
+            _ => rt(e),
+        })?;
         return print(&serde_json::json!({"id": p.id, "topic": p.topic, "source": p.source,
             "partition_root": p.partition_root, "text": p.text}))
         .map_err(rt);
@@ -4664,11 +4701,7 @@ fn run_notebook(args: &[String]) -> Result<(), (u8, String)> {
         None => notebook::prepare_overview(&st, &sources, model),
     }
     .map_err(|e| match e.as_str() {
-        // The code stays first, for programs; the rest says what a person can do about it.
-        "source_unreadable" => rt(format!(
-            "{e}: a file that may hold a part of the picked sources is damaged or archived; check the files with \
-             `nxdb verify {dir}/parts/FILE`, list archived ones with `nxdb store tiers {dir} status`, or pick other sources"
-        )),
+        "source_unreadable" => unreadable(&e, "a part of the picked sources"),
         _ => rt(e),
     })?;
     if sub == Some("prompt") {
@@ -4920,6 +4953,12 @@ fn vault_key_error(e: String) -> String {
     }
 }
 
+/// The text for a folder of the command line that is missing or no folder. `option`: which option named it, with a space
+/// behind it, or empty.
+fn no_folder(option: &str, dir: &str) -> String {
+    format!("{option}{dir}: there is no such folder, or it cannot be read")
+}
+
 /// Says in plain words what `not_a_code_index` means for the file named with `--index` or `--code-index`; every other
 /// code is passed on as it is.
 fn code_index_error(e: String, file: Option<&str>) -> String {
@@ -4966,8 +5005,8 @@ fn main() -> ExitCode {
             } else {
                 // A command that finds a mistake later than cli_options.rs does adds the whole help text (over 200 lines,
                 // the message far above them). Shown are the lines of that command, as for a mistyped option.
-                match msg.strip_suffix(USAGE).zip(cli_options::command_of(&args)) {
-                    Some((text, command)) => format!("{text}{}", cli_options::help_lines(USAGE, command)),
+                match msg.strip_suffix(USAGE).zip(cli_options::command_like(&args)) {
+                    Some((text, command)) => format!("{text}{}", cli_options::help_lines(USAGE, &command)),
                     None => msg,
                 }
             };
@@ -5170,7 +5209,10 @@ fn lessons_cli(sub: &str, args: &[String]) -> Result<(), (u8, String)> {
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     let lim = LessonLimits::default();
-    let mut l = Lessons::open(dir).map_err(|e| (1u8, e.0.to_string()))?;
+    let mut l = Lessons::open(dir).map_err(|e| match e.0 {
+        "not_a_store" => (1u8, store::NO_STORE.to_string()),
+        c => (1u8, c.to_string()),
+    })?;
     // Fixed codes only; the one a person can fix alone also says how (PC run 2026-12-20, NXDB-PC-18 finding b).
     let e = |x: nxdb::lessons::LessonError| {
         let text = match x.0 {
@@ -5193,16 +5235,21 @@ fn lessons_cli(sub: &str, args: &[String]) -> Result<(), (u8, String)> {
         (1u8, text.to_string())
     };
     let out = match sub {
-        "record-failure" => serde_json::to_value(
-            l.lesson_record_failure(
-                pos(3, "<tool>")?,
-                pos(4, "<error>")?,
-                flag(args, "--context").unwrap_or(""),
-                now,
-                &lim,
-            )
-            .map_err(e)?,
-        ),
+        "record-failure" => {
+            let (tool, error) = (pos(3, "<tool>")?, pos(4, "<error>")?);
+            let context = flag(args, "--context").unwrap_or("");
+            let out = l.lesson_record_failure(tool, error, context, now, &lim).map_err(e)?;
+            // Exit code 0 all the same: the failure is recorded, and a caller that tries again would count it twice.
+            if let Some(code) = out.summary_not_updated {
+                eprintln!(
+                    "nxdb: warning: the failure is recorded, but the text about this lesson in the store could not be \
+                     brought up to date. Until the next record of this lesson, questions to the store may get the old \
+                     text, which does not say that the fix failed. {}",
+                    e(nxdb::lessons::LessonError(code)).1
+                );
+            }
+            serde_json::to_value(out)
+        }
         "record-fix" => serde_json::to_value(
             l.lesson_record_fix(
                 pos(3, "<signature>")?,
@@ -5255,6 +5302,11 @@ fn store_tiers_cli(args: &[String]) -> Result<(), (u8, String)> {
     let usage = |m: &str| (2u8, format!("{m}\n{USAGE}"));
     let rt = |m: String| (1u8, m);
     let d = Path::new(args.get(2).ok_or_else(|| usage("store tiers needs a store folder"))?);
+    // Said before anything is looked for in it: a folder that is no store has no tiers either, but "run init" would be
+    // the wrong advice.
+    if !d.join("router.nxdbp").is_file() {
+        return Err(rt(store::NO_STORE.into()));
+    }
     let policy = |base: tiers::Policy| -> Result<tiers::Policy, (u8, String)> {
         let get = |n: &str, v: u64| -> Result<u64, (u8, String)> {
             Ok(num::<u64>(args, n).map_err(|e| usage(&e))?.unwrap_or(v))

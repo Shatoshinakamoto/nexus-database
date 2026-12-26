@@ -75,7 +75,7 @@ use crate::body_kb;
 use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
 use crate::body_pack::target_irreversible;
 use crate::body_records::{self, RecSet, Records};
-use crate::body_skills::{Skill, SkillRec, SkillStep, Skills};
+use crate::body_skills::{Compiled, Skill, SkillRec, SkillStep, Skills, Typing};
 use crate::body_trails::{self, Associate, Link, NamedTrail, TrailStep, Trails};
 use crate::body_waits::{self, WaitRecommendation, Waits};
 use crate::partition::{LazySegment, PartitionReader, PartitionWriter, SegmentKind};
@@ -2588,6 +2588,20 @@ fn check_plain(p: &Path, dir: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Checks that `dir` is a plain folder and holds a body. A mistyped folder is the most frequent mistake, so it is said in
+/// words; the text names no path, because it can reach the client of a server (CWE-209).
+///
+/// # Errors
+/// No such folder, no checkpoint in it, a link or a file in its place (CWE-59).
+fn check_body(dir: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(dir.join(CHECKPOINT_FILE)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!(
+            "no nxdb body there: the folder is missing or holds no {CHECKPOINT_FILE}"
+        )),
+        _ => check_plain(dir, true),
+    }
+}
+
 /// Opens body file `p` (read, plus write when `write`), which must be a regular file, and returns it with its
 /// length (NXDB-58.11b: one open and one `fstat` instead of `lstat` + open + `fstat`).
 ///
@@ -3237,7 +3251,7 @@ impl Body {
     /// # Errors
     /// Another writer for 5 s, or a missing / damaged checkpoint or journal.
     pub fn open_rw(dir: &Path) -> Result<Body, String> {
-        check_plain(dir, true)?;
+        check_body(dir)?;
         let l = lock(dir)?;
         let mut b = Body::open_inner(dir, Some(l), false)?;
         b.cleanup()?;
@@ -3347,7 +3361,7 @@ impl Body {
     /// Opens a body: a writer with `lock`, else a reader, which uses a valid tail index when `use_tail`
     /// (NXDB-58.11d) and otherwise scans the whole tail.
     fn open_inner(dir: &Path, lock: Option<File>, use_tail: bool) -> Result<Body, String> {
-        check_plain(dir, true)?;
+        check_body(dir)?;
         // A reader racing a writer's `trim` may find the journal its checkpoint names already replaced: read again.
         let mut tries = 0;
         let (c, mut fac, cbytes, jf) = loop {
@@ -4431,7 +4445,8 @@ impl Body {
     ///
     /// # Errors
     /// `bad_name`, `bad_min`, `skill_exists`, `too_many_skills`, `no_route`, `already_there`, `too_long`,
-    /// `not_proven`, `unknown_state`, `read_only`, journal errors.
+    /// `not_proven`, `unknown_state`, `read_only`, journal errors; `typing_left_out` when text was typed on a screen of
+    /// the route without changing the screen ([`Body::skill_compile_with`] says what to do with it).
     pub fn skill_compile(&mut self, name: &str, from: &str, goal: &str, min_successes: u64) -> Result<Skill, String> {
         self.skill_compile_tagged(name, from, goal, min_successes, None)
     }
@@ -4449,16 +4464,32 @@ impl Body {
         min_successes: u64,
         intent: Option<&str>,
     ) -> Result<Skill, String> {
+        let c = self.skill_compile_with(name, from, goal, min_successes, intent, Typing::Ask)?;
+        Ok(c.skill)
+    }
+
+    /// [`Body::skill_compile_tagged`] with the choice what to do with text that was typed on a screen of the route
+    /// without changing it. The answer names every step on the route's screens that is not in the skill.
+    ///
+    /// # Errors
+    /// As [`Body::skill_compile_tagged`]; `typing_left_out` only with [`Typing::Ask`].
+    pub fn skill_compile_with(
+        &mut self,
+        name: &str,
+        from: &str,
+        goal: &str,
+        min_successes: u64,
+        intent: Option<&str>,
+        typing: Typing,
+    ) -> Result<Compiled, String> {
         // SECURITY: allow-listed intent words only (CWE-20); checked again on every replay (check_shape).
         crate::body_skills::check_intent(intent)?;
-        let mut r = self
-            .fac
-            .0
-            .skills()?
-            .compile(self.fac.0.atlas()?, name, from, goal, min_successes)?;
+        let skills = self.fac.0.skills()?;
+        let (mut r, left_out) = skills.compile(self.fac.0.atlas()?, name, from, goal, min_successes, typing)?;
         r.intent = intent.map(str::to_string);
         self.skill_add(name, r, false)?;
-        self.fac.0.skills()?.get(name).ok_or_else(|| "unknown_skill".into())
+        let skill = self.fac.0.skills()?.get(name).ok_or("unknown_skill")?;
+        Ok(Compiled { skill, left_out })
     }
 
     fn skill_add(&mut self, name: &str, r: SkillRec, peer: bool) -> Result<(), String> {
@@ -5275,6 +5306,7 @@ impl Body {
 
     /// Lists the journal records (oldest first) with `t` in `from..=to`, at most `limit`.
     pub fn records(dir: &Path, from: u64, to: u64, limit: usize) -> Result<Vec<Record>, String> {
+        check_body(dir)?;
         let (c, _, _) = read_checkpoint(&dir.join(CHECKPOINT_FILE))?;
         let jf = open_journal(dir, &c)?;
         let mut out = Vec::new();
@@ -5308,7 +5340,7 @@ impl Body {
     /// # Errors
     /// As [`Body::verify`]. A head that is not there is no error: it is reported.
     pub fn verify_with(dir: &Path, head: Option<&str>) -> Result<VerifyReport, String> {
-        check_plain(dir, true)?;
+        check_body(dir)?;
         let cp = dir.join(CHECKPOINT_FILE);
         let mut r = PartitionReader::open(&cp).map_err(|_| "the body checkpoint does not open".to_string())?;
         r.verify_all()
@@ -5559,7 +5591,7 @@ fn history_from(dir: &Path, h: History, at: u64) -> Result<Body, String> {
 
 /// The state at the journal's base: genesis (empty) or the `base-<seq>.nxdbp` written by `trim`.
 fn base_state(dir: &Path) -> Result<(Ckpt, Faculties, u64), String> {
-    check_plain(dir, true)?;
+    check_body(dir)?;
     let (c, _, cbytes) = read_checkpoint(&dir.join(CHECKPOINT_FILE))?;
     if c.base_seq == 0 {
         return Ok((c, Faculties::empty(), cbytes));

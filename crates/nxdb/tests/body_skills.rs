@@ -641,6 +641,85 @@ fn nxdb70_a_step_that_does_not_change_the_screen_may_have_been_done() {
     assert_eq!(serde_json::to_value(&n).unwrap()["maybe_done"], json!(true));
 }
 
+/// Point 56: text typed into fields and a ticked box do not change the screen, so a route does not hold them. The
+/// compile asks about the text, puts it in or leaves it out as told, and names what the skill does not do.
+#[test]
+fn typing_that_does_not_change_the_screen_is_never_left_out_without_a_word() {
+    use nxdb::body_skills::Typing;
+    let (t, mut b) = new_body("typing");
+    let ids: Vec<String> = ["Inbox", "Compose", "Sent"]
+        .iter()
+        .map(|n| b.observe_tree("mail", &screen(n, &["Go"])).unwrap().id)
+        .collect();
+    let (to, subject) = (act("type", "edit:To"), act("type", "edit:Subject"));
+    let (tick, send) = (act("click", "checkbox:Copy to me"), act("click", "button:Send"));
+    for _ in 0..3 {
+        b.record(&ids[0], &act("click", "button:New"), &ids[1], true).unwrap();
+        // In the order of the form, which is not the order of the alphabet.
+        for a in [&to, &subject, &tick] {
+            b.record(&ids[1], a, &ids[1], true).unwrap();
+        }
+        b.record(&ids[1], &send, &ids[2], true).unwrap();
+        // On the last screen: after the skill.
+        b.record(&ids[2], &act("type", "edit:Search"), &ids[2], true).unwrap();
+    }
+    let (from, goal) = (ids[0].clone(), ids[2].clone());
+    let seq = b.status().unwrap().seq;
+    assert_eq!(b.skill_compile("mail", &from, &goal, 3).unwrap_err(), "typing_left_out");
+    assert_eq!(b.status().unwrap().seq, seq, "nothing was written");
+
+    let c = b
+        .skill_compile_with("mail", &from, &goal, 3, None, Typing::Include)
+        .unwrap();
+    let steps: Vec<&str> = c.skill.steps.iter().map(|s| s.action.target.as_str()).collect();
+    assert_eq!(steps, ["button:New", "edit:To", "edit:Subject", "button:Send"]);
+    assert_eq!(c.skill.params, ["text_1", "text_2"]);
+    let out = serde_json::to_value(&c).unwrap();
+    assert_eq!(out["name"], json!("mail"));
+    assert_eq!(out["left_out"], json!([{"state": ids[1], "action": tick}]));
+    // The run asks for both texts and types them before it presses "Send".
+    let only_one = BTreeMap::from([("text_1".to_string(), "ann".to_string())]);
+    assert_eq!(b.skill_begin("mail", &from, only_one).unwrap_err(), "missing_argument");
+    let both = [("text_1", "ann"), ("text_2", "Lunch")].map(|(k, v)| (k.to_string(), v.to_string()));
+    let run = b.skill_begin("mail", &from, BTreeMap::from(both)).unwrap().run;
+    let typed: Vec<Option<String>> = (0..3).map(|_| next(b.skill_observe(&run, &ids[1]).unwrap()).text).collect();
+    assert_eq!(typed, [Some("ann".to_string()), Some("Lunch".to_string()), None]);
+
+    // Left out on request: said, not silent.
+    let c = b
+        .skill_compile_with("bare", &from, &goal, 3, None, Typing::Skip)
+        .unwrap();
+    assert_eq!(c.skill.steps.len(), 2);
+    let named: Vec<&Action> = c.left_out.iter().map(|l| &l.action).collect();
+    assert_eq!(named, [&to, &subject, &tick]);
+
+    // Text that was typed less often than asked for is no proof either.
+    b.record(&ids[1], &act("type", "edit:Bcc"), &ids[1], true).unwrap();
+    let more = b.skill_compile_with("more", &from, &goal, 3, None, Typing::Include);
+    assert_eq!(more.unwrap_err(), "not_proven");
+    // The skills are ordinary ones: exported, forgotten, imported, and the journal still proves itself.
+    let export = b.skills().unwrap().export("mail").unwrap();
+    b.skill_forget("mail").unwrap();
+    b.skill_import(&export, false).unwrap();
+    drop(b);
+    assert!(Body::verify(&t.0).unwrap().checkpoint_matches);
+
+    // The program says it in words, and takes the answer.
+    let nxdb = |more: &[&str]| {
+        let base = ["body", "skill", "compile", t.0.to_str().unwrap(), "cli", "--from", &from, "--goal", &goal];
+        let bin = env!("CARGO_BIN_EXE_nxdb");
+        let o = std::process::Command::new(bin).args(base).args(more).output().unwrap();
+        (o.status.code(), String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
+    };
+    let (code, _, err) = nxdb(&[]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("Nothing was compiled") && err.contains("--typing include"), "{err}");
+    assert_eq!(nxdb(&["--typing", "maybe"]).0, Some(2));
+    let (code, out, err) = nxdb(&["--typing", "skip"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("left_out") && out.contains("edit:Bcc"), "{out}");
+}
+
 /// NXDB-70 (CWE-400): positions nobody comes back to give way, oldest first; open runs stay.
 #[test]
 fn nxdb70_kept_positions_are_bounded() {

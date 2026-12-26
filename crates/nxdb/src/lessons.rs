@@ -194,6 +194,11 @@ pub struct FailureOutcome {
     /// What fixed it before, if anything (reference text, never executed).
     pub known_fix: Option<String>,
     pub confidence: f64,
+    /// Why the lesson's text in the store could not be brought up to date (a code of [`LessonError`]); absent when nothing
+    /// was to be done or it worked. The failure is recorded either way. Until the next record of this lesson, a question
+    /// to the store may get the old text, which still praises the fix.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_not_updated: Option<&'static str>,
 }
 
 /// One candidate fix with its record (LRN-5).
@@ -1637,6 +1642,7 @@ impl Lessons {
                     r
                 }
             };
+            let mut summary_not_updated = None;
             // The taught summary goes into prompts: it must not praise a fix that failed again, also not when a new fix
             // was recorded since then (`learned`).
             if matches!(rec.status.as_str(), "regressed" | "learned") && rec.reg > 0 && rec.summary.is_some() {
@@ -1654,7 +1660,8 @@ impl Lessons {
                     let mut next = rec.clone();
                     match s.reteach(&mut next) {
                         Ok(()) => rec = next,
-                        Err(_) => rec.passage = next.passage,
+                        // Correctness: whoever records the failure learns that the old text still stands.
+                        Err(e) => (rec.passage, summary_not_updated) = (next.passage, Some(e.0)),
                     }
                 }
             }
@@ -1665,6 +1672,7 @@ impl Lessons {
                 regressed,
                 known_fix: rec.fix.clone(),
                 confidence: rec.conf,
+                summary_not_updated,
             };
             s.commit(vec![Op::Put { l: Box::new(rec) }])?;
             s.sample_add(&sig, now, err, ctx, lim)?;

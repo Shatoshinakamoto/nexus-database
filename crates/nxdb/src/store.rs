@@ -192,13 +192,16 @@ pub(crate) fn check_store(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens the router file of the store `dir`. A folder that is not there, or that holds no store, is the most frequent
-/// mistake (a mistyped path), so it is said in words and not as the bare error of the system. The text names no path,
-/// because it can reach a client of a server (CWE-209); a command that takes several folders adds which one it was.
+/// What every command says about a folder that is missing or holds no store: the most frequent mistake is a mistyped path,
+/// so it is said in words and not as the bare error of the system. The text names no path, because it can reach a client
+/// of a server (CWE-209); a command that takes several folders adds which one it was.
+pub const NO_STORE: &str = "no nxdb store there: the folder is missing or holds no router.nxdbp";
+
+/// Opens the router file of the store `dir`; [`NO_STORE`] when there is none.
 pub(crate) fn open_router(dir: &Path) -> Result<PartitionReader, String> {
     PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| match e {
         crate::partition::PartitionError::Io(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            "no nxdb store there: the folder is missing or holds no router.nxdbp".into()
+            NO_STORE.into()
         }
         e => e.to_string(),
     })

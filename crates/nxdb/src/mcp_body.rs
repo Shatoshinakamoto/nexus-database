@@ -122,6 +122,8 @@ const PASSED_CODES: &[&str] = &[
     "skill_exists",
     "no_route",
     "not_proven",
+    "typing_left_out",
+    "bad_typing",
     "too_long",
     "already_there",
     "too_many_skills",
@@ -133,6 +135,10 @@ const PASSED_CODES: &[&str] = &[
     "bad_argument",
     "too_many_runs",
     "unknown_run",
+    // a run that another program went on with, and one whose skill or position is not what was recorded (NXDB-70)
+    "run_moved",
+    "skill_changed",
+    "damaged_skill_run",
     "bad_export",
     "digest_mismatch",
     // competence
@@ -392,9 +398,10 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
           "Proven multi-step routes between labelled screens of an app that could become skills.",
           schema(json!({"app": app, "min_successes": {"type": "integer", "minimum": 1, "maximum": 1000}}), &["app"])),
         d("skill_compile", true, "skills",
-          "Compile the proven route from one screen state to another into a named skill (every step must have succeeded at least min_successes times).",
+          "Compile the proven route from one screen state to another into a named skill (every step must have succeeded at least min_successes times). typing_left_out: text was typed on a screen of the route without changing it; typing=include puts it into the skill, skip leaves it out. left_out names steps the skill does not do.",
           schema(json!({"name": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}, "from": state, "goal": state,
                         "min_successes": {"type": "integer", "minimum": 1, "maximum": 1000},
+                        "typing": {"type": "string", "enum": ["include", "skip"]},
                         "intent": {"type": "string", "enum": crate::body_skills::SKILL_INTENTS}}), &["name", "from", "goal"])),
         d("skill_begin", true, "skills",
           "Start a skill from the current screen state; returns the first action (and text to type, from args). Report the screen after each action with skill_observe. Replay step by step in the executor; do not paste whole skills into a prompt (small models skip ahead: ENW-10).",
@@ -1132,17 +1139,24 @@ impl BodyTools {
                 )
             }
             "skill_compile" => {
-                let k = body
+                let typing = crate::body_skills::Typing::parse(args.get("typing").and_then(Value::as_str));
+                let c = body
                     .ok_or(McpError("not_configured"))?
-                    .skill_compile_tagged(
+                    .skill_compile_with(
                         req_s("name")?,
                         req_s("from")?,
                         req_s("goal")?,
                         u("min_successes").unwrap_or(3),
                         args.get("intent").and_then(Value::as_str),
+                        typing.map_err(fail)?,
                     )
                     .map_err(fail)?;
-                Ok(json!({"name": k.name, "steps": k.steps.len(), "params": k.params, "intent": k.intent}))
+                let k = c.skill;
+                let mut out = json!({"name": k.name, "steps": k.steps.len(), "params": k.params, "intent": k.intent});
+                if !c.left_out.is_empty() {
+                    out["left_out"] = json!(c.left_out);
+                }
+                Ok(out)
             }
             "skill_begin" | "skill_resume" => {
                 let mut map = std::collections::BTreeMap::new();

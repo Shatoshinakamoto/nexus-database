@@ -185,7 +185,7 @@ const COMMANDS: &[Command] = &[
     c("body task list", 1, 1, ""),
     c("body task checklist", 1, 1, ""),
     c("body skill list", 1, 1, "--app= --intent="),
-    c("body skill compile", 2, 2, "--from= --goal= --min-successes= --intent="),
+    c("body skill compile", 2, 2, "--from= --goal= --min-successes= --intent= --typing="),
     c("body skill suggest", 1, 1, "--app= --min-successes="),
     c("body skill export", 2, 2, ""),
     c("body skill import", 2, 2, "--peer"),
@@ -670,6 +670,23 @@ pub fn check(args: &[String]) -> Result<(), Refused> {
 /// The name in the table of the command that `args` calls.
 pub fn command_of(args: &[String]) -> Option<&'static str> {
     find(args).map(|(cmd, _)| cmd.name)
+}
+
+/// [`command_of`], or the beginning of a command when `args` stops before its name is complete (`store tiers`): the words
+/// of `args` as far as some command begins with them.
+pub fn command_like(args: &[String]) -> Option<String> {
+    if let Some(name) = command_of(args) {
+        return Some(name.to_string());
+    }
+    let begins = |words: &[String]| {
+        let fits = |c: &Command| {
+            let mut name = c.name.split(' ');
+            words.iter().all(|w| name.next() == Some(w.as_str()))
+        };
+        COMMANDS.iter().any(fits)
+    };
+    let n = (1..=args.len()).take_while(|&n| begins(&args[..n])).last()?;
+    Some(args[..n].join(" "))
 }
 
 /// The lines of the help text `usage` that are about `command` (a name from the table), so that a person who mistyped

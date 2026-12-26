@@ -591,6 +591,9 @@ fn an_archived_part_is_named_with_the_way_back() {
     let apply = ["branch", "apply", s(&repo), "main", s(&st)];
     let teach = ["store", "teach", s(&st), "--leaf", "A/X/x", "--file", s(&page)];
     let delete = ["lessons", "delete", s(&st), &sig];
+    // Point 62: a citation that cannot be opened now says what to look at, like the question that gave it.
+    let e = err_of(&nxdb(&["notebook", "passage", s(&st), "1"]));
+    assert!(e.contains("source_unreadable: ") && e.contains("store tiers"), "{e}");
     for args in [&snapshot[..], &apply, &teach, &delete] {
         let out = nxdb(args);
         assert_eq!(out.status.code(), Some(1), "{args:?}: {}", err_of(&out));
@@ -679,6 +682,78 @@ fn a_missing_store_folder_is_named() {
     assert_eq!(out.status.code(), Some(1));
     let e = err_of(&out);
     assert!(e.contains(&format!("--store {bad}: no nxdb store there")), "{e}");
+
+    // Point 61: also where the folder was not opened as a store first. Nothing is made there.
+    let (store, body, folder) = ("no nxdb store there", "no nxdb body there", "there is no such folder");
+    let mind = t.0.join("mind");
+    ok(&["body", "init", s(&mind)]);
+    let g = s(&gone);
+    for (args, want) in [
+        (vec!["store", "tiers", g, "status"], store),
+        (vec!["store", "tiers", g, "plan"], store),
+        (vec!["store", "tiers", g, "apply", "--dry-run"], store),
+        (vec!["store", "tiers", s(&mind), "verify"], store),
+        (vec!["store", "compact", g], store),
+        (vec!["lessons", "lookup", g, "cargo", "error"], store),
+        (vec!["mcp", "--lessons", g], store),
+        (vec!["db", "show", g], "no nxdb database there"),
+        (vec!["db", "log", g], "no nxdb database there"),
+        (vec!["body", "status", g], body),
+        (vec!["body", "log", g], body),
+        (vec!["body", "task", "add", s(&t.0), "x"], body),
+        (vec!["mcp", "--body", g], body),
+        (vec!["code", "find", g, "main"], folder),
+        (vec!["mcp", "--code-root", g], folder),
+        (vec!["mcp", "--body", s(&mind), "--stores", "saga", "--journal-root", g], folder),
+        (vec!["mcp", "--body", s(&mind), "--stores", "saga", "--doctwin-root", g], folder),
+    ] {
+        let out = with_input(&args, "");
+        let e = err_of(&out);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {e}");
+        assert!(e.contains(want), "{args:?}: {e}");
+        if want == folder {
+            assert!(e.contains(g), "which folder is said: {e}");
+        }
+        assert!(!gone.exists(), "{args:?}");
+    }
+    assert!(!t.0.join("body.lock").exists() && !mind.join("edit.lock").exists());
+}
+
+/// Point 60: a failure after a verified fix is always counted, but when the text about it in the store cannot be changed,
+/// questions still get "verified". Whoever records the failure is told, and the next record puts it right.
+#[test]
+fn an_old_lesson_text_that_stays_in_the_store_is_said() {
+    let t = tmp("oldtext");
+    let st = small_store(&t);
+    let error = "error[E0433]: failed to resolve: use of undeclared crate";
+    let fail = ["lessons", "record-failure", s(&st), "cargo", error];
+    let first = nxdb(&fail);
+    assert!(first.status.success() && first.stderr.is_empty(), "{}", err_of(&first));
+    let v: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert!(v.get("summary_not_updated").is_none(), "{v}");
+    let sig = v["signature"].as_str().unwrap().to_string();
+    ok(&["lessons", "record-fix", s(&st), &sig, "add the crate to Cargo.toml", "--source", "person"]);
+    ok(&["lessons", "verify", s(&st), &sig]);
+    ok(&["store", "compact", s(&st)]);
+    let (_, _, led) = with_tiers(&t, &st);
+    let to = |place: &str| {
+        let head = ["store", "tiers", s(&st), "move", "--to", place, "--all"];
+        ok(&[&head[..], &["--wear-ledger", s(&led)]].concat());
+    };
+    to("archive");
+    let out = nxdb(&fail);
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "the failure is recorded: {}", err_of(&out));
+    assert_eq!((&v["regressed"], &v["occurrences"]), (&true.into(), &2.into()), "{v}");
+    assert_eq!(v["summary_not_updated"], "store_part_away", "{v}");
+    let e = err_of(&out);
+    assert!(e.contains("the failure is recorded") && e.contains("move --to hot"), "{e}");
+    to("hot");
+    let lessons = || ok(&["store", "passages", s(&st), "--topic", "lessons"]).to_string();
+    assert!(!lessons().contains("regressed"), "{}", lessons());
+    let out = nxdb(&fail);
+    assert!(out.status.success() && out.stderr.is_empty(), "{}", err_of(&out));
+    assert!(lessons().contains("regressed"), "{}", lessons());
 }
 
 /// A mistake that only the command itself can find is shown with the lines of that command. All 230 lines of the help
@@ -705,6 +780,23 @@ fn a_late_usage_error_shows_the_help_of_its_command() {
         assert!(e.lines().next().unwrap().contains(names), "{args:?}: {e}");
         assert!(e.lines().count() < 20 && e.contains(&format!("nxdb {} ", args[0])), "{args:?}: {e}");
         assert!(!e.contains(token), "{e}");
+    }
+    // Point 62: a command that stops before its name is complete, and one that shares its code with others.
+    let long = nxdb(&["help"]).stdout.len();
+    for (args, first) in [
+        (&["store", "tiers"][..], "store tiers needs a store folder"),
+        (&["body", "skill"], "body skill needs a subcommand"),
+        (&["explain"], "explain needs a store folder"),
+        (&["explain", s(&st)], "explain needs a question"),
+        (&["compose-batch"], "compose-batch needs a store folder"),
+        (&["compose-batch", s(&st)], "compose-batch needs a questions file"),
+        (&["compose"], "compose needs a store folder"),
+    ] {
+        let out = nxdb(args);
+        let e = err_of(&out);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {e}");
+        assert!(e.starts_with(&format!("nxdb: {first}")), "{args:?}: {e}");
+        assert!(e.len() < long / 3, "{args:?} shows {} of {long} bytes of help", e.len());
     }
     // A server for a folder that does not exist: no new and empty commons is made at a mistyped place.
     let gone = t.0.join("stroe");

@@ -197,7 +197,10 @@ fn lock_within(dir: &Path, wait: Duration) -> Result<EditLock, String> {
         .truncate(false)
         .write(true)
         .open(dir.join(LOCK_FILE))
-        .map_err(|_| "cannot open the store's edit lock (is the folder writable?)".to_string())?;
+        .map_err(|_| match dir.join("router.nxdbp").is_file() {
+            true => "cannot open the store's edit lock (is the folder writable?)".to_string(),
+            false => super::NO_STORE.to_string(),
+        })?;
     let t0 = Instant::now();
     loop {
         match f.try_lock() {

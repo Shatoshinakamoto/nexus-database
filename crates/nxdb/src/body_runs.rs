@@ -14,6 +14,8 @@
 //     because it may already have been carried out: a person looks.
 //   - CWE-345: a position counts only for the skill whose digest it names.
 //   - CWE-367: the screen is compared with the step again before the run goes on.
+//   - CWE-362: two programs may hold the same run (one began it, the other resumed it). The journaled position decides:
+//     a program whose copy stands elsewhere hands out nothing and lets go of its copy (`run_moved`).
 //   - Bounds (CWE-400): 256 open runs and 256 kept positions; the oldest position without an open run gives way.
 //   - Run ids come from the system's random generator, so that a model cannot guess another agent's run (CWE-330).
 // Dependencies: ring (random run ids), serde (both pinned, already used by body.rs).
@@ -169,12 +171,42 @@ impl Body {
         Ok(next)
     }
 
+    /// Checks that the open run `run` still stands where the journal says that it stands.
+    ///
+    /// Another program with the same body may have resumed the run, gone on with it or ended it since this one handed out
+    /// its last step. The copy in this memory is then out of date and is let go of; the journal is not changed.
+    ///
+    /// # Errors
+    /// `unknown_run` (no such open run, or it was ended meanwhile), `run_moved` (it stands at another step now, or
+    /// belongs to another content of the skill), as [`Body::stores`].
+    ///
+    /// # Security
+    /// Without this check, both programs would hand out steps of one run, and a step could be carried out twice or on
+    /// a screen that the other program has left (CWE-362, OWASP LLM06).
+    fn still_here(&mut self, run: &str) -> Result<(), String> {
+        let (step, digest) = {
+            let r = self.runs.0.get(run).ok_or("unknown_run")?;
+            (r.index, r.digest.clone())
+        };
+        let gone = match self.position(run) {
+            Ok(p) if p.step == step && p.digest == digest => return Ok(()),
+            Ok(_) => "run_moved",
+            Err(e) if e == "unknown_run" => "unknown_run",
+            // A record that cannot be read says nothing about the run: the copy stays.
+            Err(e) => return Err(e),
+        };
+        self.runs.0.remove(run);
+        Err(gone.into())
+    }
+
     /// Reports the screen seen after the current step: the next step, done (counted ok), or diverged (counted as a
     /// failure, with a fresh route from `observed` to the goal when the atlas knows one).
     ///
     /// # Errors
-    /// `unknown_run`, journal errors.
+    /// `unknown_run`, `run_moved` (another program went on with this run: read the screen and use
+    /// [`Body::skill_resume`]), journal errors.
     pub fn skill_observe(&mut self, run: &str, observed: &str) -> Result<RunStatus, String> {
+        self.still_here(run)?;
         let r = self.runs.0.get(run).ok_or("unknown_run")?;
         let expected = r.skill.steps[r.index].expect_to.clone();
         if observed != expected {
@@ -291,8 +323,9 @@ impl Body {
     /// updated step is returned with it. Irreversible steps or candidates answer `Stop` (a person decides).
     ///
     /// # Errors
-    /// `unknown_run`, `bad_control`, `too_many_controls`.
+    /// `unknown_run`, `run_moved` (as in [`Body::skill_observe`]), `bad_control`, `too_many_controls`.
     pub fn skill_resolve(&mut self, run: &str, visible: &[String]) -> Result<(Resolution, Option<NextStep>), String> {
+        self.still_here(run)?;
         let r = self.runs.0.get_mut(run).ok_or("unknown_run")?;
         let action = r.skill.steps[r.index].action.clone();
         let res = crate::body_resolve::resolve(&action.kind, &action.target, visible)?;
@@ -304,16 +337,24 @@ impl Body {
         Ok((res, None))
     }
 
-    /// Abandons a run, open or cut (counted as a failure).
+    /// Abandons a run, open or cut (counted as a failure), wherever another program may have brought it meanwhile.
     ///
     /// # Errors
-    /// `unknown_run`, `read_only`, journal errors.
+    /// `unknown_run` (also for a run that another program has ended: it is counted once), `read_only`, journal errors.
     pub fn skill_abort(&mut self, run: &str) -> Result<(), String> {
-        if !self.runs.0.contains_key(run) {
-            let name = self.position(run)?.skill;
-            return self.count_run(run, &name, false);
-        }
-        self.end_run(run, false).map(|_| ())
+        // The journal says whether the run is still unfinished, not the copy in this memory (CWE-362).
+        let name = match self.position(run) {
+            Ok(p) => p.skill,
+            Err(e) => {
+                if e == "unknown_run" {
+                    self.runs.0.remove(run);
+                }
+                return Err(e);
+            }
+        };
+        self.count_run(run, &name, false)?;
+        self.runs.0.remove(run);
+        Ok(())
     }
 
     /// Closes an open run and counts it; answers its skill.

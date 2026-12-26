@@ -159,6 +159,52 @@ pub struct Skill {
     pub intent: Option<String>,
 }
 
+/// What a compile does with text that was typed on a screen of the route without changing the screen. Whether such a
+/// step belongs to the skill cannot be read from the atlas, and a skill that presses "Send" without the address is worse
+/// than none, so nothing is decided silently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Typing {
+    /// Refuse with `typing_left_out`: the person decides.
+    #[default]
+    Ask,
+    /// Put it into the skill, on its screen, in the order in which it was first recorded; each gets a parameter.
+    Include,
+    /// Leave it out and name it in [`Compiled::left_out`].
+    Skip,
+}
+
+impl Typing {
+    /// The choice named `word`: `include` or `skip`; none = [`Typing::Ask`].
+    ///
+    /// # Errors
+    /// `bad_typing` for any other word (CWE-20).
+    pub fn parse(word: Option<&str>) -> Result<Self, String> {
+        match word {
+            None => Ok(Typing::Ask),
+            Some("include") => Ok(Typing::Include),
+            Some("skip") => Ok(Typing::Skip),
+            Some(_) => Err("bad_typing".into()),
+        }
+    }
+}
+
+/// A step that worked on a screen of the route, left that screen as it was, and is not in the skill.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LeftOut {
+    pub state: String,
+    pub action: Action,
+}
+
+/// A skill that was just compiled, and what it does not do.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Compiled {
+    #[serde(flatten)]
+    pub skill: Skill,
+    /// The first [`MAX_STEPS`] steps that were left out; absent when there were none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<LeftOut>,
+}
+
 /// What the agent must do next in a run.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct NextStep {
@@ -399,6 +445,9 @@ impl Skills {
     /// The new skill of a compile: the most reliable route `from` -> `goal` with every edge at least
     /// `min_successes` (1..=1000) and reliability >= 0.5; `type` steps get parameters `text_1`, `text_2`, ...
     ///
+    /// Also answers the steps that worked on the route's screens, changed none of them and are not in the skill (the goal
+    /// screen's own are not asked for: the skill ends there). `typing` says what happens to typed text among them.
+    ///
     /// # Security
     /// Only successes this machine measured itself count as proof ([`Atlas::local_edge_counts`]). An edge known
     /// only from a peer pack answers `not_proven` until it has been walked here, so a compiled skill, which is
@@ -406,7 +455,7 @@ impl Skills {
     ///
     /// # Errors
     /// `bad_name`, `bad_min`, `skill_exists`, `too_many_skills`, `no_route`, `already_there`, `too_long`,
-    /// `not_proven`, `unknown_state`.
+    /// `not_proven` (also for typed text to be included), `unknown_state`, `typing_left_out` ([`Typing::Ask`]).
     pub(crate) fn compile(
         &self,
         atlas: &Atlas,
@@ -414,7 +463,8 @@ impl Skills {
         from: &str,
         goal: &str,
         min_successes: u64,
-    ) -> Result<SkillRec, String> {
+        typing: Typing,
+    ) -> Result<(SkillRec, Vec<LeftOut>), String> {
         check_name(name)?;
         if !(1..=1000).contains(&min_successes) {
             return Err("bad_min".into());
@@ -429,17 +479,36 @@ impl Skills {
         if route.steps.is_empty() {
             return Err("already_there".into());
         }
-        if route.steps.len() > MAX_STEPS {
+        // The route with the typed text that belongs before each of its steps: (from, action, to).
+        let (mut way, mut left_out) = (Vec::new(), Vec::new());
+        for s in &route.steps {
+            for (action, ok, fail) in atlas.local_loops(&s.from) {
+                match (action.kind == "type", typing) {
+                    // SECURITY: a skill that would go on without the text is never made without a word (OWASP LLM06).
+                    (true, Typing::Ask) => return Err("typing_left_out".into()),
+                    // The rule of the route itself: reliability of at least 0.5.
+                    (true, Typing::Include) if ok < fail => return Err("not_proven".into()),
+                    (true, Typing::Include) => way.push((&s.from, action, &s.from)),
+                    _ if left_out.len() < MAX_STEPS => left_out.push(LeftOut {
+                        state: s.from.clone(),
+                        action,
+                    }),
+                    _ => {}
+                }
+            }
+            way.push((&s.from, s.action.clone(), &s.to));
+        }
+        if way.len() > MAX_STEPS {
             return Err("too_long".into());
         }
         let (mut steps, mut params) = (Vec::new(), Vec::new());
-        for s in &route.steps {
+        for (from, action, to) in way {
             // Chunk only what has been seen to work repeatedly.
             // SECURITY: seen HERE: a peer's counts are not proof (EMB-15).
-            if atlas.local_edge_counts(&s.from, &s.action, &s.to)?.0 < min_successes {
+            if atlas.local_edge_counts(from, &action, to)?.0 < min_successes {
                 return Err("not_proven".into());
             }
-            let param = if s.action.kind == "type" {
+            let param = if action.kind == "type" {
                 if params.len() >= MAX_PARAMS {
                     return Err("too_long".into());
                 }
@@ -450,13 +519,13 @@ impl Skills {
                 None
             };
             steps.push(SkillStep {
-                expect_from: s.from.clone(),
-                action: s.action.clone(),
-                expect_to: s.to.clone(),
+                expect_from: from.clone(),
+                action,
+                expect_to: to.clone(),
                 param,
             });
         }
-        Ok(SkillRec {
+        let skill = SkillRec {
             app: atlas.app_of(from).ok_or("unknown_state")?.to_string(),
             start_state: from.to_string(),
             goal_state: goal.to_string(),
@@ -468,12 +537,15 @@ impl Skills {
             updated_ms: 0,
             peer: false,
             intent: None,
-        })
+        };
+        Ok((skill, left_out))
     }
 
     /// Proposes skills: proven multi-step routes between labelled states of `app`. Returns
     /// `(from_label, to_label, steps)`; nothing is stored. "Proven" is the rule of [`Self::compile`]: successes
-    /// this machine measured itself, so nothing is proposed that a compile would refuse.
+    /// this machine measured itself, so nothing is proposed that a compile would refuse as `not_proven`. When text was
+    /// typed on one of the screens without changing it, the compile still asks what to do with it ([`Typing`]); `steps`
+    /// does not count it.
     pub fn suggest(
         &self,
         atlas: &Atlas,
