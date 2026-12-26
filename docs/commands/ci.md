@@ -42,7 +42,7 @@ Two test files run inside the `test` gate with a fixed seed. They share one harn
 embodied body journals and checkpoints, signature and key-rotation JSON and knowledge-branch commits must never panic,
 and an accepted partition must serve only its original bytes.
 
-`tests/fuzz_network_records.rs` (records that other computers send, NXDB-92): nine fuzz tests and six fixed ones.
+`tests/fuzz_network_records.rs` (records that other computers send, NXDB-92): nine fuzz tests and seven fixed ones.
 
 | Records | What is checked for every case |
 |---|---|
@@ -91,7 +91,7 @@ cargo test --locked -p nxdb --tests --examples
 cargo clippy --locked -p nxdb --all-targets -- -D warnings
 cargo install cargo-audit --version 0.23.0 --locked && cargo audit --deny warnings
 gitleaks detect --no-banner --redact --source . && gitleaks detect --no-banner --redact --no-git --source .
-# Advanced: Windows cross-check of the crate (not a hosted gate; needs mingw-w64)
+# Advanced: Windows cross-check of the crate (not a hosted gate; needs mingw-w64; docs/commands/win-cross-check.md)
 python3 -I scripts/win_cross_check.py --offline --json
 CARGO_TARGET_DIR=/tmp/wincheck-nxdb cargo check --locked -p nxdb --lib --tests --target x86_64-pc-windows-gnu
 ```

@@ -56,6 +56,7 @@ use sha2::{Digest, Sha256};
 use crate::body::Body;
 use crate::body_atlas::{printable, PeerImport, PeerSegment};
 use crate::body_voice::Consent;
+use crate::named_json;
 
 /// Content format label of version 1 (segments `atlas`, `skills`).
 pub const FORMAT_V1: &str = "nexus-embodb-pack-v1";
@@ -890,16 +891,17 @@ pub fn check_vocal(seg: &VocalSegment, now: i64) -> Result<usize, String> {
 pub fn check_v2(p: &Pack, h: &Head) -> Result<V2Counts, String> {
     let now = now_ms();
     let mut c = V2Counts::default();
+    // SECURITY: named fields only, as the Go reader takes them (NXDB-100, CWE-436).
     if let Some(t) = p.segments.get("recipes") {
-        let seg: RecipesSegment = serde_json::from_str(t).map_err(|_| err("bad_pack"))?;
+        let seg: RecipesSegment = named_json::read(t.as_bytes()).map_err(|_| err("bad_pack"))?;
         c.recipes = check_recipes(&seg, &h.apps)?;
     }
     if let Some(t) = p.segments.get("sounds") {
-        let seg: SoundsSegment = serde_json::from_str(t).map_err(|_| err("bad_pack"))?;
+        let seg: SoundsSegment = named_json::read(t.as_bytes()).map_err(|_| err("bad_pack"))?;
         c.sounds = check_sounds(&seg, now)?;
     }
     if let Some(t) = p.segments.get("vocal") {
-        let seg: VocalSegment = serde_json::from_str(t).map_err(|_| err("bad_pack"))?;
+        let seg: VocalSegment = named_json::read(t.as_bytes()).map_err(|_| err("bad_pack"))?;
         c.vocal = check_vocal(&seg, now)?;
     }
     Ok(c)
@@ -924,7 +926,7 @@ pub fn read_file(path: &Path) -> Result<Pack, String> {
     if text.len() as u64 > MAX_PACK_BYTES {
         return Err(err("too_large"));
     }
-    serde_json::from_str(&text).map_err(|_| err("bad_pack"))
+    named_json::read(text.as_bytes()).map_err(|_| err("bad_pack"))
 }
 
 /// Writes a pack to a new file (never overwrites; 0600 on Unix, owner-only ACL on Windows).
@@ -1106,6 +1108,49 @@ pub fn target_irreversible(target: &str) -> bool {
     })
 }
 
+/// What the two checks below read of a skills segment. `null` counts as missing, as in the Go reader.
+#[derive(Deserialize)]
+struct SkillsShape {
+    skills: Option<Vec<Option<SkillRow>>>,
+}
+#[derive(Deserialize)]
+struct SkillRow {
+    skill: Option<SkillShape>,
+}
+#[derive(Deserialize)]
+struct SkillShape {
+    name: Option<String>,
+    /// The app the skill was learned in. A pack's head lists its apps; a skill that names another one is not the
+    /// publisher's to claim, so the pair reader below drops it (CWE-345).
+    app: Option<Value>,
+    intent: Option<Value>,
+    steps: Option<Vec<Option<StepShape>>>,
+}
+#[derive(Deserialize)]
+struct StepShape {
+    action: Option<ActionShape>,
+}
+#[derive(Deserialize)]
+struct ActionShape {
+    target: Option<String>,
+}
+
+/// The skills of a segment text, at most 4,096.
+///
+/// # Errors
+/// `bad_skills_segment`: not the expected shape. A skill or a step written as a bare list is refused too: before
+/// 2026-12-26 such a skill counted as one without steps, so its irreversible steps passed the check below and the
+/// commons stored the pack, though no reader takes such a skill (NXDB-100, CWE-436, CWE-693).
+fn skills_of(segment: &str) -> Result<Vec<SkillShape>, String> {
+    let bad = |_| err("bad_skills_segment");
+    let s: SkillsShape = named_json::read(segment.as_bytes()).map_err(bad)?;
+    let rows = s.skills.unwrap_or_default();
+    if rows.len() > 4096 {
+        return Err(err("bad_skills_segment"));
+    }
+    Ok(rows.into_iter().flatten().filter_map(|r| r.skill).collect())
+}
+
 /// NXDB-69 / CSH-36: the intent tags (ENW-29) of a pack's `skills` segment, sorted and without repeats, so a hub
 /// listing can say what a pack does ("print", "create_file") and search can ask for it without opening the pack.
 ///
@@ -1116,28 +1161,64 @@ pub fn target_irreversible(target: &str) -> bool {
 /// `bad_skills_segment` for a malformed segment, more than 4,096 skills, an intent that is not a string or not on
 /// the menu (fail closed, CWE-20: a listing never shows a word the menu does not hold).
 pub fn skill_intents(segment: &str) -> Result<Vec<String>, String> {
-    let bad = || err("bad_skills_segment");
-    let v: Value = serde_json::from_str(segment).map_err(|_| bad())?;
-    let skills = match v.get("skills") {
-        Some(Value::Array(a)) => a.as_slice(),
-        None | Some(Value::Null) => &[],
-        _ => return Err(bad()),
-    };
-    if skills.len() > 4096 {
-        return Err(bad());
-    }
     let mut out = std::collections::BTreeSet::new();
-    for s in skills {
-        match s.get("skill").and_then(|k| k.get("intent")) {
-            None | Some(Value::Null) => {}
+    for s in skills_of(segment)? {
+        match s.intent {
+            None => {}
             Some(Value::String(i)) if crate::body_skills::SKILL_INTENTS.contains(&i.as_str()) => {
-                out.insert(i.clone());
+                out.insert(i);
             }
-            _ => return Err(bad()),
+            _ => return Err(err("bad_skills_segment")),
         }
     }
     Ok(out.into_iter().collect())
 }
+
+/// NXDB-104 (ENW-29): the (app, intent) pairs a pack really answers, sorted and without repeats.
+///
+/// # Parameters
+/// - `segment`: the `skills` segment's JSON text (call this after [`verify`], which checks that the text is the one
+///   the publisher signed).
+/// - `apps`: the apps of the pack's verified head.
+///
+/// # Returns
+/// Pairs `(app, intent)`, each from one skill whose `app` is one of `apps` and whose `intent` is on the menu
+/// [`crate::body_skills::SKILL_INTENTS`], at most [`MAX_PAIRS`]. A skill without an intent, or one that names an app
+/// the head does not list, is left out without an error, as the Go reader's `TaggedSkills` leaves it out: the pack
+/// is still valid, it simply claims less.
+///
+/// # Errors
+/// `bad_skills_segment` for a malformed segment, more than 4,096 skills, or an intent that is not a string
+/// (fail closed, CWE-20: a board never shows a word the menu does not hold).
+///
+/// # Security
+/// The gap board (NXDB-104) says that a pack answers a gap. Only what the publisher signed may say so: the tag sits
+/// inside the skill, inside the segment, inside the signed head's digest, and the app must be one the head lists, so
+/// neither a listing nor a replay report can make a pack claim a skill it does not carry (CWE-345, CWE-290).
+pub fn skill_pairs(segment: &str, apps: &[String]) -> Result<Vec<(String, String)>, String> {
+    let mut out = std::collections::BTreeSet::new();
+    for s in skills_of(segment)? {
+        let intent = match s.intent {
+            None => continue,
+            Some(Value::String(i)) if crate::body_skills::SKILL_INTENTS.contains(&i.as_str()) => i,
+            _ => return Err(err("bad_skills_segment")),
+        };
+        // An app that the head does not list is not this publisher's to speak for.
+        if let Some(Value::String(app)) = s.app {
+            if apps.contains(&app) {
+                out.insert((app, intent));
+                if out.len() >= MAX_PAIRS {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// Most (app, intent) pairs [`skill_pairs`] reports for one pack: 16 apps times the menu is far above what a real
+/// pack carries, and the list is stored in the commons summary, so it is bounded (CWE-400).
+pub const MAX_PAIRS: usize = 512;
 
 /// Names of the skills in a skills segment with a step whose target names an irreversible action (ENW-12). A
 /// segment that is not the expected shape, or has more than 4,096 skills or 512 steps in one skill, is an error
@@ -1148,36 +1229,15 @@ pub fn skill_intents(segment: &str) -> Result<Vec<String>, String> {
 /// credentials (OWASP LLM06). This is a label check: icon-only buttons and other languages are not caught, so
 /// executors still classify each step's reversibility (sagas) and remote hands refuse irreversible steps.
 pub fn irreversible_skills(segment: &str) -> Result<Vec<String>, String> {
-    let bad = || err("bad_skills_segment");
-    let v: Value = serde_json::from_str(segment).map_err(|_| bad())?;
-    let skills = match v.get("skills") {
-        Some(Value::Array(a)) => a.as_slice(),
-        None | Some(Value::Null) => &[],
-        _ => return Err(bad()),
-    };
-    if skills.len() > 4096 {
-        return Err(bad());
-    }
     let mut out = Vec::new();
-    for s in skills {
-        let skill = s.get("skill");
-        let steps = match skill.and_then(|k| k.get("steps")) {
-            Some(Value::Array(a)) => a.as_slice(),
-            None | Some(Value::Null) => &[],
-            _ => return Err(bad()),
-        };
+    for s in skills_of(segment)? {
+        let steps = s.steps.unwrap_or_default();
         if steps.len() > 512 {
-            return Err(bad());
+            return Err(err("bad_skills_segment"));
         }
-        let hit = steps.iter().any(|st| {
-            st.get("action")
-                .and_then(|a| a.get("target"))
-                .and_then(Value::as_str)
-                .is_some_and(target_irreversible)
-        });
-        if hit {
-            let name = skill.and_then(|k| k.get("name")).and_then(Value::as_str).unwrap_or("");
-            out.push(name.to_string());
+        let mut targets = steps.iter().flatten().filter_map(|st| st.action.as_ref()?.target.as_deref());
+        if targets.any(target_irreversible) {
+            out.push(s.name.unwrap_or_default());
         }
     }
     Ok(out)
@@ -1206,12 +1266,12 @@ pub fn import(
     };
     // Parse everything wanted before the first write: a malformed skills segment must not leave a half import.
     let atlas: Option<PeerSegment> = if wanted("atlas") {
-        Some(serde_json::from_str(&p.segments["atlas"]).map_err(|_| err("bad_pack"))?)
+        Some(named_json::read(p.segments["atlas"].as_bytes()).map_err(|_| err("bad_pack"))?)
     } else {
         None
     };
     let skills: Option<SkillsSegment> = if wanted("skills") {
-        let s: SkillsSegment = serde_json::from_str(&p.segments["skills"]).map_err(|_| err("bad_pack"))?;
+        let s: SkillsSegment = named_json::read(p.segments["skills"].as_bytes()).map_err(|_| err("bad_pack"))?;
         if s.skills.len() > MAX_PACK_SKILLS {
             return Err(err("too_large"));
         }
@@ -1244,8 +1304,13 @@ pub fn import(
             // SECURITY: ENW-12 - a skill with a step that pays, sends, publishes, deletes or touches credentials is
             // never imported from a pack (it would be replayed without the person).
             let one = serde_json::json!({ "skills": [v] }).to_string();
-            if !irreversible_skills(&one).map(|b| b.is_empty()).unwrap_or(false) {
-                rep.skills_skipped.push((name, err("irreversible_step")));
+            let refused = match irreversible_skills(&one) {
+                Ok(names) if names.is_empty() => None,
+                Ok(_) => Some("irreversible_step"),
+                Err(_) => Some("bad_export"),
+            };
+            if let Some(code) = refused {
+                rep.skills_skipped.push((name, err(code)));
                 continue;
             }
             match body.skill_import(v, true) {

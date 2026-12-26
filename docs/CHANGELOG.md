@@ -16,6 +16,43 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   them. The next release has them; published releases are unchanged ([commands/ci.md](commands/ci.md)). The licences of the
   packages inside the program are named in its SBOM file (`nxdb-*.cdx.json`), without their full texts.
 
+## 2026-12-26 — The gap board says which pack closed a gap (NXDB-104)
+
+### Added
+- `nxdb serve --embodied --packs` answers `GET /v1/embodied/gaps/board?app=&intent=&status=open|closed`: the asked
+  "cannot do yet" rows (NXDB-68) with the published packs that answer them, counts only, at most five answers per row.
+- `POST /v1/packs/{id}/replays`: a replay report that names one app, app version and intent of that pack, signed with
+  the node's Ed25519 key (`nxdb-intent-replay-v1`). A gap counts as closed once k distinct keys say the pair worked on
+  that app version and the keys that say it failed do not outnumber them. `GET` on the same route lists the pairs of
+  that pack that have reports. The pack's own score (`/votes`) is untouched: a pack's overall vote says nothing about
+  one of its skills.
+- `body_pack::skill_pairs(segment, apps)`: the `(app, intent)` pairs a publisher signed. The pack summary keeps them
+  as `pairs`, so the board does not open every pack, and a report can only name a pair the pack really carries.
+- Client calls `NxdbClient::gap_board` and `NxdbClient::replay_intent`; module `serve_intents.rs`.
+  Page: [features/body-gaps.md](features/body-gaps.md) section 2. Plan row NXDB-104.
+
+### Changed
+- `PackSummary` has a `pairs` field. Summaries written before today have none and are read as "no pairs known"; the
+  next publish of the same pack writes the summary again, so nothing has to be migrated.
+
+## 2026-12-26 — A decision file that was already escalated is refused by `escalate fit`
+
+### Changed
+- `nxdb escalate fit` refuses a decision file in which a record carries a top-level `escalation` field, names the
+  file and the lines (at most 8), and writes nothing. Such a record is the output of `nxdb escalate decide`, where
+  the second model has already answered, so its probabilities say nothing about the first model's confidence:
+  fitting a temperature on it measures the policy against its own output and stores a temperature that looks better
+  than it is. Asked for by the benchmark thread for NXDB-74. `escalate eval` and `escalate decide` are unchanged.
+  New: `decision::escalated_lines` and `decision::MAX_ESCALATED_REPORTED`.
+  Pages: [features/escalation.md](features/escalation.md), [commands/nxdb.md](commands/nxdb.md).
+
+### Fixed
+- `site/content/learn/notebook-and-roles.page`: the word-forms row quoted "`readable_first` rose from `55 -> 57` of
+  88", which the research page no longer says since the measurement was redone; it now quotes "the 88 questions
+  written by people it came first 58 times instead of 55" and reads 58 with, 55 without
+  ([docs/research/nxdb97-notebook-inflections.md](research/nxdb97-notebook-inflections.md)). Reported by the sites
+  thread, whose checker compares every quoted result with the page it names.
+
 ## 2026-12-26 — Public site: every page and lab compared with the program after the fixes of the day
 
 ### Changed
@@ -206,6 +243,54 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 ### Fixed
 - Old addresses without `.html`, such as `/architecture` or `/wiki`, and folders under `/site/` ended at "not found".
   They lead to the new pages again. A test follows every old address in `site/vercel.json` to a page.
+
+## 2026-12-26 — Records are read from named fields only, and nine rows of the plan are built or corrected
+
+### Fixed
+- **Every signed record (CWE-436):** a record written as a bare JSON list instead of named fields is refused, at every
+  depth, as the Go and JavaScript readers already refuse it. This covers packs and all their segments, votes, tree
+  heads, revocation lists, adverts, reputation events and gap reports. Before, the Rust reader accepted the list form,
+  so the same signed bytes could count here and not elsewhere. The hole was real: a shared skill, its body, a step or
+  an action written as a list was not seen by the check for steps that cannot be undone, so the pack commons stored
+  and served a pack with a "Send" step. Checked against a build from before the fix, which stored all four such packs
+  ([features/embodied-network.md](features/embodied-network.md)). A pack whose skills are malformed in any other way
+  is now skipped at import as `bad_export` instead of being read as a skill without steps.
+- **`nxdb body fork` (NXDB-87):** the options of the command are checked against the shared table, so a mistyped
+  option is a usage error instead of being ignored.
+- **Word forms in the notebook (NXDB-97):** a form of a word is never counted as rarer than the word itself, and a
+  label line still scores nothing.
+
+### Added
+- **`nxdb lineage evidence` (NXDB-73):** stores measured scores beside a model's lineage and shows them, reading the
+  lines that nexus-engine's `nexus-bench evidence` writes. Only results from the same benchmark and settings are
+  compared ([features/lineage.md](features/lineage.md)).
+- **`skill_resume` (NXDB-70):** an interrupted skill run goes on at the right step after a restart, and an action
+  that cannot be undone is never repeated ([features/body-skills.md](features/body-skills.md)).
+- **Signed gap reports and the gap board (NXDB-68):** every report is signed by the machine that made it, and the
+  database server and the P2P-AI gateway answer alike on one shared test file ([features/body-gaps.md](features/body-gaps.md)).
+- **`nxdb body fork` (NXDB-87):** copies a body up to a chosen moment, works on a body whose history was trimmed,
+  takes the kept files along, and leaves nothing behind when it fails ([features/embodied-body.md](features/embodied-body.md)).
+- **One key is one voice (NXDB-102):** pack scores count voters, not messages, and the answer carries `reporters` and
+  `more_versions` ([features/embodied-network.md](features/embodied-network.md)).
+- **Word forms (NXDB-97):** search and notebook answers follow every form of a word both ways. With two of four
+  question words in another form the right passage comes first for 697 of 900 test questions (389 before); plain
+  questions stay within 6 of 900 ([research/nxdb97-notebook-inflections.md](research/nxdb97-notebook-inflections.md)).
+- **The needs list (NXDB-93) and peer labels (NXDB-99):** a body names the features its reader must know, and a label
+  that came from another machine's pack is never published as this body's own.
+- Fourteen pages that the index did not link, and new pages for the measurements and bench scripts of NXDB-77,
+  NXDB-82 and NXDB-97.
+
+### Changed
+- **Votes:** the version order of the entry above this one is kept (a pre-release is older than its release), and the
+  score still counts voters, not messages. The two changes met in one file, and only one order is left in the code.
+- **Roadmap honesty (asked for through the coordinator by the project-sites thread, checked 2026-12-26):** sixteen
+  rows marked done are relabelled **library, nothing calls it yet** after searching for callers in this crate and in
+  nexus-engine (NXDB-4, 11, 12..17, 22, 23, 24, 28, 30, 33, 62, 63, 9d, 9e, 9h). Nothing was deleted, and the plan now
+  says what each status word means. Three rows were corrected: NXDB-9b..d is open again, because nexus-engine does not
+  mount `/v1/nexus/nxdb/guards`; NXDB-8's proof is arithmetic over made-up confidences, not a model evaluation; and
+  NXDB-21 stores four theorem lines, not the Mathlib corpus.
+- **README.md:** it still said "20 unit tests" and listed five commands. It now names the 48 command groups, the real
+  test commands and 831 tests, and says which rows are libraries.
 
 ## 2026-12-22 — NXDB-49 is measured on the PC in full
 
@@ -625,6 +710,7 @@ Documentation only. No code, `LICENSE` or `NOTICE` file changed.
 
 ### Removed
 - The hand-written project lists on the home page, the credits page and in the footer.
+
 ## 2026-12-22 — Plan: what the newer capabilities open up for NXDB (NXDB-67..96)
 
 ### Added
@@ -1175,6 +1261,7 @@ Documentation only. No code, `LICENSE` or `NOTICE` file changed.
   manifest does not fit). Trimmed turn store 112 KB -> 18 KB (embodb 20 KB), bschema 168 -> 75 KB, vocal 136 -> 42
   KB, voice 118 -> 24 KB; every answer still equal to embodb, reads level. Readers older than this change refuse
   compact checkpoints: upgrade readers first.
+
 ## 2026-12-19 — NXDB-50 audit note
 ### Changed
 - Plan row NXDB-50 re-closed with audit notes: all 12 DBRT-NX-1 families bit-identical from NXDB folders and MoE
@@ -1203,6 +1290,7 @@ Documentation only. No code, `LICENSE` or `NOTICE` file changed.
 - MCP store name `voice` with embodb's `vox_check` (41 store tools); its error codes on the allow-list.
 - `crates/nxdb/tests/body_voice.rs` (embodb's 8 voice tests); stores bench section `voice`; research/nxdb58-voice.md
   and research/data/nxdb58/voice.json; feature page body-voice.md; plan row 58.7 built.
+
 ## 2026-12-19 — serve.rs: stream the `/meta` partition hash
 
 ### Changed
@@ -1257,6 +1345,7 @@ Documentation only. No code, `LICENSE` or `NOTICE` file changed.
 
 ### Changed
 - `body_preferences::f64_bits` is `pub(crate)` (shared by `body_vocal` and `body_schema`).
+
 ## 2026-12-19 — NXDB-52 / NXDB-53 audit notes, site learning into NXDB stores
 ### Added
 - `docs/research/nxdb53-sitelearn-sink.md` + `data/nxdb53/sink-bench.json`: nexus-sitelearn's new NXDB sink

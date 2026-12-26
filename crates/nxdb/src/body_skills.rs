@@ -15,8 +15,8 @@
 //          (UNTRUSTED). The library never acts on the computer; it hands out steps and checks results.
 // Outputs: skills, next steps, run outcomes, exports.
 // Security controls:
-//   - Privacy (CWE-359): text an agent types comes in as run arguments, lives only in the in-memory run (body.rs)
-//     and is never journaled; skills store `{param}` slots instead.
+//   - Privacy (CWE-359): text an agent types comes in as run arguments, lives only in the in-memory run
+//     (body_runs.rs) and is never journaled; skills store `{param}` slots instead.
 //   - Only proven routes become skills, and every step is checked against the expected screen before the next
 //     one is handed out.
 //   - Input validation on write and on every replay (CWE-20): name and parameter names 1..64 of
@@ -170,6 +170,10 @@ pub struct NextStep {
     pub text: Option<String>,
     /// Screen the agent should see after the action.
     pub expect: String,
+    /// The run was cut at this action, and the screen does not tell whether it was carried out (it looks the same
+    /// before and after): check for its effect before doing it again. Only in the answer of `Body::skill_resume`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub maybe_done: bool,
 }
 
 /// Outcome of reporting the screen after a step.
@@ -187,13 +191,17 @@ pub enum RunStatus {
         observed: String,
         replan: Option<Route>,
     },
+    /// Only from `Body::skill_resume`: the run was cut at an action that cannot be undone, and nobody knows whether it
+    /// was carried out. A person looks and, if needed, does it; the run then goes on from the screen after it.
+    AskPerson(NextStep),
 }
 
 /// An open run (memory only: it holds the typed text).
 #[derive(Debug)]
 pub(crate) struct Run {
-    pub(crate) name: String,
     pub(crate) skill: Skill,
+    /// SHA-256 of the skill's content, as in its export.
+    pub(crate) digest: String,
     pub(crate) index: usize,
     pub(crate) args: BTreeMap<String, String>,
 }
@@ -621,6 +629,7 @@ pub(crate) fn step_of(id: &str, run: &Run) -> NextStep {
         action: s.action.clone(),
         text: s.param.as_ref().and_then(|p| run.args.get(p).cloned()),
         expect: s.expect_to.clone(),
+        maybe_done: false,
     }
 }
 
