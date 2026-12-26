@@ -962,3 +962,40 @@ fn nxdb71_hard_executor_vectors() {
         "unknown_skill"
     );
 }
+
+/// Point 67: the way back from the text can have more than one step (pick from a list, then confirm). Then the compile does
+/// not stop, because a search that opened its results looks the same, but it names the text and the command warns.
+#[test]
+fn typing_that_comes_back_after_more_steps_is_named() {
+    let (t, mut b) = new_body("typing-far");
+    let ids: Vec<String> = ["Form", "List", "Picked", "Saved", "Found", "Hint"]
+        .iter()
+        .map(|n| b.observe_tree("crm", &screen(n, &["Go"])).unwrap().id)
+        .collect();
+    let (customer, search) = (act("type", "edit:Customer"), act("type", "edit:Search"));
+    for _ in 0..3 {
+        b.record(&ids[0], &customer, &ids[1], true).unwrap();
+        b.record(&ids[1], &act("click", "row:Ann"), &ids[2], true).unwrap();
+        b.record(&ids[2], &act("click", "button:OK"), &ids[0], true).unwrap();
+        b.record(&ids[0], &act("click", "button:Save"), &ids[3], true).unwrap();
+        // Text that nothing led back from is another way, not a part of this one.
+        b.record(&ids[0], &search, &ids[4], true).unwrap();
+    }
+    // A way back that did not work is none.
+    b.record(&ids[4], &act("click", "button:Back"), &ids[0], false).unwrap();
+    let c = b
+        .skill_compile_with("save", &ids[0], &ids[3], 3, None, nxdb::body_skills::Typing::Ask)
+        .unwrap();
+    assert_eq!(c.skill.steps.len(), 1);
+    let left = serde_json::to_value(&c).unwrap()["left_out"].take();
+    assert_eq!(left, json!([{"state": ids[0], "action": customer, "to": ids[1]}]));
+    drop(b);
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_nxdb"))
+        .args(["body", "skill", "compile", t.0.to_str().unwrap(), "cli"])
+        .args(["--from", &ids[0], "--goal", &ids[3]])
+        .output()
+        .unwrap();
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert!(o.status.success() && err.contains("does not type into \"edit:Customer\""), "{err}");
+    assert!(!err.contains("edit:Search"), "{err}");
+}

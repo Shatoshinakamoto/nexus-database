@@ -31,7 +31,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 /// Deepest accessibility tree accepted.
@@ -299,6 +299,17 @@ pub struct Route {
     pub steps: Vec<Step>,
     /// Product of the step reliabilities: the estimated chance the whole route works.
     pub probability: f64,
+}
+
+/// Text that was typed on a screen and opened another one, from which steps led back ([`Atlas::local_typing_detours`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypingDetour {
+    /// The `type` step.
+    pub action: Action,
+    /// The screen that it opened.
+    pub to: String,
+    /// One step led back from there; otherwise the way back has more steps.
+    pub straight_back: bool,
 }
 
 /// Counts for a status display.
@@ -1280,13 +1291,15 @@ impl Atlas {
         own.map(|e| (Action::from_key(&e.action), e.ok, e.fail)).collect()
     }
 
-    /// Texts that THIS machine typed on screen `from` with success and that opened another screen, from which a step of
-    /// this machine led straight back (a list of suggestions under a field): the action and that other screen, each action
-    /// once, in the order of [`Self::local_loops`]. A route passes over them in the same way, because it reaches its goal
-    /// without them.
+    /// Texts that THIS machine typed on screen `from` with success and that opened another screen, from which steps of
+    /// this machine led back (a list of suggestions under a field), each action once, in the order of
+    /// [`Self::local_loops`]. A route passes over them in the same way, because it reaches its goal without them. Text that
+    /// nothing led back from is not listed: it is another way, not a part of one that goes on from `from`.
     ///
-    /// Security: what only a peer has shown is not listed (EMB-15, CWE-345).
-    pub fn local_typing_detours(&self, from: &str) -> Vec<(Action, String)> {
+    /// Cost: one look at the edges of `from`; one walk over all edges when a text has no way back of a single step.
+    ///
+    /// Security: what only a peer has shown is not listed, neither the text nor the way back (EMB-15, CWE-345).
+    pub fn local_typing_detours(&self, from: &str) -> Vec<TypingDetour> {
         let Some(&f) = self.num.get(from) else {
             return Vec::new();
         };
@@ -1302,15 +1315,57 @@ impl Atlas {
         };
         let mut at: Vec<u32> = self.out[f as usize].iter().filter(own).copied().collect();
         at.sort_unstable();
-        let mut found: Vec<(Action, String)> = Vec::new();
+        let mut found: Vec<TypingDetour> = Vec::new();
+        // The screens that have a way back of any length: looked up once, and only when a text needs it.
+        let mut with_way_back: Option<HashSet<u32>> = None;
         for i in at {
             let (to, e) = (self.meta[i as usize].to, &self.edges[i as usize]);
             let action = Action::from_key(&e.action);
-            if action.kind == "type" && to != f && !found.iter().any(|(a, _)| *a == action) && back(to) {
-                found.push((action, e.to.clone()));
+            if action.kind != "type" || to == f {
+                continue;
+            }
+            let straight_back = back(to);
+            if !straight_back && !with_way_back.get_or_insert_with(|| self.local_ways_to(f)).contains(&to) {
+                continue;
+            }
+            let one = TypingDetour {
+                action,
+                to: e.to.clone(),
+                straight_back,
+            };
+            // The same field can open several screens: the one with the short way back says the most.
+            match found.iter_mut().find(|d| d.action == one.action) {
+                None => found.push(one),
+                Some(d) if one.straight_back && !d.straight_back => *d = one,
+                Some(_) => {}
             }
         }
         found
+    }
+
+    /// The screens from which steps of this machine that worked lead to screen `goal`, over any number of steps (`goal`
+    /// itself is one when such a way leads around to it). Every edge is looked at once, every screen is entered once, so
+    /// a circle ends.
+    fn local_ways_to(&self, goal: u32) -> HashSet<u32> {
+        let mut into: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (from, out) in self.out.iter().enumerate() {
+            for &i in out {
+                let e = &self.edges[i as usize];
+                // SECURITY: a peer's claim is no way back (EMB-15, CWE-345).
+                if !e.peer && e.ok > 0 {
+                    into.entry(self.meta[i as usize].to).or_default().push(from as u32);
+                }
+            }
+        }
+        let (mut seen, mut next) = (HashSet::new(), vec![goal]);
+        while let Some(at) = next.pop() {
+            for &from in into.get(&at).map_or(&[][..], |v| v) {
+                if seen.insert(from) {
+                    next.push(from);
+                }
+            }
+        }
+        seen
     }
 
     /// Success and failure counts of one edge that THIS machine measured: `(0, 0)` when the edge is unknown, and
@@ -1740,7 +1795,7 @@ impl Atlas {
     /// import chunk by chunk, each counted right before it is written.
     pub(crate) fn peer_counts(&self, states: &[PeerState], edges: &[PeerEdge]) -> PeerImport {
         let mut out = PeerImport::default();
-        let mut taken: std::collections::HashSet<(&str, &str)> = std::collections::HashSet::new();
+        let mut taken: HashSet<(&str, &str)> = HashSet::new();
         let mut labelled: std::collections::HashSet<&str> = std::collections::HashSet::new();
         for s in states {
             if !self.states.contains_key(&s.id) {

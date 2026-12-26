@@ -964,8 +964,31 @@ impl Default for ExportOptions {
     }
 }
 
+/// Whether every screen of `s` belongs to one of `apps`. A screen that the map does not know belongs to none.
+///
+/// Security: the pack then names no screen of an app that the person did not choose (CWE-200).
+fn stays_in(atlas: &crate::body_atlas::Atlas, s: &crate::body_skills::Skill, apps: &[String]) -> bool {
+    let chosen = |id: &str| atlas.app_of(id).is_some_and(|app| apps.iter().any(|a| a == app));
+    let mut steps = s.steps.iter();
+    chosen(&s.start_state) && chosen(&s.goal_state) && steps.all(|x| chosen(&x.expect_from) && chosen(&x.expect_to))
+}
+
+/// The skills of this machine for `apps` that [`export`] leaves out, by name: they touch a screen of an app that is not
+/// in `apps`. No import could use them without that screen.
+///
+/// # Errors
+/// Load errors.
+pub fn skills_left_out(body: &Body, apps: &[String]) -> Result<Vec<String>, String> {
+    let (lib, atlas) = (body.skills()?, body.atlas()?);
+    // By name, as the library lists them.
+    let mut own = lib.list(None);
+    own.retain(|s| apps.contains(&s.app) && !lib.is_peer(&s.name) && !stays_in(atlas, s, apps));
+    Ok(own.into_iter().map(|s| s.name).collect())
+}
+
 /// Builds and signs a pack (content v1: `atlas`, `skills`) for `apps` from what THIS body learned: peer-only
 /// states, peer edges and peer skills are left out, so nothing is re-published under this machine's key (EMB-15).
+/// A skill that touches a screen of another app stays here too ([`skills_left_out`]), as the step into it does.
 /// An app named twice counts once.
 /// `pq`: this machine's ML-DSA-65 key; `Some` writes envelope v2 (hybrid), `None` v1.
 ///
@@ -996,12 +1019,13 @@ pub fn export(
         segs.insert("atlas".into(), serde_json::to_string(&seg).map_err(|_| err("io"))?);
     }
     if opt.skills {
-        let lib = body.skills()?;
+        let (lib, atlas) = (body.skills()?, body.atlas()?);
         let mut out = SkillsSegment::default();
         for app in apps {
             for s in lib.list(Some(app)) {
-                // SECURITY: only skills compiled here; a peer's skill is never re-published under this key.
-                if lib.is_peer(&s.name) {
+                // SECURITY: only skills compiled here; a peer's skill is never re-published under this key. And none that
+                // names a screen of an app that was not chosen (CWE-200).
+                if lib.is_peer(&s.name) || !stays_in(atlas, &s, apps) {
                     continue;
                 }
                 out.skills.push(lib.export(&s.name)?);

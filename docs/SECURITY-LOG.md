@@ -33,12 +33,14 @@
     noted one. Every removal of a warm copy first checks the current file. Archives of another state of the store are listed, named by a
     forget, and never replaced.
   - The position of a skill run in the journal, with its time, is read again under the body's lock before a step is handed out, so two
-    servers cannot both hand out a step, for example one that cannot be undone, also when both stand at the same one.
+    servers cannot go on with one run side by side, also when both stand at the same step. A server that takes a run over with
+    `skill_resume` gets the step that the run waits at once more, but never one that sends, pays or deletes: a person is asked.
   - Only a person ends a step that sends, pays or deletes and that the screen does not show (`body skill step-done`, a command and no tool
     for agents). It names the step by its number, so the same command given twice does not pass over the next one.
   - A skill that would leave out typed text is not compiled until the person decides. A lesson whose text in the store cannot be
     corrected, and a key that may hide behind a damaged record of an engram table, are said, not passed over.
-  - A pack holds both ends of every step, a snapshot is not made of a store with parts elsewhere, and a list of checksums is
+  - A pack names no screen of an app that the person did not choose: neither a step nor a skill that goes there is in it (CWE-200). A
+    pack holds both ends of every step, a snapshot is not made of a store with parts elsewhere, and a list of checksums is
     not taken for the log of a code index.
   - Damage in the old history of a body stops neither its use nor the command that removes that history; a name whose origin
     lies behind the damage is not shared.

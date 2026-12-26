@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::body_atlas::{sha256_hex, Action, Atlas, Route};
+use crate::body_atlas::{sha256_hex, Action, Atlas, Route, TypingDetour};
 
 /// Kind tag of an exported skill (JSON); the same as nexus-embodb's, so exports move both ways.
 pub const EXPORT_KIND: &str = "nexus-embodb-skill-v1";
@@ -168,7 +168,7 @@ pub enum Typing {
     #[default]
     Ask,
     /// Put it into the skill, on its screen, in the order in which it was first recorded (a step that a pack brought
-    /// first keeps the place it got there); each gets a parameter. Text that opened another screen, from which a step led
+    /// first keeps the place it got there); each gets a parameter. Text that opened another screen, from which steps led
     /// back (a list of suggestions), cannot be put in: it is named in [`Compiled::left_out`].
     Include,
     /// Leave it out and name it in [`Compiled::left_out`].
@@ -264,18 +264,21 @@ pub(crate) struct Run {
 /// was, with their counts ([`Atlas::local_loops`]), and the texts that opened another screen for a moment
 /// ([`Atlas::local_typing_detours`]). An action that is `own`, or that stayed on the screen at another time, is not named twice.
 #[allow(clippy::type_complexity)]
-fn beside(atlas: &Atlas, from: &str, own: &Action) -> (Vec<(Action, u64, u64)>, Vec<(Action, String)>) {
+fn beside(atlas: &Atlas, from: &str, own: &Action) -> (Vec<(Action, u64, u64)>, Vec<TypingDetour>) {
     let mut loops = atlas.local_loops(from);
     loops.retain(|(a, ..)| a != own);
     let mut detours = atlas.local_typing_detours(from);
-    detours.retain(|(a, _)| a != own && !loops.iter().any(|(l, ..)| l == a));
+    detours.retain(|d| d.action != *own && !loops.iter().any(|(l, ..)| *l == d.action));
     (loops, detours)
 }
 
 /// Whether text was typed on screen `from` that a route with the step `own` there does not hold: [`Typing::Ask`] refuses then.
+///
+/// Text with a longer way back than one step does not count here: a search that opened its results, from which the agent
+/// came back later, looks the same, and nearly every screen has such a field. The compile names it instead.
 pub(crate) fn text_beside(atlas: &Atlas, from: &str, own: &Action) -> bool {
     let (loops, detours) = beside(atlas, from, own);
-    !detours.is_empty() || loops.iter().any(|(a, ..)| a.kind == "type")
+    detours.iter().any(|d| d.straight_back) || loops.iter().any(|(a, ..)| a.kind == "type")
 }
 
 /// Skill and parameter names: 1..64 of `A-Z a-z 0-9 . _ -`.
@@ -473,8 +476,8 @@ impl Skills {
     ///
     /// Also answers the steps that worked on the route's screens, changed none of them and are not in the skill (the goal
     /// screen's own are not asked for: the skill ends there), and typed text that opened a screen beside the route from
-    /// which one step led back. `typing` says what happens to typed text among them. A step with the same action as the
-    /// route's own one on that screen is that step, not another one.
+    /// which steps led back. `typing` says what happens to typed text among them; text with a way back of more than one
+    /// step is only named. A step with the same action as the route's own one on that screen is that step, not another one.
     ///
     /// # Security
     /// Only successes this machine measured itself count as proof ([`Atlas::local_edge_counts`]). An edge known
@@ -515,12 +518,12 @@ impl Skills {
                 return Err("typing_left_out".into());
             }
             let (loops, detours) = beside(atlas, &s.from, &s.action);
-            for (action, to) in detours {
+            for d in detours {
                 if left_out.len() < MAX_STEPS {
                     left_out.push(LeftOut {
                         state: s.from.clone(),
-                        action,
-                        to: Some(to),
+                        action: d.action,
+                        to: Some(d.to),
                     });
                 }
             }
