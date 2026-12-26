@@ -398,14 +398,16 @@ fn rank_words(text: &str) -> Vec<String> {
     out
 }
 
-/// Weight applied to an inflected word match (when the exact query word is absent) in BM25 ranking (NXDB-97).
-/// Strictly below 1.0 / (k1 + 1) (= 0.4545) so no number of inflected hits can outscore an exact match.
-const VARIANT_FACTOR: f64 = 0.3;
+/// What another form of a question word (`loading` for `loader`) counts in a passage without the word itself, next to a
+/// hit on the word (NXDB-97, measured in docs/research/nxdb97-notebook-inflections.md).
+const FORM_WEIGHT: f64 = 0.6;
+/// The most that forms of one word can count, however often they stand in the passage: always less than ONE hit on the
+/// word itself in a passage of the same length.
+const FORM_CAP: f64 = 0.95;
 
 /// BM25 ranking of candidate passages for a query (k1 1.2, b 0.75; catdb's settings; catdb NTI-114: words on a
-/// Markdown heading line count 3 times; NXDB-91 / catdb NTI-148: words are [`rank_words`]; NXDB-97: common
-/// English inflections from `store_variants::inflections` fallback when exact word is absent). Ties keep candidate
-/// order.
+/// Markdown heading line count 3 times; NXDB-91 / catdb NTI-148: words are [`rank_words`]; NXDB-97: in a passage without
+/// a question word, another form of the word counts instead, for less). Ties keep candidate order.
 fn bm25_top(cands: &[Candidate], query: &str, k: usize) -> Vec<usize> {
     let tfs: Vec<HashMap<String, usize>> = cands
         .iter()
@@ -432,38 +434,38 @@ fn bm25_top(cands: &[Candidate], query: &str, k: usize) -> Vec<usize> {
     }
     let q_words: Vec<String> = rank_words(query);
     let q_set: HashSet<&str> = q_words.iter().map(String::as_str).collect();
-    let q: Vec<(String, Vec<String>)> = q_words
+    // The rarer a word is among the passages, the more it counts.
+    let rarity = |held: usize| (1.0 + (n - held as f64 + 0.5) / (held as f64 + 0.5)).ln();
+    // Each question word with what a hit on it is worth, and its other forms that a passage really holds (the rest can
+    // score nothing) with theirs. A form is never worth more than the word: one that a single passage happens to use
+    // would otherwise count as a rare word.
+    type Asked = (String, f64, Vec<(String, f64)>);
+    let q: Vec<Asked> = q_words
         .iter()
         .map(|w| {
+            let exact = rarity(df.get(w.as_str()).copied().unwrap_or(0));
             let forms = crate::store::variants::inflections(w)
                 .into_iter()
                 .filter(|f| !q_set.contains(f.as_str()))
+                .filter_map(|f| df.get(f.as_str()).map(|&held| (f.clone(), rarity(held).min(exact))))
                 .collect();
-            (w.clone(), forms)
+            (w.clone(), exact, forms)
         })
         .collect();
-    let score_term = |w: &str, tf: &HashMap<String, usize>, len: f64| -> Option<f64> {
-        let f = *tf.get(w)? as f64;
-        let c = *df.get(w)? as f64;
-        let idf = (1.0 + (n - c + 0.5) / (c + 0.5)).ln();
-        Some(idf * f * 2.2 / (f + 1.2 * (0.25 + 0.75 * len / avg.max(1.0))))
-    };
     let mut scored: Vec<(f64, usize)> = tfs
         .iter()
         .enumerate()
         .map(|(i, tf)| {
+            let hits = |f: usize| f as f64 * 2.2 / (f as f64 + 1.2 * (0.25 + 0.75 * lens[i] / avg.max(1.0)));
+            let form_hits = |f: usize| (FORM_WEIGHT * hits(f)).min(FORM_CAP * hits(1));
             let s: f64 = q
                 .iter()
-                .filter_map(|(w, forms)| {
-                    if let Some(exact) = score_term(w, tf, lens[i]) {
-                        Some(exact)
-                    } else {
-                        forms
-                            .iter()
-                            .filter_map(|v| score_term(v, tf, lens[i]))
-                            .reduce(f64::max)
-                            .map(|best_var| best_var * VARIANT_FACTOR)
-                    }
+                .filter_map(|(w, exact, forms)| match tf.get(w) {
+                    Some(&f) => Some(exact * hits(f)),
+                    None => forms
+                        .iter()
+                        .filter_map(|(v, worth)| tf.get(v).map(|&f| worth * form_hits(f)))
+                        .reduce(f64::max),
                 })
                 .sum();
             (s, i)
@@ -688,8 +690,7 @@ pub fn window(text: &str, query: &str, max: usize) -> String {
     }
     // One score per segment, computed once. A question word counts more the fewer body segments hold it (a word in
     // one sentence points at that sentence; a word in every sentence points nowhere), and double when it has a
-    // digit. Exact word matches count 3x inflected fallback matches so exact phrasing always wins. Label lines
-    // score nothing.
+    // digit. The word itself counts three times as much as another form of it. Label lines score nothing.
     let labels = label_len(text);
     let q: BTreeSet<String> = rank_words(query).into_iter().collect();
     let q_forms: Vec<(String, Vec<String>)> = q
@@ -1350,13 +1351,26 @@ mod tests {
         let top = bm25_top(&cands, "How large is one file the importer reads?", 2);
         assert_eq!(top, vec![1]);
 
-        // Exact match always beats repeated inflections / false stems ("folder" exact vs "fold" repeated).
-        let exact_vs_var = vec![
-            cand(1, "wrong.md", "A fold fold fold fold of the body journal."),
-            cand(2, "exact.md", "One folder in the layout holds snapshots."),
-        ];
-        let ranked = bm25_top(&exact_vs_var, "Where does one folder hold snapshots?", 2);
-        assert_eq!(ranked[0], 1);
+        // However often a passage repeats another form, the passage of the same length with the word itself wins once.
+        for (word, form) in [
+            ("folder", "fold"),
+            ("loading", "loader"),
+            ("maps", "mapping"),
+            ("copied", "copies"),
+        ] {
+            for times in [1, 2, 5, 40] {
+                let cands = vec![
+                    cand(1, "wrong.md", &format!("{} end", format!("{form} ").repeat(times))),
+                    cand(2, "exact.md", &format!("{word} {}end", "neutral ".repeat(times - 1))),
+                    cand(3, "none.md", &"neutral ".repeat(times + 1)),
+                ];
+                assert_eq!(
+                    bm25_top(&cands, word, 3),
+                    vec![1, 0],
+                    "{word} against {times} times {form}"
+                );
+            }
+        }
 
         // Long window picks exact sentence first, inflected sentence over none.
         let filler = "Neutral padding words about unrelated things. ".repeat(35);

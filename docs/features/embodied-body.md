@@ -139,6 +139,18 @@ flowchart LR
   kept records unchanged into a new journal, so the hash chain continues from the new base's head. A writer can set
   `Body::set_history_keep(BYTES)`: each fold that leaves more than twice that much history cuts it back (off by
   default; older moments then answer `history_trimmed`).
+* **Copy at a moment** (NXDB-87, `body fork`, `Body::fork_at`): writes a new body that holds the records up to a moment,
+  for a rewound second agent, a what-if test or a bug report. The base state, the journal up to the last record of that
+  moment (byte for byte, so the hash chain is the same), the undo bytes of code edits still open at that moment and the
+  file journal's kept payloads (`saga-files/`) are copied; the checkpoint is written last. What was written is read back
+  and must end at the same record with the same head. It works on a trimmed body from its base on, and the two bodies then
+  go on independently. The new folder must be absent or empty, not a link and not inside the source; when anything
+  fails, everything the copy wrote is removed again.
+* **What a reader must know** (NXDB-93): a checkpoint that uses a feature older programs cannot read names it in the
+  attribute `body_needs`. A program without it answers `body_needs: this body uses <name>, ...` instead of calling the
+  body damaged. The list is taken from the bytes about to be written, so no writer can forget it, and it is renewed
+  with each checkpoint: between two checkpoints the journal can hold a newer record than the list says. Programs
+  from before 2026-12-23 do not read the attribute. One name so far: `peer_labels` (NXDB-99).
 * **Compact small checkpoints** (NXDB-58.33c): a checkpoint with under 1 MiB of segment data keeps a tight manifest
   reserve and puts its segments on 64-byte boundaries (partition attribute `segment_align`, covered by the root and
   checked by readers) instead of a 20 KiB header and 4 KiB per segment. A trimmed turn-taking store drops from 112 KB
@@ -231,13 +243,15 @@ nxdb body log ~/agent-body --from 2026-12-13T08:00:00Z --limit 50
 nxdb body fold ~/agent-body      # checkpoint now (also automatic every 20,000 records)
 nxdb body trim ~/agent-body      # new journal from now on; history before it is dropped
 nxdb body trim ~/agent-body --keep 65536   # keep about the last 64 KiB of history (NXDB-58.33b)
+nxdb body fork ~/agent-body ~/agent-before --at 2026-12-13T09:00:00Z   # a second body as it was then (NXDB-87)
 
 nxdb db commit ~/db --add agent=bodies/agent             # a body as a catalog member (kind embodied)
 ```
 
 From Rust: `nxdb::body::Body::{create, open, open_rw, history_at, verify, records}`, then `observe_tree`,
 `observe_pixels`, `record`, `label`, `task_add`, `task_dep`, `task_start`, `task_finish`, `task_recover`,
-`skill_compile`, `skill_import`, `skill_forget`, `skill_suggest`, `skill_begin`, `skill_observe`, `skill_abort`,
+`skill_compile`, `skill_import`, `skill_forget`, `skill_suggest`, `skill_begin`, `skill_observe`, `skill_resume`,
+`skill_abort`, `fork_at`,
 `competence_record`, `competence_assess`, `competence_report`, `competence_seed_from_atlas`, `fold`, `trim`, and the
 read-only `atlas()` / `ledger()` / `skills()` / `competence()` views.
 
@@ -287,7 +301,10 @@ see [body-pack.md](body-pack.md)); `std::fs::File::try_lock` (Rust 1.89, the cra
 * **Picture radius** is a runtime setting (`set_radius`, default 6), never journaled; a replay does not depend on it.
 * **Lease tokens on the command line** (`task finish --token`) are visible to other processes of the same user while
   the command runs; the token only finishes one step, and the MCP tools (58.4) will take it in the request body.
-* Time travel stops at the last `trim`.
+* Time travel stops at the last `trim`, and so does `body fork` (`history_trimmed`).
+* **A copy of a body holds what the body holds**: task texts, file bytes for undo, and the payloads of the file journal.
+  Look at it before you hand it to someone; there is no option that leaves parts out. Undoing the same file step in both
+  bodies does not work: the second one finds another file than it wrote and refuses.
 
 * **Accessibility counts need a newer reader (NXDB-58.W7)**: a body that has recorded a tree sighting with this
   code carries `a11y` in that record and in the state; `nxdb` builds from before 2026-12-22 refuse the unknown field
@@ -308,6 +325,8 @@ see [body-pack.md](body-pack.md)); `std::fs::File::try_lock` (Rust 1.89, the cra
 | `body_poisoned: open it again` | a journal write or sync failed (disk full, I/O error) | Fix the drive, open the body again (the last good record stands) |
 | `journal_full: run nxdb body trim` | the journal reached 4 GiB | `nxdb body trim` (drops history before now) |
 | `history_trimmed` | the moment is before the last trim | Use a later moment |
+| `fork_inside_source` | the new folder of `body fork` lies inside the body | Choose a folder outside it |
+| `body_needs: this body uses <name>, ...` | a newer nxdb wrote it | Open it with a newer nxdb; the body is not damaged |
 | `not_ready`, `bad_lease`, `cycle`, `cross_app`, `label_taken`, ... | a faculty rule refused the call (same codes as nexus-embodb) | See the call's documentation in `body.rs` |
 
 ## 8. Test evidence
@@ -324,7 +343,11 @@ see [body-pack.md](body-pack.md)); `std::fs::File::try_lock` (Rust 1.89, the cra
   `a11y_records_are_bounded`, `tests/body_faculties.rs::a11y_counts_per_screen_state` (ids unchanged by the flag,
   kept reachability, a fix shows, journal bytes of a repeat unchanged, reopen and fold keep the answer),
   `tests/mcp_body.rs` (`atlas_a11y`); `cargo test -p nxdb`: lib 502 passed, every suite green.
-* Skills (NXDB-58.5): `tests/body_skills.rs` (7) and `body::tests::older_checkpoints_still_open_and_the_next_fold_writes_the_current_format`;
+* Copy at a moment (NXDB-87, 2026-12-26): `body_fork::tests` (4) copy 12 random bodies (folded, trimmed, cut back) at
+  random moments, compare each copy with the time-travel view, verify its chain, let the copy go on and check that no
+  file of the source changed; others cover a damaged journal (nothing stays behind), a folder inside the source, a
+  link as the new folder and damaged undo bytes. Needs list (NXDB-93): `body::tests`.
+* Skills (NXDB-58.5): `tests/body_skills.rs` (15 since NXDB-70) and `body::tests::older_checkpoints_still_open_and_the_next_fold_writes_the_current_format`;
   bench J: [research/nxdb58-skills.md](../research/nxdb58-skills.md).
 * Competence (NXDB-58.10): `tests/body_competence.rs` (5); bench K:
   [research/nxdb58-competence.md](../research/nxdb58-competence.md).

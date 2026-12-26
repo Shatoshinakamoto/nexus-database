@@ -255,6 +255,7 @@ const COMMANDS: &[Command] = &[
     c("body saga rollback", 2, 2, "--limit="),
     c("body explain", 2, 2, "--app= --at="),
     c("body history", 1, 1, "--at="),
+    c("body fork", 2, 2, "--at="),
     c("body log", 1, 1, "--from= --to= --limit="),
     // Source code of a project.
     c("code index", 1, 1, "--index="),

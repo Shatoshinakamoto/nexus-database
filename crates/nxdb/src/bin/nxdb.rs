@@ -180,6 +180,7 @@ const USAGE: &str = "usage:
   nxdb body saga rollback <body-dir> <session> [--limit 1..200]
   nxdb body explain <body-dir> <task-id> [--app APP] [--at MOMENT]
   nxdb body history <body-dir> --at MOMENT
+  nxdb body fork <body-dir> <new-body-dir> --at MOMENT
   nxdb body log <body-dir> [--from MOMENT] [--to MOMENT] [--limit 1..100000]
   nxdb code index <root> [--index FILE]
   nxdb code outline <root> <path> [--index FILE]
@@ -473,7 +474,6 @@ fn wear_end(c: Option<WearCharge>, actual: u64) {
     }
 }
 
-/// Size of a file, 0 when unreadable.
 /// Reads a text file (or stdin for `-`) of at most `cap` bytes as UTF-8 (NXDB-35 teach).
 ///
 /// Security: at most cap + 1 bytes are read from the open handle (CWE-400); invalid UTF-8 is refused, not repaired,
@@ -2254,9 +2254,10 @@ fn cmd_body(args: &[String]) -> Result<(), (u8, String)> {
         "witness sign" | "witness attach" | "witness list" | "pack key" | "pack export" | "pack verify"
         | "pack import" => body_witness_pack_cmd(args, sub, d),
         _ => Err(usage(
-            "body needs init, status, verify, fold, trim, observe, record, label, plan, explain, history, log, \
+            "body needs init, status, verify, fold, trim, observe, record, a11y, label, plan, explain, history, fork, log, \
              task add|dep|next|start|finish|recover|list|checklist or \
-             skill list|compile|suggest|export|import|forget, competence assess|report|record|seed or \
+             skill list|compile|suggest|export|import|forget, gap list|note|reports|forget, \
+             competence assess|report|record|seed or \
              trail touch|end|recall|save|get|forget, wait observe|recommend, done register|list|check, \
              journal pending|status|approve|undo, vault put|list|forget, saga list|record|rollback, \
              pack key|export|verify|import, advert or witness sign|attach|list",
