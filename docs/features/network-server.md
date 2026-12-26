@@ -86,6 +86,13 @@ the version a pack was published for):
 | `GET /v1/packs/<sha256>/votes` | any | `{pack, ok_votes, fail_votes, reporters, score, versions: [[version, ok, fail]], more_versions}`. `reporters` = distinct voter keys. `score` = Wilson lower bound (z 1.96) over the KEYS: each is one voice, worth the share of its versions on which the pack worked. `versions` lists the 32 versions with the most weight (a key's voice is split evenly over its versions); `more_versions` counts the rest |
 | `GET /v1/pack-warnings?app=` | any | `{warnings: [{pack, apps, app_version, reporters, fail_share, worked_on}], min_reporters}`: the newest version where at least k distinct voters reported and half or more failed, while the pack had ok votes on another version |
 
+**Which asked skill a pack answered (NXDB-104).** A report that names one app, app version and intent of a pack goes
+to `/v1/packs/<sha256>/replays` (`serve_intents::sign`, `NxdbClient::replay_intent`); the asked gap rows with the
+packs that answer them are at `GET /v1/embodied/gaps/board?app=&intent=&status=open|closed`
+(`NxdbClient::gap_board`, needs `--embodied` as well as `--packs`). A pack's overall vote above says nothing about
+one of its skills, so the board goes by reports that name the intent. Full rules, bodies and refusals:
+[body-gaps.md](body-gaps.md) section 2.
+
 k comes from `--warn-k` (default 5, at least 3). Voter keys are never listed (counts only). "Newest" compares the numbers in
 a version as numbers (10.0 is newer than 9.0), and a version that goes on with `-` and a letter is older than the plain
 one (2.0-beta before 2.0). Versions are free text, so no rule is always right.

@@ -195,6 +195,7 @@ pub mod serve_consensus;
 pub mod serve_embodied;
 /// NXDB-68: the gap board: what agents cannot do yet, reported by machines in the P2P-AI gateway's format.
 pub mod serve_gaps;
+pub mod serve_intents;
 /// Audit 2026-12-19: per-tenant isolation and quotas for `nxdb serve` (tenants file of token digests).
 pub mod serve_tenants;
 pub mod serve_votes;

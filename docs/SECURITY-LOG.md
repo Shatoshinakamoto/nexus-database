@@ -1,5 +1,15 @@
 # Security log
 
+## 2026-12-26 — A pack cannot claim it closed a gap it has no signed skill for
+- **Type:** hardening (a new surface, built with its checks)
+- **CVE / CWE / advisory:** none. CWE-345 (insufficient verification of data authenticity), CWE-290 (spoofing), CWE-294 (replay), CWE-359 (privacy), CWE-770 (allocation without limits).
+- **Severity:** not scored; no CVE. The board is advice about where to look, never a permission: a node still imports only from publishers its owner listed and checks every replayed step against the live screen.
+- **Affected:** new `crates/nxdb/src/serve_intents.rs`, `crates/nxdb/src/body_pack.rs` (`skill_pairs`), `crates/nxdb/src/serve_packs.rs` (`PackSummary::pairs`), `crates/nxdb/src/serve.rs` (two routes), `crates/nxdb/src/serve_embodied.rs`.
+- **What changed:** the gap board of NXDB-104 was built with the gateway's rules and this server's signatures: a replay report is Ed25519-signed over a domain-separated message holding pack, app, version, intent, counts and time; it can only name a pair that the publisher signed inside the skill, inside the segment, inside the head's digest, for an app the head lists; the publisher's own key is refused; one entry is kept per key, pack, app, version and intent, a newer report replaces the older one and an equal or older one is refused; a voter at its limit of 32 entries gives up its own oldest, never another voter's; a gap row needs k distinct reporters and an answer k distinct testers before the board calls it closed; and k keys reporting failure, not outnumbered, open the gap again.
+- **Why it is secure now:** every claim on the board is traceable to a signature the publisher or the tester made, and no count can be inflated by resending or by one key with many version labels (NIST IA-7, SI-10, SC-13; OWASP ASVS V5.1, V2.9). Counts only are shown, never a key (NIST AU-9 privacy, plan rule ENW-R3).
+- **Residual risk:** k keys held by one person can close a gap with a bad skill (Sybil); the people who asked then report it as failing and it opens again. Whoever holds a server token can make keys, so k is a cost, not a proof. Nothing is paid for a closed gap: crediting a publisher would need the project owner's decision and a record of the moment of closing, because the board is recomputed from the reports that are alive now.
+- **Verification:** `cargo clippy --locked -p nxdb --all-targets -- -D warnings` clean; `cargo test --locked -p nxdb --test embodied_network` 10 passed, with the new `the_gap_board_names_the_pack_that_closed_a_gap` over real sockets (publisher refused, unknown pair refused, open below k, closed at k with the moment named, one key one voice, three failures reopening it, another app version not counting, both filters refused).
+
 ## 2026-12-26 — Fitting the escalation policy on its own output is refused
 - **Type:** hardening (an unusual input that nothing checked)
 - **CVE / CWE / advisory:** none. CWE-1025 (comparison with the wrong thing), CWE-754 (unusual condition not checked).

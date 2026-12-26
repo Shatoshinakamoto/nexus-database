@@ -1120,6 +1120,9 @@ struct SkillRow {
 #[derive(Deserialize)]
 struct SkillShape {
     name: Option<String>,
+    /// The app the skill was learned in. A pack's head lists its apps; a skill that names another one is not the
+    /// publisher's to claim, so the pair reader below drops it (CWE-345).
+    app: Option<Value>,
     intent: Option<Value>,
     steps: Option<Vec<Option<StepShape>>>,
 }
@@ -1170,6 +1173,52 @@ pub fn skill_intents(segment: &str) -> Result<Vec<String>, String> {
     }
     Ok(out.into_iter().collect())
 }
+
+/// NXDB-104 (ENW-29): the (app, intent) pairs a pack really answers, sorted and without repeats.
+///
+/// # Parameters
+/// - `segment`: the `skills` segment's JSON text (call this after [`verify`], which checks that the text is the one
+///   the publisher signed).
+/// - `apps`: the apps of the pack's verified head.
+///
+/// # Returns
+/// Pairs `(app, intent)`, each from one skill whose `app` is one of `apps` and whose `intent` is on the menu
+/// [`crate::body_skills::SKILL_INTENTS`], at most [`MAX_PAIRS`]. A skill without an intent, or one that names an app
+/// the head does not list, is left out without an error, as the Go reader's `TaggedSkills` leaves it out: the pack
+/// is still valid, it simply claims less.
+///
+/// # Errors
+/// `bad_skills_segment` for a malformed segment, more than 4,096 skills, or an intent that is not a string
+/// (fail closed, CWE-20: a board never shows a word the menu does not hold).
+///
+/// # Security
+/// The gap board (NXDB-104) says that a pack answers a gap. Only what the publisher signed may say so: the tag sits
+/// inside the skill, inside the segment, inside the signed head's digest, and the app must be one the head lists, so
+/// neither a listing nor a replay report can make a pack claim a skill it does not carry (CWE-345, CWE-290).
+pub fn skill_pairs(segment: &str, apps: &[String]) -> Result<Vec<(String, String)>, String> {
+    let mut out = std::collections::BTreeSet::new();
+    for s in skills_of(segment)? {
+        let intent = match s.intent {
+            None => continue,
+            Some(Value::String(i)) if crate::body_skills::SKILL_INTENTS.contains(&i.as_str()) => i,
+            _ => return Err(err("bad_skills_segment")),
+        };
+        // An app that the head does not list is not this publisher's to speak for.
+        if let Some(Value::String(app)) = s.app {
+            if apps.contains(&app) {
+                out.insert((app, intent));
+                if out.len() >= MAX_PAIRS {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// Most (app, intent) pairs [`skill_pairs`] reports for one pack: 16 apps times the menu is far above what a real
+/// pack carries, and the list is stored in the commons summary, so it is bounded (CWE-400).
+pub const MAX_PAIRS: usize = 512;
 
 /// Names of the skills in a skills segment with a step whose target names an irreversible action (ENW-12). A
 /// segment that is not the expected shape, or has more than 4,096 skills or 512 steps in one skill, is an error

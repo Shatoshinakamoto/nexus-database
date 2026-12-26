@@ -288,6 +288,29 @@ impl Embodied {
     pub fn gaps(&self, kind: Option<&str>, app: Option<&str>, k: usize, now: i64) -> (u16, Value) {
         answer(locked(&self.gaps).list(kind, app, k, now))
     }
+
+    /// `GET /v1/embodied/gaps/board` (NXDB-104): the asked "cannot do yet" rows with the packs that answered them.
+    /// Counts and pack ids only; a row is here only when the gap board itself lists it, so its k-anonymity holds
+    /// (CWE-359).
+    pub fn gap_board(
+        &self,
+        root: &Path,
+        app: Option<&str>,
+        intent: Option<&str>,
+        status: Option<&str>,
+        k: usize,
+        now: i64,
+    ) -> (u16, Value) {
+        answer(crate::serve_intents::board(
+            root,
+            &locked(&self.gaps),
+            app,
+            intent,
+            status,
+            k,
+            now,
+        ))
+    }
 }
 
 fn answer(r: Answer) -> (u16, Value) {
