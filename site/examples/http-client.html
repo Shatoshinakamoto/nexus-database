@@ -329,8 +329,8 @@ MESSAGES = {
 <p>Start the server in the folder that holds <code>notes</code>. It prints nothing and runs until you press Ctrl+C.</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">export</span> NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
 nxdb serve notes</code></pre></div>
-<p>If it ends at once with <code>Address already in use</code>, another program has this port. Then add <code>--addr 127.0.0.1:8788</code> here
-and <code>--url http://127.0.0.1:8788</code> below.</p>
+<p>If it ends at once with <code>is not a store</code>, you are in another folder. If it says <code>Address already in use</code>, another program
+has this port. Then add <code>--addr 127.0.0.1:8788</code> here and <code>--url http://127.0.0.1:8788</code> below.</p>
 <p>Open a second window and ask. Both windows need the same token:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">export</span> NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
 python3 http_client.py <span class="hljs-string">&quot;How long do I bake the bread?&quot;</span></code></pre></div>
@@ -383,6 +383,10 @@ exit code 1.</p>
 <td><code>no full answer from 127.0.0.1 port 19202 in time</code></td>
 </tr>
 <tr>
+<td>Took the file <code>router.nxdbp</code> out of the store while the server ran</td>
+<td><code>the server is busy or cannot read its store (status 503)</code></td>
+</tr>
+<tr>
 <td>Asked a test server that sends 3 MB</td>
 <td><code>the answer is too large</code></td>
 </tr>
@@ -431,8 +435,8 @@ brought back text: the first sentence of each note. Read what you get.</li>
 <li>It cannot teach or forget. <code>nxdb serve</code> has no address for that.</li>
 <li>It does not try again by itself. The server allows 120 questions a minute with the main token and 600 with the reader
 token, and answers with status 429 above that.</li>
-<li>After <code>nxdb store teach</code> or <code>forget</code>, run <code>nxdb store compact notes</code> or start the server again, so that it answers from
-the new state.</li>
+<li>It keeps nothing. After <code>nxdb store teach</code> or <code>forget</code>, the next answer of the server comes from the new state, but an
+answer that you saved before does not change.</li>
 </ul>
 </div></aside>
 <h2 id="next">Next</h2>

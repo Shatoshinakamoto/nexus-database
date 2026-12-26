@@ -105,7 +105,8 @@ fs.<span class="hljs-title function_ invoke__">external</span>(&amp;<span class=
 <ul>
 <li><code>bad_path</code>: the path is absolute, has <code>..</code>, <code>:</code> or a link, leaves the root, or points into the body folder.</li>
 <li><code>no_parent</code>: create the parent folder first (<code>mkdir</code>).</li>
-<li><code>needs_approval</code>: the step is waiting in <code>pending</code>; the person must approve it, then call again with its id.</li>
+<li><code>needs_approval</code>: the step is waiting in <code>pending</code>; the person must approve it (<code>nxdb body journal approve</code>, also while the
+agent's MCP server runs), then call again with its id.</li>
 <li><code>approval_mismatch</code>: the id is for another saga or intent, not approved, or already used.</li>
 <li><code>journal_full</code> / <code>too_many_steps</code>: undo or finish old sagas, then run <code>body_saga::files_gc</code>.</li>
 <li>Undo stopped (<code>stopped_at</code>): the file changed after the step; look at it, then undo the remaining steps by hand or leave them.</li>

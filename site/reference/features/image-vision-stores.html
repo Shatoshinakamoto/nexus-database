@@ -54,7 +54,8 @@ runs a model.</p>
 <ul>
 <li><code>safetensors</code>: <code>import</code> validates the header, streams the file into ONE partition (<code>source/header</code> + one <code>t/&lt;name&gt;</code>
 extent per tensor) while hashing; <code>StPartition</code> reads one tensor with chunk verification, or <code>export</code>s the exact
-source file and compares SHA-256 with the one recorded.</li>
+source file and compares SHA-256 with the one recorded. <code>nxdb convert export | tensor</code> read these partitions too; a
+partition made by <code>nxdb convert import</code> has another layout and is refused with a message that says so.</li>
 <li><code>imagegen</code>: <code>KeyedCache</code> (one-segment <code>cache</code> partitions named by a 64-hex key, byte caps, oldest-first eviction);
 <code>GenCache</code> keys latents / frames by SHA-256 of (kind, model, prompt, seed, step|frame) and stores provenance (the
 prompt only as a hash); <code>AdapterStore</code> / <code>AdapterTable::pick</code> choose an adapter by keyword weight (rarer words weigh

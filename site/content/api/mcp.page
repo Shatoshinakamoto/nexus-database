@@ -13,14 +13,13 @@ lab: nxdb-mcp-stdio
 :::plain What this page is
 An *agent* is a program in which a language model can use tools. The *Model Context Protocol*, MCP, is the agreed way to
 offer it tools. `nxdb mcp` is such an offer: the agent program starts it, asks "which tools do you have?" and then uses
-them, to search a store, keep a task list or look up what fixed an error. This page lists all of it. If you want to try
-it first, take the [tutorial](../tutorials/mcp-agent-memory.html).
+them, to search a store, keep a task list or look up what fixed an error. To try it first, take the
+[tutorial](../tutorials/mcp-agent-memory.html).
 :::
 
 ## Start it
 
-The server is started by the agent program, not by you. Most of them read a JSON file with an entry like this. Use full
-paths:
+The agent program starts the server, not you. Most of them read a JSON file with an entry like this. Use full paths:
 
 ```json title="entry for the agent program"
 {
@@ -33,8 +32,8 @@ paths:
 }
 ```
 
-It reads messages from standard input and answers on standard output, one message on each line. It opens no network
-port. It ends when its input ends. The same by hand, with messages from a file:
+It reads messages from standard input and answers on standard output, one on each line. It opens no network port. It
+ends when its input ends. The same by hand, with messages from a file:
 
 ```sh
 nxdb mcp --store notes=notes < talk.jsonl
@@ -61,9 +60,8 @@ path to one. Everything that writes is off until you give a switch.
 | with `--body` and `--allow-write` | Replace one function and undo that |
 | `--stores`, `--vault-key-dir`, `--journal-root`, `--doctwin-root` | More parts of the memory. Each needs `--body` |
 
-A writing tool that is off is not in the list, and calling it answers `unknown_tool`. `--allow-write` and
-`--allow-store-write` are two switches on purpose: the first is for the agent's memory, lessons and files, the second for
-your stores.
+A writing tool that is off is not in the list, and calling it answers `unknown_tool`. `--allow-write` is for the agent's
+memory, lessons and files, `--allow-store-write` for your stores.
 
 ## All start options
 
@@ -72,26 +70,27 @@ your stores.
 | `--store NAME=DIR` | up to 64 times; the name has 1 to 32 of `a-z 0-9 _ -` | no store | Opens a store under this name |
 | `--allow-store-write` | | off | Switches on the four writing store tools |
 | `--max-writes N` | 1 to 100000 | 1000 | Most changes to stores until the server is started again. Needs `--allow-store-write` |
-| `--partitions DIR` | a folder | none | Partition files in this folder can be listed and checked |
+| `--partitions DIR` | a folder | none | Shows what is in a partition file of this folder, and checks it |
 | `--trust HEX` | 64 characters, may be repeated | none | A public key whose signatures count for `nxdb_partition_verify` |
 | `--trust-file FILE` | a file with such keys | none | The same, from a file |
-| `--guards FILE` | a [guards file](doc:docs/files/guards-json.md) | the two built-in rules | Rules that `nxdb_guards_list` shows. The server lists them and checks no question against them |
+| `--guards FILE` | a [guards file](doc:docs/files/guards-json.md) | the two built-in rules | Rules that `nxdb_guards_list` shows. The server checks no question against them |
 | `--sketch-ram-mb N` | 0 to 1048576 | 1024 | Most memory for the word index of one store, in MiB (one MiB is about a million bytes) |
 | `--cache-mb N` | 0 to 1048576 | 0, off | Keeps checked partition files of each store in memory for the next question |
 | `--sliced MODE` | `auto`, `off`, `ram`, `disk`, `one-shot` | `auto` | How a sliced word index is read, if the store has one |
+| `--count-uses` | | off | Counts which files the answers used, for the [storage tiers](../tutorials/storage-tier-plan.html). Writes one small file into each store that has tiers |
 | `--lessons DIR` | a store folder | off | Switches on the lesson tools for this store |
 | `--body DIR` | a folder made with `nxdb body init` | off | Switches on the memory tools |
 | `--allow-write` | | off | Switches on writing for memory, lessons, code, journal and documents |
 | `--code-root DIR` | a folder with source code | off | Switches on the code tools |
-| `--code-index FILE` | a file from `nxdb code index` | the code is read at the start | Needs `--code-root` |
+| `--code-index FILE` | the file for the index | the index is kept in memory | Keeps the index of the code in this file, made if missing. Name a file that holds nothing else. Needs `--code-root` |
 | `--stores LIST` | names with commas between them, or `all` | none | More parts of the memory, see below. Needs `--body` |
-| `--vault-key-dir DIR` | a folder for the key | off | Lists names of stored form values, never the values. If the body holds stored values and the folder has no key, the server does not start. Without stored values a key is made there. Needs `--body` |
+| `--vault-key-dir DIR` | a folder for the key | off | Lists names of stored form values, never the values. Without stored values a key is made there; with some, a missing key stops the start. Needs `--body` |
 | `--journal-root DIR` | a folder | off | File changes in this folder that can be undone, for files up to 16 MiB. Needs `--body` |
 | `--doctwin-root DIR` | a folder | off | Reads and changes single cells, keys or sections of documents in this folder. Needs `--body` |
 | `--pack-inbox DIR` | an existing folder | off | Switches on the method `nxdb/pack_import`. Needs `--body` and `--allow-write`. With `NEXUS_REQUIRE_PQ=1` in its environment the server refuses packs that carry only the older kind of signature |
 
-If a folder is missing or a value is not allowed, the server does not start and says why on the error channel. After you
-changed the start command, look at the list of tools once: it shows what is really switched on.
+If a folder is missing or a value is not allowed, the server does not start and says why on the error channel. The list
+of tools shows what is really switched on.
 
 ## The messages
 
@@ -103,13 +102,13 @@ The messages are JSON-RPC 2.0: JSON objects with a method name and a number. The
 | `ping` | An empty result |
 | `tools/list` | All tools that are switched on, each with a description, the values it takes, and hints whether it only reads or can destroy something |
 | `tools/call` | The result of one tool |
-| `nxdb/pack_import` | Not a tool, and never listed for the model. The program around the agent uses it to hand over a [pack](../learn/sharing-between-agents.html) of skills and screens from another agent. Only with `--pack-inbox` |
+| `nxdb/pack_import` | Not a tool, and never listed for the model. The agent program uses it to hand over a [pack](../learn/sharing-between-agents.html) of skills and screens from another agent. Only with `--pack-inbox` |
 
-**Version.** The server knows one protocol version, `2025-06-18`, and answers with it also when a client asks for another
-one. The client then decides whether it goes on. We tried it with the official MCP library for Python, version 2.4.0.
+**Version.** The server knows one protocol version and answers with it also when a client asks for another one. The
+client then decides whether it goes on. We tried it with the official MCP library for Python, version 2.4.0.
 
-**Order.** `initialize` comes first by the rules of MCP. This server also answers without it, which is handy for tests.
-A message without `id` is a notice and gets no answer.
+**Order.** `initialize` comes first by the rules of MCP; this server also answers without it. A message without `id` is a
+notice and gets no answer.
 
 ## A full exchange
 
@@ -133,9 +132,8 @@ after it was built:
 {"id":4,"jsonrpc":"2.0","result":{"content":[{"text":"{\"error\":\"unknown_tool\"}","type":"text"}],"isError":true}}
 ```
 
-Every result comes twice: as text in `content`, for programs that show it to the model, and as JSON in
-`structuredContent`, for programs that work with it. The last call is refused because the server was started without
-`--allow-store-write`.
+Every result comes twice: as text in `content`, for the model, and as JSON in `structuredContent`, for programs. The
+last call is refused because `--allow-store-write` was not given.
 
 ## Tools for stores
 
@@ -146,12 +144,12 @@ These come with `--store`, `--partitions` and `--guards`:
 
 The values they take. `store` is always one of the names you gave. A `topic` is 1 to 6 words with `/` between them, like
 `home/kitchen/bread`; the words may hold letters, digits and `_`. Sizes of texts are in bytes: a plain letter is one
-byte, a letter with an accent is two.
+byte, a letter with an accent is two. Where it says *characters*, each letter counts as one.
 
 | Tool | Must have | May have |
 |---|---|---|
 | `nxdb_store_list`, `nxdb_guards_list` | nothing | |
-| `nxdb_store_query` | `store`, `query` (up to 4,096 bytes) | `limit` 1 to 50, 10 without it; `k` 1 to 100 topics, 20 without it; `max_sketch` 1 to 1000 files, 64 without it; `read_topics` yes or no |
+| `nxdb_store_query` | `store`, `query` (up to 4,096 characters) | `limit` 1 to 50, 10 without it; `k` 1 to 100 topics, 20 without it; `max_sketch` 1 to 1000 files, 64 without it; `read_topics` yes or no |
 | `nxdb_store_stats` | `store` | |
 | `nxdb_passages` | `store` | `topic`; `limit` 1 to 200, 50 without it; `offset` 0 to 1000000 |
 | `nxdb_research_lookup` | `store`, `url` (up to 2,048) | |
@@ -163,31 +161,37 @@ byte, a letter with an accent is two.
 | `nxdb_partition_verify` | `file` | `signature_file`, which ends in `.sig`; then a key from `--trust` or `--trust-file` is needed |
 | `nxdb_bound` | `model`: `deepseek-v3` or `twil-8b`; `machine`: `low-end-laptop`, `desktop-5900x` or `gpu-24gb` | `bytes_per_param` 0.05 to 8; `hit` 0 to 1; `tokens_per_pass` 1 to 64 |
 
-`nxdb_store_query` finds words that stand next to each other in a text. It shows the first 200 characters of each text it
-found, also when the words stand further back. For a whole question, `lessons_context` in the next section is the better
-tool: it picks single sentences from several texts and names their sources.
+`nxdb_store_query` finds words that stand next to each other in a text. It shows up to 200 characters of each text: the
+beginning, or the part around the words, with `... ` in front. For a whole question, `lessons_context` below is the
+better tool: it picks single sentences from several texts and names their sources.
 
-When the answer to `nxdb_forget` has a list `text_may_remain_in`, an older copy of the text may still be in the places
-named there, such as an archive file.
+If another program changed a store, the next answer comes from the new state. If `partitions_unreadable` is not empty or
+not 0, files could not be read and something may be missing.
+
+`nxdb_import` keeps at most 1,024 parts of a document. `truncated` is `true` when the rest was left out.
+
+When the answer to `nxdb_forget` has a list `text_may_remain_in`, an older copy of the text may still be there, such as
+in an archive file.
 
 ## Tools for lessons
 
-These come with `--lessons`. What a lesson is, the guide [learning from failures](../learn/experience-memory.html) tells.
+These come with `--lessons`. The guide [learning from failures](../learn/experience-memory.html) explains them.
 
 ```gen mcp set=lessons
 ```
 
 | Tool | Must have | May have |
 |---|---|---|
-| `lesson_lookup` | `tool` (1 to 64 of letters, digits, `_ . : / -`), `error` (up to 16,384) | |
+| `lesson_lookup` | `tool` (1 to 64 of letters, digits, `_ . : / -`), `error` (up to 16,384 characters) | |
 | `lessons_list` | nothing | `tool`; `status`: `open`, `learned`, `verified`, `regressed` or `unresolved`; `limit` 1 to 100, 20 without it |
 | `lessons_context` | `prompt` (up to 65,536) | `budget` 64 to 8192 tokens, 1024 without it |
 | `lessons_digest` | nothing | `days` 1 to 365, 30 without it |
-| `lesson_record_failure` | `tool`, `error` | `context` (up to 4,096) |
+| `lesson_record_failure` | `tool`, `error` | `context` (up to 4,096 characters) |
 | `lesson_record_fix` | `signature` (32 characters, from the failure), `fix` (up to 4,096) | |
 | `lesson_verify` | `signature` | |
 
-Of an error message and of its `context`, a lesson keeps the first 2,048 bytes each.
+Of an error message and of its `context`, a lesson keeps the first 2,048 bytes each. A `fix` that is too long is refused,
+not cut.
 
 ## Tools for an agent's own memory
 
@@ -275,7 +279,8 @@ that the tool does not know is refused too, not skipped. The codes of the store 
 | `bad_topic`, `bad_text`, `bad_source`, `bad_title`, `bad_url`, `bad_ttl` | This value has the wrong form. The codes for a source and a web address also mean: `nxdb` saw a password, token or key in it |
 | `unknown_id` | No document with this number |
 | `id_taken`, `edit_refused` | The change could not be made, for example because its file lies in an archive |
-| `store_busy` | Another program is changing the store, or changed it since the server started. Try once more; if the code stays, start the server again |
+| `store_busy` | Another program is changing the store at this moment. Try again |
+| `store_unavailable` | The store changed and does not open any more. The server does not answer from the old state, which could show a forgotten text |
 | `write_budget_spent` | The number in `--max-writes` is used up |
 | `store_damaged` | The word index of the store does not match its hash |
 | `research_unavailable` | The list of read web pages cannot be opened |
@@ -297,25 +302,24 @@ The lesson tools have these codes of their own:
 | `lessons_unavailable` | The lessons cannot be read or written |
 
 The memory tools say what is wrong in the same way: `not_ready` for a task that is taken or waits, `proof_required`,
-`criteria_unmet`, `not_proven`, `irreversible_step`, `needs_approval` and more. `not_configured` means that this part
-was not switched on. `refused`, `internal` and `io` stand for a fault inside, whose details go to nobody. When
-`nxdb/pack_import` refuses a pack, the result is `{"error": ...}` with a code.
+`criteria_unmet`, `not_proven`, `irreversible_step`, `needs_approval` and more. `body_busy`: another program was writing
+in the memory folder for more than 5 seconds, so call again. `not_configured`: this part was not switched on. `refused`,
+`internal` and `io` stand for a fault inside, whose details go to nobody. When `nxdb/pack_import` refuses a pack, the
+result is `{"error": ...}` with a code.
 
 ## Sizes and limits
 
 ```gen consts names=PROTOCOL,MAX_LINE_BYTES,MAX_QUERY,MAX_SEGMENTS_LISTED file=crates/nxdb/src/mcp.rs
 ```
 
-- `nxdb_store_query` and `nxdb_passages` show the first 200 characters of each text.
-- A task taken with `task_start` is held for 30 minutes, or 1 second to 24 hours if the agent asks for it. On the command
-  line it is 10 minutes.
-- One message is answered after the other. A long check of a big file holds up the next question.
+- `nxdb_passages` shows the first 200 characters of each text.
+- A task taken with `task_start` is held for 30 minutes, or 1 second to 24 hours if the agent asks for it.
+- One message is answered after the other.
 
 ## The log
 
 Refused calls, changes to stores, and packs that were taken or refused are written as JSON lines to the error channel
-(*standard error*). A change that the store refuses leaves two lines. Many agent programs keep this channel in a file.
-The text that was taught is not in it:
+(*standard error*), one line for each. The text that was taught is not in it:
 
 ```json title="two log lines"
 {"code":"unknown_tool","event":"nxdb_mcp_tool_refused","tool":"nxdb_teach","ts_ms":1797955539633}
@@ -337,13 +341,11 @@ The text that was taught is not in it:
 - It cannot tell whether a taught text is true, or whether it was written to mislead a model. The tool descriptions say
   that texts are data and not instructions; whether a model keeps to that is up to the model.
 - It does not ask a person before a change. Many agent programs can do that before each use of a tool.
-- The store is read when the server starts. After a change from elsewhere, start it again. Do that also after the agent
-  has taught something that `lessons_context` should find.
-- While a server with `--body` and `--allow-write` runs, it alone can write in that folder. Commands that change the
-  same folder fail after a few seconds.
+- Only one program at a time can write in a memory folder. The server holds it only while a tool runs, so you can use
+  the `nxdb body` commands beside it.
 - It speaks over standard input and output only. For other computers there is [`nxdb serve`](http.html), which is not
   MCP.
-- It offers tools only. The other parts of MCP, *resources* and *prompts*, answer `method not found`.
+- It offers tools only. The other parts of MCP, *resources* and *prompts*, are missing.
 :::
 
 :::code Where this lives in the code

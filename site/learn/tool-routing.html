@@ -114,7 +114,9 @@ shares no word with any tool above, so all ten were kept.</li>
 </tr>
 </tbody>
 </table></div>
-<p>A last limit of 64 tools applies in every mode. <code>--max-tools</code> changes it, and <code>--max-tools 0</code> turns it off.</p>
+<p>Tools with the same score as the last one that fits stay as well, so it can be more than 40 or 12.</p>
+<p>A last limit of 64 tools applies in every mode. <code>--max-tools</code> changes it, and <code>--max-tools 0</code> turns it off. When this
+limit leaves tools out, the answer says <code>&quot;capped&quot;: true</code> and <code>&quot;all_kept&quot;: false</code>, so your program can notice it.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -164,8 +166,8 @@ program that runs the tools.</li>
 <ul>
 <li><strong>It compares words, not meaning.</strong> With <code>lean</code>, &quot;Write to Anna that the train is late&quot; kept <code>calendar_add</code>,
 <code>train_times</code> and <code>shopping_add</code>. The tool that sends the email was missing. <code>recall</code> kept it.</li>
-<li><strong>With more than 64 tools the right one can be missing.</strong> If no word fits, you get the first 64 of your list. Put the
-important ones first, or use <code>--max-tools 0</code>.</li>
+<li><strong>With more than 64 tools the right one can be missing.</strong> If no word fits, you get the first 64 of your list, and
+<code>capped</code> is true in the answer. Put the important ones first, or use <code>--max-tools 0</code>.</li>
 <li>The table of actions and the word endings are English.</li>
 <li>With few tools there is little to gain: of the ten above, <code>recall</code> dropped only two.</li>
 <li>The made-up list was tidy. Real lists are vaguer, so expect less.</li>

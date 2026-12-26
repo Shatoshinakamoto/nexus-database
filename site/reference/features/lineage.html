@@ -66,7 +66,7 @@ byte-identical in every source. Generation log: <code>selftrain/log.jsonl</code>
 <h2 id="3-how-it-is-secure">3. How it is secure</h2>
 <p>Caps and wear are checked before writes (NIST SC-5, CWE-400); sources are opened with strict schema checks and verified
 chunk reads (SI-7, CWE-345); shared partitions are named by Merkle root and re-checked on open; kinship check (cosine
-at least 0.8, the engine's measured threshold) refuses unrelated parents; no paths in records (CWE-22, CWE-200); child
+at least 0.8, the engine's measured threshold) refuses unrelated parents, and parents that cannot be compared; no paths in records (CWE-22, CWE-200); child
 safety guard must be on and fails closed on missing scores (owner D10); teach examples must match the edit log by text
 hash; adapters are Ed25519-signed (IA-9) and the log is append-only (AU-10). No formal compliance is claimed.</p>
 <h2 id="4-how-to-use-it">4. How to use it</h2>
@@ -148,6 +148,8 @@ scan not run in this container; run <code>cargo audit</code> / <code>osv-scanner
 <ul>
 <li>A merge of two separate GGUF imports shares no partitions (the source SHA-256 is a partition attribute, so it is in
 every root): merge writes the full tensor bytes. Fix would be a format change (not done).</li>
+<li>The kinship check compares <code>attn_output.weight</code> and <code>ffn_down.weight</code> stored as F32, F16 or BF16. Compressed
+(quantised) files cannot be compared, so they are refused: combine the F16 or BF16 files and compress the result.</li>
 <li>Source models that are themselves composed cannot be sources yet (they need their own sources to open).</li>
 <li>TIES, widen, moe, Bundle, Bake, Carve not built (studied: <code>docs/research/nxdb49-build-from-existing.md</code>).</li>
 <li>Per-layer metadata arrays refuse a depth grow. A grown model is untrained at its seams: Heal before trusting it.</li>
@@ -159,7 +161,8 @@ after one round, rollback restores the earlier score), 48-2 (teach-journal examp
 49-1..3.</li>
 </ul>
 <h2 id="7-troubleshooting">7. Troubleshooting</h2>
-<p>&quot;unrelated to source 0&quot;: sources are not fine-tunes of one parent. &quot;storage cap&quot; / &quot;parameter cap&quot; / &quot;kept free&quot;:
+<p>&quot;unrelated to source 0&quot;: sources are not fine-tunes of one parent. &quot;cannot tell whether source N is related&quot;: no tensor
+could be compared, most often because the files are compressed; use the F16 or BF16 files. &quot;storage cap&quot; / &quot;parameter cap&quot; / &quot;kept free&quot;:
 raise the cap or free disk. &quot;wear budget&quot;: wait for the next UTC day or raise the rating. &quot;child-safety guard is not
 on&quot; or everything dropped by the guard: the scorer returned no scores (fail closed). &quot;chain is broken&quot;: the log was
 edited; restore it, nothing is appended meanwhile.</p>

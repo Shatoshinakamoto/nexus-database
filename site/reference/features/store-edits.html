@@ -322,7 +322,7 @@ threads when there are 32 or more; NXDB-38j <code>read_sketch_refs</code>), <cod
 </tr>
 <tr>
 <td>Edits without accountability (who removed what, when)</td>
-<td>each edit and compaction appends a log entry before its commit: UTC time, op, id, topic, partition, root, text SHA-256, word count, SHA-256 chain over the previous entry; a damaged last entry stops further edits; <code>store log</code> finds the first changed or removed entry</td>
+<td>each edit and compaction appends a log entry before its commit: UTC time, op, id, topic, partition, root, text SHA-256, word count, SHA-256 chain over the previous entry; a damaged last entry stops further edits; <code>store log</code> finds the first changed or removed entry, and it compares the log with the number of edits the store has had, so lines cut off the end and a deleted log show too (<code>missing_edits</code>, exit 1)</td>
 <td><code>store_edit.rs</code> <code>log_append</code>, <code>read_log</code></td>
 <td>NIST AU-2, AU-3, AU-9, AU-10</td>
 </tr>
@@ -427,8 +427,11 @@ up to about twice the net edits on disk (817 KB after 400 pages). Older measured
 <a href="../research/nxdb34-vs-catdb.html">research/nxdb34-vs-catdb.md</a>; with the v2 router
 (NXDB-36) the 200-document edit run opens in 0.048 s instead of 0.67 s and 402 edits compact in 0.57 s instead of
 1.7 s (<a href="../research/nxdb36-fast-open.html">research/nxdb36-fast-open.md</a>).</li>
-<li>Other open handles (another process, an MCP server) see edits only after they reopen the store; a stale
-handle refuses to edit.</li>
+<li><code>nxdb serve</code> and <code>nxdb mcp</code> look at the store's files before each answer and open the store again after an edit by
+another program (since 2026-12-22, <code>Store::refresh</code>). A Rust program that keeps a <code>Store</code> open has to call <code>refresh</code>
+itself; a stale handle refuses to edit.</li>
+<li>A store can be opened while another program edits it: the open reads the files again when they changed in between, three
+times at most, the last time under the edit lock.</li>
 <li>While edits are in force the sliced sketch is not rebuilt; edited and new partitions are tested with their own
 sketches (correct, a little more RAM); <code>compact</code> restores one sliced file.</li>
 <li>Windows: the folder sync after a rename is not available through std (NTFS journals the rename itself), so it
@@ -443,9 +446,10 @@ JSON read at open). A store that learns gigabytes should be rebuilt from its cor
 fail (<code>not listed by the router</code>) and a rewritten one is reported unreadable. Run <code>store compact</code> before opening
 a store edited by this version with an older binary.</li>
 <li>The log may hold an entry for an edit that crashed before its commit; <code>store log</code> counts these as
-<code>uncommitted</code> (a later entry repeats the generation). The log has no size cap while writing; reading it is
-capped at 1 GiB. A log can be deleted by anyone who can delete store files (detect that by keeping signed
-copies or shipping entries elsewhere: NIST AU-9 (2)).</li>
+<code>uncommitted</code> (a later entry uses the generation again). The log has no size cap while writing; reading it is
+capped at 1 GiB. A log that was deleted or cut shows as <code>missing_edits</code>, because the store counts its edits itself.
+Someone who can replace the store's own files as well can hide that: keep copies of the log elsewhere
+(NIST AU-9 (2)). Edits from before NXDB-35b have no entry and are reported in the same way.</li>
 <li>A store that only topic-routes (sketches over the RAM cap and no sliced file) still finds taught documents by
 topic, as before.</li>
 <li>NXDB-38g: edits written by this version carry <code>bytes</code>, <code>sketch_bytes</code> and <code>text_keys</code>, which an older binary

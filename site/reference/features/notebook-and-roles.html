@@ -65,7 +65,34 @@ question about &quot;section&quot; finds &quot;per-section&quot; and &quot;recor
 start. Now the shown part is built around the sentence that best matches the question and grows to its
 neighbours while they fit; see <a href="#which-part-of-a-long-passage-is-shown-nxdb-91">Which part of a long passage is shown</a>.</li>
 <li><code>notebook check</code> reads the model's answer, re-derives the shown passages (the caller cannot supply its own) and
-cites a sentence only when a shown passage holds at least 60 % of its claim words or an exact span.</li>
+cites a sentence only when a shown passage holds all its values and at least 60 % of its claim words that the question
+did not already contain. Values are numbers in digits with their sign, unit and currency, dates and clock times, names
+with a digit in them (<code>RTX3060</code>, <code>SHA-256</code>), <code>code</code> and &quot;quoted text&quot;.</li>
+<li>One rule decides: a value of the sentence must be equal to a value of the passage. Both texts are read in the same way,
+and nothing is searched inside a longer number or name. So &quot;8 bar&quot; and &quot;1 bar&quot; get no source from a passage that says
+&quot;1.8 bar&quot;, &quot;5&quot; none from &quot;-5&quot; or &quot;$5 million&quot;, &quot;2 inch&quot; none from &quot;1/2 inch&quot;, &quot;5 mg&quot; none from &quot;5 mg/kg&quot;, and
+<code>--allow-write</code> none from <code>--allow-writes</code>. What the amount is counted by belongs to it: &quot;5 mg per hour&quot; gets none from
+&quot;5 mg per day&quot;, &quot;500 mg every hour&quot; none from &quot;500 mg every 4 hours&quot;, and &quot;$100 per night&quot; none from &quot;$100 per week&quot;. When
+the number of the passage has no rate, the same sentence of the passage must name it (&quot;The daily dose is 4 g&quot;); a
+duration is no rate, so &quot;$30 per month&quot; gets none from &quot;$30 for 3 months&quot;. When in doubt the sentence stays without a
+source.</li>
+<li>Other spellings of the same value are equal: &quot;10ms&quot; and &quot;10 milliseconds&quot;, &quot;1,200&quot; and &quot;1200&quot;, &quot;30-second&quot; and
+&quot;30 Seconds&quot;, &quot;5 mg/day&quot; and &quot;5 mg per day&quot;, &quot;-20 °C&quot; and &quot;minus 20 °C&quot;, &quot;5 million&quot; and &quot;5,000,000&quot;, &quot;$5 million&quot; and
+&quot;5 million dollars&quot;, &quot;EUR 200&quot; and &quot;200 €&quot;, &quot;4x8 GB&quot; and &quot;4 modules of 8 GB&quot;, &quot;SHA-256&quot; and &quot;SHA256&quot;, &quot;v1.25&quot; and &quot;version
+1.25&quot;, &quot;20 m²&quot; and &quot;20 square metres&quot;, &quot;9:00 AM&quot;, &quot;09:00&quot; and &quot;9:00&quot;, &quot;5 p.m.&quot; and &quot;17:00&quot;, &quot;$20.00&quot; and &quot;$20&quot;, &quot;60 mph&quot; and
+&quot;60 miles per hour&quot;, &quot;3x&quot; and &quot;3 times&quot;. A number that the passage writes as an English word counts, too: &quot;3 pumps&quot; gets
+the source of &quot;three pumps&quot;. Two values with a slash are read apart (&quot;8GB/16GB&quot;, &quot;250 mg/5 ml&quot;, &quot;5 L/100 km&quot;). A bare number (&quot;64 of them&quot;) may stand for a number with a unit (&quot;64 MB&quot;), but not the other way round, and not
+when a word like &quot;million&quot; belongs to it.</li>
+<li>Dates are compared as dates: &quot;2026-12-22&quot;, &quot;22 December 2026&quot;, &quot;Dec. 22, 2026&quot;, &quot;22. Dezember 2026&quot; and &quot;22.12.2026&quot; are one
+day. With slashes a date counts only when it can be read in one way: &quot;12/22/2026&quot; can, &quot;12/05/2026&quot; cannot, so it
+matches only itself. The names of the months, with their short forms, and of the units of time are known in English,
+German, French and Spanish.</li>
+<li>The unit of the last number of a list or range is that of the others (&quot;200, 400 and 600 mg&quot;, &quot;EUR 5 to 10 million&quot;). A comma
+alone joins nothing: &quot;In group 2, 10 mg was given&quot; does not say 2 mg, and &quot;In 2024, 15 %&quot; does not say 2024 %.</li>
+<li>Each item of a list, each row of a table, each heading and each paragraph of the answer is a sentence of its own. The
+number of a list item is shown but not compared, when the list has more than one item.</li>
+<li>Only a sentence that says nothing but &quot;not in the sources&quot; counts as a refusal and is left out. A sentence that also
+claims something stays in the answer and is marked like any other.</li>
 <li><code>roles import</code> parses each role file (front matter + persona), flags suspicious phrases, and builds a new store
 (or teaches an existing one) with one topic per role.</li>
 <li><code>roles pick</code> scores from the router word table only: <code>search</code> = catdb's FTS5 BM25 with a 1/rank division vote;
@@ -112,8 +139,18 @@ limits: <a href="../research/nxdb91-notebook-retrieval.html">research/nxdb91-not
 </tr>
 <tr>
 <td>Changed partition bytes</td>
-<td>chunk + root checks; a failed read refuses the call</td>
+<td>chunk + root checks. An unreadable file refuses the call (<code>source_unreadable</code>) when it is in a picked topic or in a topic that holds a part of a picked document, or when a picked document was found nowhere. One in another topic is left out, counted in <code>partitions_unreadable</code> and named in the text of the answer; it may still hold another document of the same name</td>
 <td>NIST SI-7</td>
+</tr>
+<tr>
+<td>A number gets a source that says another number</td>
+<td>values are compared for equality, with sign, unit, currency and rate, never as a piece of a longer one; a quotation is compared also when it is open at one end</td>
+<td>OWASP LLM09</td>
+</tr>
+<tr>
+<td>An answer looks different from what was compared</td>
+<td>characters that nobody sees (zero width spaces, marks of the writing direction) are dropped from the answer; digits of all scripts are read as digits</td>
+<td>CWE-150, CWE-1007</td>
 </tr>
 <tr>
 <td>Persona prompt injection</td>
@@ -132,7 +169,7 @@ limits: <a href="../research/nxdb91-notebook-retrieval.html">research/nxdb91-not
 </tr>
 <tr>
 <td>A huge or odd passage makes choosing the shown part slow, or breaks it</td>
-<td>every sentence is scored once (linear cost), the result never passes 1,000 characters, and cuts happen only next to ASCII bytes, so multi-byte text cannot break a cut</td>
+<td>every sentence is scored once (linear cost), the result never passes 1,000 characters, and cuts happen only between characters, so multi-byte text cannot break a cut</td>
 <td>CWE-400, CWE-135</td>
 </tr>
 <tr>
@@ -176,6 +213,34 @@ forms: &quot;importer&quot; does not find &quot;import&quot; (1 of 88 measured q
 was written only for them, and no model was in the measurement.</li>
 <li>A citation is checked against the shown part, not the whole passage. A true sentence about a part that was not
 shown is marked &quot;not found in your sources&quot; (the safe side).</li>
+<li>Only values are compared exactly, not the words around them. When enough other words match, &quot;at most 5 bar&quot; can get the
+source of a passage that says &quot;at least 5 bar&quot;, &quot;&lt; 5 bar&quot; that of &quot;&gt; 5 bar&quot;, and &quot;nine bar&quot; (an answer with its number in
+words) that of &quot;8 bar&quot;. Read the source where such a word decides.</li>
+<li>A bare number is not compared with the word behind it: &quot;5 desks&quot; gets the source of &quot;3 desks and 5 chairs&quot; when enough other
+words match.</li>
+<li>Two values that changed places in one passage are not noticed: to &quot;8 cores and 16 threads&quot; the sentence &quot;16 cores and 8
+threads&quot; gets the source, and so does a sentence that takes a number from the wrong column of a table. Each value is
+there; only the words say what it belongs to.</li>
+<li>Amounts are not converted: &quot;1,000 m&quot; gets no source from &quot;1 km&quot;. The usual units are known in their common spellings
+(bytes and bits, time, length, area, weight, volume, amount of substance, force and torque, frequency, energy, power,
+voltage, current, resistance, capacitance, pressure, temperature, %, and the larger currencies; the list is <code>UNITS</code> in
+<code>src/notebook_spans.rs</code>). Another unit, or a longer spelling of one (&quot;megawatt hours&quot; for &quot;MWh&quot;), is an ordinary word.</li>
+<li>&quot;1,800&quot; and &quot;1.800&quot; are different numbers (a comma before three digits groups thousands, a point is a decimal sign). So
+&quot;1.500&quot; in a German text is 1.5 here, and &quot;1500&quot; gets no source from it. A space groups thousands only after one or two
+digits: &quot;2 500 mg&quot; is 2,500 mg, while &quot;300 000&quot; are two numbers.</li>
+<li>Numbers in words are read in the passage only, in English, and only when they are one word with at most one scale word
+(&quot;twenty-five&quot;, &quot;two hundred&quot;). &quot;Two hundred and fifty&quot;, &quot;two thirds&quot; and &quot;three and a half&quot; are not read as numbers.</li>
+<li>&quot;5 days&quot; gets no source from &quot;5 business days&quot;, because five business days are a week. &quot;Pounds&quot; are read as a weight and as
+money, whatever the passage means.</li>
+<li>True sentences that stay without a source because the value is written in a rare way: &quot;- 20 °C&quot; (a space after the minus
+sign), &quot;27 in&quot; for 27 inches, &quot;15m&quot; for 15 minutes, &quot;2h 30m&quot; for &quot;2 hours 30 minutes&quot;, <code>width = 80</code> for <code>width=80</code>, and source marks that the
+model writes itself (&quot;[1]&quot;, &quot;[Source 1]&quot;).</li>
+<li>Single quotes are not compared, because the same character is the apostrophe.</li>
+<li>A sentence that only repeats words of the question and holds no value gets no source: to &quot;Is the pump red?&quot; both &quot;The
+pump is red.&quot; and &quot;The pump is not red.&quot; are marked &quot;not found in your sources&quot;, because &quot;not&quot; is no claim word. Ask
+&quot;What colour is the pump?&quot; instead.</li>
+<li>Lines of an answer without a full stop, a list mark or an empty line between them are read as one sentence.</li>
+<li>NXDB is stricter than catdb here since 2026-12-22: equal values, and only a bare refusal is dropped.</li>
 <li>nexus-engine's runtime notebook route uses the earlier single-folder notebook (<code>notebook::quick</code>), not this
 ranking; this page describes <code>nxdb notebook prompt | check</code> and library callers of <code>prepare_ask</code>.</li>
 </ul>
@@ -186,6 +251,9 @@ commands come from different builds; run prompt again.</li>
 <li>The answer is in the document but the shown passages miss it: open the passage with <code>nxdb notebook passage ID</code>
 to see the whole text, and ask with the words the document uses (word forms are not matched).</li>
 <li><code>no_sources</code>: give at least one <code>--doc</code> or <code>--topic</code>.</li>
+<li><code>source_unreadable</code>: a file that probably holds a part of the picked sources is damaged or <a href="tiers.html">archived</a>. Check the
+files with <code>nxdb verify &lt;store&gt;/parts/FILE</code>, list archived ones with <code>nxdb store tiers &lt;store&gt; status</code>, or pick other
+sources.</li>
 <li><code>router_unreadable</code>: the word table failed its check; check the file with
 <code>nxdb verify &lt;store&gt;/router.nxdbp</code>, then rebuild the store from the corpus.</li>
 </ul>

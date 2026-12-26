@@ -190,7 +190,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>path</td>
 <td>none</td>
 <td>ledger file</td>
-<td>Before writing, charge the planned bytes to the drive that holds the output; after, settle to the bytes really written; an existing output is refused before charging</td>
+<td>Before writing, charge the planned bytes to the drive that holds the output; after, settle to the bytes really written; an existing output is refused before charging. The store commands that write in place (<code>store teach</code>, <code>forget</code>, <code>import</code>, <code>research-remember</code>, <code>compact</code>) charge the drive that holds the store</td>
 </tr>
 <tr>
 <td></td>
@@ -230,7 +230,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>float</td>
 <td>0.5625</td>
 <td>&gt; 0</td>
-<td>Stored bytes per parameter (presets only)</td>
+<td>Stored bytes per parameter, for the two presets. Refused with a model file (exit 2), which holds its own <code>bytes_per_param</code></td>
 </tr>
 <tr>
 <td></td>
@@ -238,7 +238,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>float</td>
 <td>uniform</td>
 <td>0..1</td>
-<td>Measured expert cache hit rate</td>
+<td>Measured expert cache hit rate. A model without experts does not use it; <code>notes</code> says so</td>
 </tr>
 <tr>
 <td></td>
@@ -502,7 +502,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>path, string</td>
 <td>required</td>
 <td></td>
-<td>Writes the segment's verified bytes to stdout</td>
+<td>Writes the segment's verified bytes to stdout. A reader that closes the pipe (<code>head</code>) ends it with exit 0. After a damaged chunk or a full disk it ends with exit 1 and says that the output so far is not the whole segment</td>
 </tr>
 <tr>
 <td></td>
@@ -630,7 +630,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>path, string</td>
 <td>required</td>
 <td>store from <code>store build</code>; question &lt;= 64 KiB, no NUL; <code>-</code> reads the question from stdin (NXDB-39: UTF-8, at most 64 KiB, else usage error exit 2, so a prompt never shows in the process list, CWE-214)</td>
-<td>NXDB-6, read-only: routes, reads a few partitions, ranks, compresses and fits a context into a token budget; prints <code>{path, span_words?, chunks[{source, shard, doc, partition_root, score, exact, tokens, compressed, text, cite?}], tokens, partitions_read, bytes_read, docs_scored, dropped_duplicates, dropped_budget, route_ms, compose_ms}</code>; <code>path</code> is <code>sketch</code>, <code>sketch+topics</code>, <code>span</code> (NXDB-38c: a document holds the question's rarest run of words, <code>span_words</code> long), <code>span+topics</code> (NXDB-39: a run found in one asking sentence of a chat message; its documents first, topics fill the rest) or <code>topics</code> (<a href="../features/composer.html">feature</a>)</td>
+<td>NXDB-6, read-only (one small file with <code>--count-uses</code>): routes, reads a few partitions, ranks, compresses and fits a context into a token budget; prints <code>{path, span_words?, chunks[{source, shard, doc, partition_root, score, exact, tokens, compressed, text, cite?}], tokens, partitions_read, bytes_read, docs_scored, dropped_duplicates, dropped_budget, route_ms, compose_ms}</code>; <code>path</code> is <code>sketch</code>, <code>sketch+topics</code>, <code>span</code> (NXDB-38c: a document holds the question's rarest run of words, <code>span_words</code> long), <code>span+topics</code> (NXDB-39: a run found in one asking sentence of a chat message; its documents first, topics fill the rest) or <code>topics</code> (<a href="../features/composer.html">feature</a>)</td>
 </tr>
 <tr>
 <td></td>
@@ -678,7 +678,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>switch</td>
 <td>off</td>
 <td></td>
-<td>Keep whole documents (default keeps the first sentence and sentences sharing a content word)</td>
+<td>Keep whole documents (default keeps the first sentence and sentences sharing a content word; <code>...</code> marks each place where text was left out)</td>
 </tr>
 <tr>
 <td></td>
@@ -753,12 +753,20 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>Sliced sketch use, as for <code>store query</code>. A single question defaults to <code>one-shot</code> (NXDB-36: rows read from disk, 46 ms per one-shot command on the bench store vs 65 ms with <code>auto</code>); a batch keeps <code>auto</code> so the rows load once</td>
 </tr>
 <tr>
+<td></td>
+<td><code>--count-uses</code></td>
+<td>switch</td>
+<td>off</td>
+<td></td>
+<td>Counts the partitions that the answer read for the <a href="../features/tiers.html">tiers</a> of the store: without it a partition that only this command reads looks unused and may be planned for the archive. Writes <code>tiers-uses.json</code> in the store folder, nothing for a store without tiers. A count that cannot be written is a warning, the answer stands</td>
+</tr>
+<tr>
 <td><code>compose-batch &lt;store-dir&gt; &lt;questions.jsonl&gt;</code></td>
 <td>folder, file</td>
 <td>paths</td>
 <td>required</td>
 <td>one <code>{&quot;id&quot;, &quot;question&quot;}</code> per line (unknown keys refused; id 1..128 of <code>[A-Za-z0-9._:-]</code>); 64 MiB / 100,000 lines / 64 KiB per line</td>
-<td>Same flags as <code>compose</code> (no <code>--render</code>); prints one JSON line per question: <code>{id, render, path, tokens, partitions_read, partitions_unreadable, bytes_read, sources, compose_ms}</code> or <code>{id, error}</code>. Used by the NXDB-8 evaluation</td>
+<td>Same flags as <code>compose</code> (no <code>--render</code>); prints one JSON line per question: <code>{id, render, path, tokens, partitions_read, partitions_unreadable, bytes_read, sources, compose_ms}</code> or <code>{id, error}</code>. When a question got an error, all lines are printed and the command ends with exit 1. A closed pipe ends the run with exit 0. Used by the NXDB-8 evaluation</td>
 </tr>
 <tr>
 <td><code>explain &lt;store-dir&gt; &lt;question&gt;</code></td>
@@ -766,7 +774,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>path, string</td>
 <td>required</td>
 <td>as for <code>compose</code> (<code>-</code> reads stdin)</td>
-<td>NXDB-40a, read-only: runs the composer with the same flags (no <code>--render</code> / <code>--chat</code>: usage error exit 2) and prints why the question got its context, sources and numbers only (no passage text): <code>{path, span_words, words, unknown_words, sketch{pairs, used, partitions}, runs[{words, share, partitions}], topics[{topic, p}], topic_gap{chosen, runner_up, gap, prior_gap, top_words[{word, push}]}?, passages[{n, source, cite?, score, exact, tokens}], tokens, partitions_read, partitions_unreadable, compose_ms}</code>; word pushes plus <code>prior_gap</code> add up to <code>gap</code> (<a href="../features/explain-and-history.html">feature</a>)</td>
+<td>NXDB-40a, read-only (one small file with <code>--count-uses</code>): runs the composer with the same flags (no <code>--render</code> / <code>--chat</code>: usage error exit 2) and prints why the question got its context, sources and numbers only (no passage text): <code>{path, span_words, words, unknown_words, sketch{pairs, used, partitions}, runs[{words, share, partitions}], topics[{topic, p}], topic_gap{chosen, runner_up, gap, prior_gap, top_words[{word, push}]}?, passages[{n, source, cite?, score, exact, tokens}], tokens, partitions_read, partitions_unreadable, compose_ms}</code>; word pushes plus <code>prior_gap</code> add up to <code>gap</code> (<a href="../features/explain-and-history.html">feature</a>)</td>
 </tr>
 <tr>
 <td><code>compose-bench</code></td>
@@ -798,7 +806,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>path</td>
 <td>required</td>
 <td>&lt;= 64 MiB of <code>nexus-runtime decide</code> output</td>
-<td>NXDB-7: fits one temperature per (model, kind) by NLL on the answered decisions (&gt;= 20 per kind) and adds or replaces it in the temperatures file (<a href="../features/escalation.html">feature</a>)</td>
+<td>NXDB-7: fits one temperature per (model, kind) by NLL on the answered decisions (&gt;= 20 per kind) and adds or replaces it in the temperatures file. Prints <code>{fitted, unparsed_lines, invalid_records}</code>; records with impossible numbers are counted there and never used (<a href="../features/escalation.html">feature</a>)</td>
 </tr>
 <tr>
 <td></td>
@@ -830,7 +838,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>paths</td>
 <td>required</td>
 <td>1..16 files, &lt;= 64 MiB each</td>
-<td>Per kind: temperature fitted on the first half, second halves pooled; escalation precision / recall / kept accuracy at fixed rates and thresholds, raw vs tempered, 95 % paired-bootstrap interval, AUROC (<a href="../research/nxdb7-escalation.html">results</a>)</td>
+<td>Per kind: temperature fitted on the first half, second halves pooled; escalation precision / recall / kept accuracy at fixed rates and thresholds, raw vs tempered, 95 % paired-bootstrap interval, AUROC. Prints <code>{report, records, unparsed_lines, invalid_records}</code>; records with impossible numbers are counted and left out (<a href="../research/nxdb7-escalation.html">results</a>)</td>
 </tr>
 <tr>
 <td></td>
@@ -854,7 +862,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>path</td>
 <td>required</td>
 <td>&lt;= 64 MiB</td>
-<td>Applies the policy: per record <code>chosen</code>, <code>confidence</code>, <code>temperature</code>, <code>step</code> (<code>accept</code>, <code>escalate</code>, <code>uncertain</code>)</td>
+<td>Applies the policy: per record <code>chosen</code>, <code>confidence</code>, <code>temperature</code>, <code>step</code> (<code>accept</code>, <code>escalate</code>, <code>uncertain</code>). A record whose numbers cannot be true (a probability over 1, a sum that is not 1, an option that does not exist) is not decided: its entry is <code>{id, kind, error}</code> without a <code>step</code>, and <code>invalid_records</code> counts it. When a record was not decided for this or another reason (no stored temperature, a line that cannot be read), the command prints all entries and ends with exit 1</td>
 </tr>
 <tr>
 <td></td>
@@ -933,8 +941,8 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>files</td>
 <td>paths</td>
 <td>required</td>
-<td>corpus &lt;= 4 GiB / 1,000,000 lines, one <code>{id, l1, l2, l3, shard, text}</code> or (NXDB-37) <code>{id, topic, shard, text}</code> per line, topic 1 to 6 levels, shard under its topic; folder must not exist</td>
-<td>Writes one partition per shard (<code>docs/jsonl</code> + <code>router/sketch</code>) and <code>router.nxdbp</code> (topic counts) (<a href="../files/nxdb-store-layout.html">layout</a>); prints partitions, topics, documents, bytes, seconds. A line may carry <code>source</code>; one with a password, token, key or signature in its link stops the build, names the document and leaves no folder behind</td>
+<td>corpus &lt;= 4 GiB / 1,000,000 lines, one <code>{id, l1, l2, l3, shard, text}</code> or (NXDB-37) <code>{id, topic, shard, text}</code> per line, topic 1 to 6 levels, shard under its topic, documents of at least two topics; folder must not exist</td>
+<td>Writes one partition per shard (<code>docs/jsonl</code> + <code>router/sketch</code>) and <code>router.nxdbp</code> (topic counts) (<a href="../files/nxdb-store-layout.html">layout</a>); prints partitions, topics, documents, bytes, seconds. A line may carry <code>source</code>; one with a password, token, key or signature in its link stops the build, names the document. A refused corpus leaves no folder behind</td>
 </tr>
 <tr>
 <td></td>
@@ -1198,7 +1206,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td></td>
 <td></td>
 <td></td>
-<td>Planned charge 2 MiB + twice the edits files (<code>edits.nxdbp</code> + <code>edits.journal</code>), settled to the rewritten partition + the journal / checkpoint bytes really written (NXDB-38e)</td>
+<td>Planned charge 2 MiB + twice the edits files (<code>edits.nxdbp</code> + <code>edits.journal</code>), settled to every byte really written: the partition file as a whole, journal, checkpoint and edit log (NXDB-38e)</td>
 </tr>
 <tr>
 <td><code>store op &lt;dir&gt; [--write]</code></td>
@@ -1278,7 +1286,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td></td>
 <td></td>
 <td></td>
-<td>As for teach (planned charge per expected part, settled to <code>bytes_written</code> + the journal / checkpoint bytes really written)</td>
+<td>As for teach (planned charge per expected part, settled to every byte really written: all partition files as a whole, research cache, journal, checkpoint and edit log)</td>
 </tr>
 <tr>
 <td><code>store import &lt;dir&gt; &lt;document&gt;</code></td>
@@ -1286,7 +1294,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>paths</td>
 <td>required</td>
 <td>a regular file (no link or folder); <code>.md</code>, <code>.markdown</code>, <code>.txt</code> read as UTF-8 (&lt;= 16 MiB), or a converter format (<code>doc docx docm odt pdf ppt pps pot pptx pptm ppsx ppsm rtf epub xlsx xlsm xlsb xls ods odp csv</code>, &lt;= 32 MiB)</td>
-<td>NXDB-38: converts the document with <code>nexus-docconv</code> (absolute <code>NEXUS_DOCCONV_BIN</code>, or next to <code>nxdb</code>; never PATH) and teaches it as heading-aware parts cited <code>name</code> / <code>name#part-N</code>; the same document again writes nothing. NXDB-38b: all parts are one edit with one commit (120 parts 0.08 s vs 0.94 s), and a finished import is recorded in <code>imports.nxdbp</code>; importing the same file again (same bytes, topic, name, part size, format and converter) with all its documents still there answers from the record without converting (4 ms; report <code>bytes_written</code> 0). Prints <code>{topic, source, doc_ids, new, parts, truncated, bytes_written, ms}</code> (<a href="../features/document-import.html">feature</a>)</td>
+<td>NXDB-38: converts the document with <code>nexus-docconv</code> (absolute <code>NEXUS_DOCCONV_BIN</code>, or next to <code>nxdb</code>; never PATH) and teaches it as heading-aware parts cited <code>name</code> / <code>name#part-N</code>; the same document again writes nothing. NXDB-38b: all parts are one edit with one commit (120 parts 0.08 s vs 0.94 s), and a finished import is recorded in <code>imports.nxdbp</code>; importing the same file again (same bytes, topic, name, part size, format and converter) with all its documents still there answers from the record without converting (4 ms; report <code>bytes_written</code> 0). Prints <code>{topic, source, doc_ids, new, parts, truncated, bytes_written, ms}</code>; <code>truncated</code> is true only when text was left out (more than 1,024 parts), and the command then ends with exit 1 and names the last document; what was stored stays (<a href="../features/document-import.html">feature</a>)</td>
 </tr>
 <tr>
 <td></td>
@@ -1326,7 +1334,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td></td>
 <td></td>
 <td></td>
-<td>As for teach (planned charge per expected part, settled to <code>bytes_written</code> + the journal / checkpoint bytes really written + <code>imports.nxdbp</code>)</td>
+<td>As for teach (planned charge per expected part, settled to every byte really written: all partition files as a whole, <code>imports.nxdbp</code>, journal, checkpoint and edit log)</td>
 </tr>
 <tr>
 <td><code>store compact &lt;dir&gt;</code></td>
@@ -1350,7 +1358,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td></td>
 <td></td>
 <td></td>
-<td>Planned 1.5 x (router + id index + sliced file), settled to their new sizes</td>
+<td>Planned 1.5 x (router + id index + sliced file), settled to their new sizes and the new line of the edit log</td>
 </tr>
 <tr>
 <td><code>store index-ids &lt;dir&gt;</code></td>
@@ -1366,7 +1374,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>path</td>
 <td>required</td>
 <td></td>
-<td>NXDB-35b, read-only: verifies the edit log's hash chain; prints <code>{entries, chain_ok, first_bad_line, uncommitted, teach, forget, compact, tail[...]}</code>; exit 1 when the chain breaks (<a href="../files/nxdb-store-edits.html">format</a>)</td>
+<td>NXDB-35b, read-only: verifies the edit log's hash chain and compares it with the number of edits the store has had; prints <code>{entries, chain_ok, first_bad_line, uncommitted, store_generation, edits_before_log, missing_edits, teach, forget, compact, tail[...]}</code>; exit 1 when the chain breaks, when edits or compactions have no entry (<code>missing_edits</code> over 0: lines cut off the end, a deleted log, or edits older than the log), when the state of the store cannot be read (<code>missing_edits</code> is null, nothing was compared) or when the folder holds no store (<a href="../files/nxdb-store-edits.html">format</a>)</td>
 </tr>
 <tr>
 <td></td>
@@ -1382,7 +1390,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>path</td>
 <td>required</td>
 <td></td>
-<td>NXDB-40b, read-only time travel over <code>edits-log.jsonl</code> (metadata only): verifies the chain as <code>store log</code> does, skips edits that did not commit, and prints <code>{at_unix_ms, log_started_unix_ms, chain_ok, first_bad_line, taught_until, forgotten_until, compactions_until, learned_live{topic: documents}, built_forgotten, taught_since, forgotten_since, compactions_since, uncommitted}</code>; exit 1 when the chain breaks (nothing after the bad line is counted) (<a href="../features/explain-and-history.html">feature</a>)</td>
+<td>NXDB-40b, read-only time travel over <code>edits-log.jsonl</code> (metadata only): verifies the chain as <code>store log</code> does, skips edits that did not commit, and prints <code>{at_unix_ms, log_started_unix_ms, chain_ok, first_bad_line, taught_until, forgotten_until, compactions_until, learned_live{topic: documents}, built_forgotten, taught_since, forgotten_since, compactions_since, uncommitted, store_generation, edits_before_log, missing_edits}</code>; exit 1 when the chain breaks (nothing after the bad line is counted), when edits have no entry or when the state of the store cannot be read, as for <code>store log</code> (<a href="../features/explain-and-history.html">feature</a>)</td>
 </tr>
 <tr>
 <td></td>
@@ -1438,7 +1446,15 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>path</td>
 <td>required</td>
 <td></td>
-<td>Read-only: every checkpoint chunk, the whole journal chain from the base, every record under the faculty rules, and the latest checkpoint equal to a replay; also every kept code-edit undo file (size and SHA-256 against the journal); prints <code>{format, records, base_seq, seq, head, checkpoint_matches, torn_tail, journal_bytes, checkpoint_bytes, undo_files_checked, undo_files_expired, tail_index}</code>; <code>tail_index</code> (NXDB-58.11d) is <code>none</code>, <code>ok</code> (the tail index equals a replay of the journal to its record), <code>unused</code> (stale, torn or of another checkpoint: readers ignore it) or <code>damaged</code> (a block fails its hash); an index whose hashes check but whose content differs from the journal fails verify; exit 1 on any damage</td>
+<td>Read-only: every checkpoint chunk, the whole journal chain from the base, every record under the faculty rules, and the latest checkpoint equal to a replay; also every kept code-edit undo file (size and SHA-256 against the journal); prints <code>{format, records, base_seq, seq, head, checkpoint_matches, torn_tail, journal_bytes, checkpoint_bytes, undo_files_checked, undo_files_expired, tail_index[, head_found]}</code>; <code>tail_index</code> (NXDB-58.11d) is <code>none</code>, <code>ok</code> (the tail index equals a replay of the journal to its record), <code>unused</code> (stale, torn or of another checkpoint: readers ignore it) or <code>damaged</code> (a block fails its hash); an index whose hashes check but whose content differs from the journal fails verify; exit 1 on any damage</td>
+</tr>
+<tr>
+<td></td>
+<td><code>--head HEX</code></td>
+<td>64 lowercase hex</td>
+<td>none</td>
+<td>a <code>head</code> that <code>body status</code> or <code>body verify</code> printed earlier</td>
+<td>Also checks that the journal still holds the record with this head: <code>head_found</code>, exit 1 when not. Only this shows records cut off the end after the last checkpoint. Keep the head on another machine. A head from before the last <code>body trim</code> is no longer there</td>
 </tr>
 <tr>
 <td><code>body fold &lt;body-dir&gt;</code></td>
@@ -1668,9 +1684,9 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td></td>
 <td><code>--lease-secs N</code></td>
 <td>int</td>
-<td>600</td>
+<td>1800</td>
 <td>1..86,400</td>
-<td>Lease length</td>
+<td>Lease length in seconds; the MCP tool <code>task_start</code> has the same default (600 here before 2026-12-26)</td>
 </tr>
 <tr>
 <td><code>body task finish &lt;body-dir&gt; &lt;id&gt;</code></td>
@@ -2118,7 +2134,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td></td>
 <td>required</td>
 <td>id an integer (saga for status / undo, step for approve); root the folder the MCP server's <code>--journal-root</code> names</td>
-<td>NXDB-58.18: the person's side of the file journal (<a href="../features/body-saga-fs.html">feature</a>). <code>approve</code> is the only way an irreversible step gets its approval (no MCP tool approves); <code>pending</code> lists requests; <code>undo</code> undoes a saga. Codes: <code>unknown_step</code>, <code>not_pending</code>, <code>unknown_saga</code>, <code>bad_root</code></td>
+<td>NXDB-58.18: the person's side of the file journal (<a href="../features/body-saga-fs.html">feature</a>). <code>approve</code> is the only way an irreversible step gets its approval (no MCP tool approves); <code>pending</code> lists requests; <code>undo</code> undoes a saga. Works also while an agent's <code>mcp --allow-write</code> server runs on the same body. Codes: <code>unknown_step</code>, <code>not_pending</code>, <code>unknown_saga</code>, <code>bad_root</code></td>
 </tr>
 <tr>
 <td><code>body vault put &lt;body-dir&gt; &lt;name&gt; --value-file FILE --allow TARGET ... --key-dir DIR</code></td>
@@ -2262,7 +2278,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>path</td>
 <td>required</td>
 <td></td>
-<td>Read-only: the body as it was at a moment: <code>{at, status, checklist}</code></td>
+<td>Read-only: the body as it was at a moment: <code>{at, status, checklist}</code>. For a moment before the last checkpoint <code>status</code> has a <code>seq</code> below <code>folded_seq</code> and <code>tail_records</code> 0</td>
 </tr>
 <tr>
 <td></td>
@@ -2310,7 +2326,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>path</td>
 <td>none (memory only)</td>
 <td>a regular file, not a link; owner-only</td>
-<td>Keeps the index as a verified partition plus <code>FILE.log</code>, so later commands answer without re-scanning; an index of another root, or one whose manifest does not verify, is ignored and rebuilt by the next <code>index</code>. NXDB-58.3b: written as <code>nxdb-codegraph-v2</code> keyed blocks and read lazily (a query opens in well under a millisecond and checks only the blocks it reads; a block that does not match its hash answers <code>index_damaged</code>: run <code>index</code> again); a v1 index still opens. NXDB-58.3c: <code>replace</code>, <code>undo</code> and a changed file keep it lazy (no whole decode); past 512 KiB the log is folded into <code>FILE.delta</code> (the changed files; removed when a new base is written); a link at <code>FILE.delta</code>, <code>FILE.log</code> or <code>FILE.next</code> is refused. NXDB-58.3d: a new base due after many changed files is built in the background into <code>FILE.next</code>; a command that starts one prints its answer, then waits for the build before it exits</td>
+<td>Keeps the index as a verified partition plus <code>FILE.log</code>, so later commands answer without re-scanning; an index of another root, or one whose manifest does not verify, is ignored and rebuilt by the next <code>index</code>. A command that asks (<code>outline</code>, <code>find</code>, <code>refs</code>, <code>callers</code>, <code>read</code>, <code>replace</code>, <code>bench</code>) ends with exit 1 when the FILE it was given is missing, damaged or of another folder, so an empty answer always means &quot;not in this folder&quot;. <code>undo</code> refuses such a FILE as well and never writes one file into it. When files were not read (over 2 MiB, not readable, too many), a warning on stderr counts them. NXDB-58.3b: written as <code>nxdb-codegraph-v2</code> keyed blocks and read lazily (a query opens in well under a millisecond and checks only the blocks it reads; a block that does not match its hash answers <code>index_damaged</code>: run <code>index</code> again); a v1 index still opens. NXDB-58.3c: <code>replace</code>, <code>undo</code> and a changed file keep it lazy (no whole decode); past 512 KiB the log is folded into <code>FILE.delta</code> (the changed files; removed when a new base is written); a link at <code>FILE.delta</code>, <code>FILE.log</code> or <code>FILE.next</code> is refused. NXDB-58.3d: a new base due after many changed files is built in the background into <code>FILE.next</code>; a command that starts one prints its answer, then waits for the build before it exits</td>
 </tr>
 <tr>
 <td><code>code outline &lt;root&gt; &lt;path&gt;</code></td>
@@ -2318,7 +2334,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td></td>
 <td>required</td>
 <td>relative, no <code>..</code> / <code>:</code> / drive / link, under the root</td>
-<td>Read-only: symbols of one file in order, each <code>{handle, path, name, kind, parent, start_line, end_line, start_byte, end_byte, sha256}</code></td>
+<td>Read-only; without <code>--index</code> the folder is read now and the index stays in memory, as for the commands below. Symbols of one file in order, each <code>{handle, path, name, kind, parent, start_line, end_line, start_byte, end_byte, sha256}</code></td>
 </tr>
 <tr>
 <td><code>code find &lt;root&gt; &lt;name&gt;</code></td>
@@ -2438,7 +2454,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>path</td>
 <td>required</td>
 <td></td>
-<td>Read-only: bytes an agent reads symbol by symbol vs whole files (the EMB-3 measure); with a v2 <code>--index</code> it decodes the whole index first</td>
+<td>Read-only (without <code>--index</code> the folder is read first): bytes an agent reads symbol by symbol vs whole files (the EMB-3 measure); with a v2 <code>--index</code> it decodes the whole index first</td>
 </tr>
 <tr>
 <td><code>db init &lt;new-db-dir&gt;</code></td>
@@ -2618,6 +2634,14 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 </tr>
 <tr>
 <td></td>
+<td><code>--count-uses</code></td>
+<td>switch</td>
+<td>off</td>
+<td></td>
+<td>Counts the partitions that answers used for the <a href="../features/tiers.html">tiers</a> of each store, as for <code>compose</code>. Written every 64 questions or once a minute, and when the server ends</td>
+</tr>
+<tr>
+<td></td>
 <td><code>--allow-store-write</code></td>
 <td>switch</td>
 <td>off</td>
@@ -2702,7 +2726,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>switch</td>
 <td>off</td>
 <td></td>
-<td><strong>Write tools</strong>: <code>atlas_observe/record/label</code>, <code>task_add/start/finish</code>, and with <code>--body</code> + <code>--code-root</code> <code>code_replace/undo</code> (they overwrite source files under the root; every edit journaled, undoable). Holds the body's writer lock until exit. Leave off for agents that only need to read</td>
+<td><strong>Write tools</strong>: <code>atlas_observe/record/label</code>, <code>task_add/start/finish</code>, and with <code>--body</code> + <code>--code-root</code> <code>code_replace/undo</code> (they overwrite source files under the root; every edit journaled, undoable). The body's writer lock is held only while a tool runs, so <code>nxdb body ...</code> and a second writing server can write in turn; a call that waits 5 s for another writer answers <code>body_busy</code>. Leave off for agents that only need to read</td>
 </tr>
 <tr>
 <td><code>serve &lt;store-dir&gt;</code></td>
@@ -2710,7 +2734,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>path</td>
 <td>required</td>
 <td>an <code>nxdb-store-v1</code> folder</td>
-<td>NXDB-64 / 64b: NXDB's own JSON API for many clients over HTTPS (TLS 1.3 only), plain HTTP only on a loopback address (<a href="../features/network-server.html">feature</a>). Token from <code>NXDB_SERVE_TOKEN</code> (role admin, 120 requests per minute); optional <code>NXDB_SERVE_READER_TOKEN</code> (role reader, 600 per minute, must differ). Each token needs at least 16 characters on an address that other machines can reach (exit 2 otherwise); on a loopback address a shorter one gives a warning on stderr. Make one with <code>openssl rand -hex 32</code>. Runs until stopped; exit 1 on a refused bind, bad certificate or key, or plain HTTP off loopback</td>
+<td>NXDB-64 / 64b: NXDB's own JSON API for many clients over HTTPS (TLS 1.3 only), plain HTTP only on a loopback address (<a href="../features/network-server.html">feature</a>). Token from <code>NXDB_SERVE_TOKEN</code> (role admin, 120 requests per minute); optional <code>NXDB_SERVE_READER_TOKEN</code> (role reader, 600 per minute, must differ). Each token needs at least 16 characters on an address that other machines can reach (exit 2 otherwise); on a loopback address a shorter one gives a warning on stderr. Make one with <code>openssl rand -hex 32</code>. Runs until stopped; exit 1 on a refused bind, bad certificate or key, plain HTTP off loopback, a store that does not open or whose router file fails its check, or a folder without one (that is only a warning with <code>--packs</code>, <code>--embodied</code>, <code>--tenants</code>, <code>--receipt-log-key</code> or <code>--revocations-key</code>, or when loose partition files are in the folder)</td>
 </tr>
 <tr>
 <td></td>
@@ -2770,6 +2794,14 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 </tr>
 <tr>
 <td></td>
+<td><code>--count-uses</code></td>
+<td>switch</td>
+<td>off</td>
+<td></td>
+<td>Counts the partitions that answers used for the <a href="../features/tiers.html">tiers</a> of the store (a tenant's own store too). Written every 64 questions or once a minute, so a server that is stopped loses at most the last 63 questions. The server then writes one small file into the store folder</td>
+</tr>
+<tr>
+<td></td>
 <td><code>--warn-k K</code></td>
 <td>int</td>
 <td>5</td>
@@ -2822,7 +2854,15 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>path</td>
 <td>required</td>
 <td>a serve audit log (read-only, at most 1 GiB, lines at most 128 KiB; nxdb writes at most 16 KiB)</td>
-<td>Walks the hash chain of a <code>nxdb serve</code> audit log and prints <code>{lines, legacy, head, broken_at, reason}</code>. <code>head</code> is the SHA-256 of the last line: record it off-host to detect a cut-off end later. Exit 0 when unbroken, 1 with <code>audit chain broken at line N</code> otherwise (NIST AU-9 / AU-10)</td>
+<td>Walks the hash chain of a <code>nxdb serve</code> audit log and prints <code>{lines, legacy, head, broken_at, reason, head_found}</code>. <code>head</code> is the SHA-256 of the last line: record it off-host and give it to <code>--head</code> later. Exit 0 when unbroken, 1 with <code>audit chain broken at line N</code> otherwise (NIST AU-9 / AU-10)</td>
+</tr>
+<tr>
+<td></td>
+<td><code>--head HEX</code></td>
+<td>64 lowercase hex</td>
+<td>none</td>
+<td>a <code>head</code> that this command printed earlier</td>
+<td>Also checks that the log still holds the line with this hash (<code>head_found</code>; <code>null</code> without the flag): exit 1 when lines were cut off the end or the last lines were changed, which the chain alone cannot show</td>
 </tr>
 <tr>
 <td><code>topic-guard define &lt;guards.json&gt; &lt;topic-id&gt; &lt;kw1,kw2,...&gt;</code></td>
@@ -2894,7 +2934,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>path, text, enum, names, int</td>
 <td>mode <code>recall</code> (was <code>lean</code> before 2026-12-20, PC-NXDB-43-1b), max-tools 64 (0 = no cap)</td>
 <td><code>lean</code>, <code>recall</code>, <code>all</code>; file at most 16 MiB, OpenAI <code>tools[]</code> array</td>
-<td>NXDB-43 tool router for one request: prints <code>{names, all_kept, kept_called, capped, top_score, tools_total, prompt_bytes_all, prompt_bytes_selected}</code>. Over <code>--max-tools</code> (default 64 = the NEXUS runtime's tool-definition limit) called tools are kept first, then the best-scored ones (<code>capped: true</code>). Read-only, never runs a tool; an unclear request keeps every tool (fail open). Used by nexus-engine <code>tool_loop_bench.py --route</code> (PC-NXDB-43-1)</td>
+<td>NXDB-43 tool router for one request: prints <code>{names, all_kept, kept_called, capped, top_score, tools_total, prompt_bytes_all, prompt_bytes_selected}</code>. Over <code>--max-tools</code> (default 64 = the NEXUS runtime's tool-definition limit) called tools are kept first, then the best-scored ones (<code>capped: true</code>, and then <code>all_kept</code> is false). Read-only, never runs a tool; an unclear request keeps every tool (fail open). Used by nexus-engine <code>tool_loop_bench.py --route</code> (PC-NXDB-43-1)</td>
 </tr>
 <tr>
 <td><code>replica catalog &lt;dir&gt;</code></td>
@@ -2902,7 +2942,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>folder, int</td>
 <td>gen 1</td>
 <td></td>
-<td>NXDB-65: prints the primary's catalog (partition name -&gt; Merkle root) for a replica</td>
+<td>NXDB-65: writes <code>catalog.json</code> for the partition files that lie directly in the folder (name -&gt; Merkle root) and prints it. A store folder is refused: its texts lie in <code>parts/</code> and would be missing in the copy. Copy a store with <code>store compact</code>, <code>snapshot create</code> and <code>snapshot pull --pin-root</code> (<a href="../features/snapshot-sharing.html">how</a>)</td>
 </tr>
 <tr>
 <td><code>replica sync &lt;primary&gt; &lt;replica&gt;</code></td>
@@ -2910,7 +2950,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>folders</td>
 <td></td>
 <td></td>
-<td>NXDB-65: copies changed partitions, verifies each root, then switches the replica catalog atomically</td>
+<td>NXDB-65: copies new and changed partitions, checks every chunk of every file, also of files that are there already (a damaged one is copied again), then switches the replica's catalog in one step. A store folder is refused on both sides before anything is written. A damaged <code>catalog.json</code> in the replica stops nothing: every partition is checked and copied again, and the report says so (<code>damaged_catalog_replaced</code>). <code>not_listed</code> (only when there are any) names partition files in the replica that the primary does not list; they are left alone</td>
 </tr>
 <tr>
 <td><code>replica pull-packs &lt;store_dir&gt;</code></td>
@@ -2918,7 +2958,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td>address, path, name, 64 hex</td>
 <td></td>
 <td>token from <code>NXDB_PULL_TOKEN</code> (reader token is enough; never a flag, CWE-214); plain HTTP only to a loopback primary</td>
-<td>NXDB-65 for the pack commons: copies every pack a <code>nxdb serve --packs</code> primary lists; each is re-hashed and fully verified here (<code>NEXUS_REQUIRE_PQ</code> honoured), so the primary is not trusted. With <code>--revocations-key</code> also mirrors its newer master-signed revocation list. A list dated more than 2 minutes ahead of this machine's clock is refused (<code>list_from_future</code>, exit 1; the packs of that run stay copied). Prints <code>{listed, added, already, refused[, revocations]}</code></td>
+<td>NXDB-65 for the pack commons: copies every pack a <code>nxdb serve --packs</code> primary lists; each is re-hashed and fully verified here (<code>NEXUS_REQUIRE_PQ</code> honoured), so the primary is not trusted. Packs that are there already are read and hashed; a damaged one is fetched again and counts as <code>added</code>, and so is one whose summary cannot be read, because it would be in no list. With <code>--revocations-key</code> also mirrors its newer master-signed revocation list. A list dated more than 2 minutes ahead of this machine's clock is refused (<code>list_from_future</code>, exit 1; the packs of that run stay copied). Prints <code>{listed, added, already, refused[, revocations]}</code></td>
 </tr>
 </tbody>
 </table></div>
@@ -3005,9 +3045,9 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 </tr>
 <tr>
 <td><code>sweep-slices &lt;store-dir&gt; &lt;question | -&gt;</code></td>
-<td><code>--max-docs N</code>, <code>--max-bytes N</code></td>
-<td>2000 (at most 100,000); 8 MiB (at most 64 MiB)</td>
-<td>Read-only: hands out the texts of a store piece by piece, the most likely ones first (<a href="../features/sweep-slices.html">feature</a>)</td>
+<td><code>--max-docs N</code>, <code>--max-bytes N</code>, <code>--count-uses</code></td>
+<td>2000 (at most 100,000); 8 MiB (at most 64 MiB); off</td>
+<td>Read-only: hands out the texts of a store piece by piece, the most likely ones first; <code>--count-uses</code> as for <code>compose</code> (<a href="../features/sweep-slices.html">feature</a>)</td>
 </tr>
 <tr>
 <td><code>engram put &lt;store.nxengm&gt; &lt;key&gt; &lt;text | @file&gt;</code></td>
@@ -3025,7 +3065,7 @@ of that command on stderr. How the check works: <a href="../features/command-opt
 <td><code>bandwidth-plan &lt;required-gb&gt;</code></td>
 <td><code>--devices devices.json</code></td>
 <td>without the file: a built-in example computer</td>
-<td>A sum on paper: how much of a model to put on which device. Writes nothing</td>
+<td>A sum on paper: how much of a model to put on which device, fastest first, or how much room is missing. It uses the listed capacities, not the free space. Writes nothing</td>
 </tr>
 </tbody>
 </table></div>
@@ -3047,7 +3087,9 @@ not stand on the command line. <code>NEXUS_REQUIRE_PQ</code> (<code>body pack ve
 refuse packs with only the Ed25519 signature. <code>NEXUS_DOCCONV_BIN</code> (<code>store import</code>): full path of the document converter.
 <code>CREDENTIALS_DIRECTORY</code> (<code>body vault</code>, <code>mcp --vault-key-dir</code>): set by systemd, looked at first for the vault key.
 <code>SystemRoot</code> (<code>store import</code> on Windows): handed on to the converter. <strong>Exit codes:</strong> 0 ok; 1 runtime error (bad file, invalid input, probe I/O error);
-2 usage error. <strong>Output:</strong> pretty JSON on stdout; one-line <code>nxdb: ...</code> errors on stderr.</p>
+2 usage error (also a missing argument of <code>lessons</code>). A reader that closes the pipe early (<code>nxdb ... | head</code>) is no error. When stdout
+cannot be written for another reason (a full disk), a command ends with 1 and says that its change, if it makes one, is
+already done: look before you run it again. <strong>Output:</strong> pretty JSON on stdout; one-line <code>nxdb: ...</code> errors on stderr.</p>
 <h2 id="examples">Examples</h2>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-comment"># embodied body (NXDB-58): screen map + task list in one journal</span>
 nxdb body init ~/agent-body &amp;&amp; nxdb body observe ~/agent-body --app editor --tree home.json

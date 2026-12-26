@@ -113,6 +113,10 @@ truncated) is also stored whole, never refused.</p>
 nxdb convert import &lt;file&gt; &lt;out.nxdbp&gt;  # detect, split, store
 nxdb convert export &lt;in.nxdbp&gt; &lt;file&gt;   # rebuild; deleted again if its SHA-256 differs from the source
 nxdb convert tensor &lt;in.nxdbp&gt; &lt;name&gt;   # one tensor's bytes to stdout (verified chunks only)</code></pre></div>
+<p><code>export</code> and <code>tensor</code> also read the partitions that the image and adapter stores make
+(<a href="image-vision-stores.html">image-vision-stores.md</a>); those name a tensor's segment <code>t/&lt;name&gt;</code>, <code>convert import</code> names it <code>tensor/&lt;name&gt;</code>. The
+stores themselves take only their own layout: rebuild the file with <code>convert export</code> and import that. A tensor whose name
+cannot be a segment name (a space, for example) is found by its real name.</p>
 <p>Export never overwrites. Tensor names for zip entries use <code>:</code> for <code>/</code> (<code>a/data/0</code> is <code>a:data:0</code>).</p>
 <h2 id="safety">Safety</h2>
 <p>The model file is untrusted. Pickle streams are never unpickled, ONNX graphs and operators are never interpreted, and

@@ -225,7 +225,8 @@ not seen; lower is better.</p>
 does not beat its best source.</p>
 <aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
-<li>Sources that are too far apart are refused. A source with nothing to compare counts as too far apart.</li>
+<li>Sources that are too far apart are refused. A source with nothing to compare is refused too, and the message says that
+it could not be compared.</li>
 <li>If the program cannot read how much disk is free, it refuses to build, unless you set <code>--min-free-bytes 0</code>.</li>
 <li>Changing one byte inside a source layer made the export stop with
 <code>integrity check failed: segment chunk 0 does not match its hash</code>, and no file was written.</li>
@@ -241,8 +242,9 @@ deleted (NIST SI-7).</li>
 <li><strong>Nothing here trains or runs a model.</strong> A grown model is a stack of repeated layers and needs training elsewhere
 before it is useful.</li>
 <li>Compressed (quantised) models mostly cannot be merged: a compressed table must be the same, byte for byte, in every
-source. The closeness check also reads uncompressed tables only, so compressed models usually count as too far
-apart. Growing from one compressed model works.</li>
+source. The closeness check also reads uncompressed tables only, so for two compressed models the program usually
+answers that it <code>cannot tell whether source 1 is related to source 0</code>, and refuses. Merge the uncompressed files (F16
+or BF16) of the same models, and compress the result with another program. Growing from one compressed model works.</li>
 <li>A folder that shares parts with its sources, as every grown one does, cannot be a source itself. Export it and import
 the file first. <code>nxdb model verify</code> does not work on it either, because it takes no sources; use <code>nxdb lineage export</code>.
 A merge that shares nothing, like <code>rebuilt</code> above, stands on its own: both work with it.</li>

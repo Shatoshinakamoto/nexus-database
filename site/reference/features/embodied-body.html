@@ -225,6 +225,11 @@ are unchanged (the pack wire form carries no counts and stays readable by embodb
 <td>CWE-20, CWE-359, CWE-200</td>
 </tr>
 <tr>
+<td>Records cut off the end of the journal after the last checkpoint</td>
+<td>The chain alone cannot show it. Note the <code>head</code> that <code>body status</code> or <code>body verify</code> prints on another machine, and give it to <code>body verify --head HEX</code> later: <code>head_found</code> false and exit 1 when the record is gone</td>
+<td>NIST AU-9, AU-10, CWE-345</td>
+</tr>
+<tr>
 <td>A checkpoint that disagrees with the journal</td>
 <td>Checkpoints are chunk-verified partitions; verify re-applies the journal and compares the state byte for byte; the checkpoint must sit on the chain at its sequence and offset</td>
 <td>NIST SI-7</td>
@@ -251,7 +256,7 @@ are unchanged (the pack wire form carries no counts and stays readable by embodb
 </tr>
 <tr>
 <td>Two writers</td>
-<td>OS advisory lock on <code>body.lock</code>, released by the OS when a writer dies; a second writer waits 5 s, then fails</td>
+<td>OS advisory lock on <code>body.lock</code>, released by the OS when a writer dies; a second writer waits 5 s, then fails. The MCP server takes it for each tool call and first reads what others wrote (<a href="mcp-server.html">mcp-server</a>)</td>
 <td>CWE-362, CWE-667</td>
 </tr>
 <tr>
@@ -317,7 +322,8 @@ nxdb body skill <span class="hljs-built_in">export</span> ~/agent-body export_pd
 nxdb body competence assess ~/agent-body app:editor
 
 nxdb body status ~/agent-body
-nxdb body verify ~/agent-body
+nxdb body verify ~/agent-body                            <span class="hljs-comment"># prints the head: note it on another machine</span>
+nxdb body verify ~/agent-body --<span class="hljs-built_in">head</span> <span class="hljs-string">&quot;<span class="hljs-variable">$NOTED_HEAD</span>&quot;</span>       <span class="hljs-comment"># later: exit 1 when that record is gone</span>
 nxdb body <span class="hljs-built_in">history</span> ~/agent-body --at 2026-12-13T09:00:00Z
 nxdb body <span class="hljs-built_in">log</span> ~/agent-body --from 2026-12-13T08:00:00Z --<span class="hljs-built_in">limit</span> 50
 nxdb body <span class="hljs-built_in">fold</span> ~/agent-body      <span class="hljs-comment"># checkpoint now (also automatic every 20,000 records)</span>
@@ -383,7 +389,10 @@ renames a new checkpoint over a file still open. Linux allows it; on Windows <co
 only with POSIX rename semantics (Windows 10 1607 and later): PC check NXDB-PC-10.</p>
 </li>
 <li>
-<p><strong>Single writer</strong>: one process writes at a time (5 s wait); readers need no lock.</p>
+<p><strong>Single writer</strong>: one process writes at a time (5 s wait); readers need no lock. An <code>nxdb mcp --allow-write</code> server holds
+the lock only while a tool runs, also when the tool failed, so the command line and other servers can write between its
+calls. After a failed write the next call reads the body from the disk again. A program that uses
+the library and keeps a <code>Body</code> open for writing still keeps the lock until it drops it.</p>
 </li>
 <li>
 <p><strong>Picture radius</strong> is a runtime setting (<code>set_radius</code>, default 6), never journaled; a replay does not depend on it.</p>
@@ -393,7 +402,7 @@ only with POSIX rename semantics (Windows 10 1607 and later): PC check NXDB-PC-1
 the command runs; the token only finishes one step, and the MCP tools (58.4) will take it in the request body.</p>
 </li>
 <li>
-<p>Time travel stops at the last <code>trim</code>.</p>
+<p>Time travel stops at the last <code>trim</code>, and so does <code>body verify --head</code>: a head from before it is not found.</p>
 </li>
 <li>
 <p><strong>Accessibility counts need a newer reader (NXDB-58.W7)</strong>: a body that has recorded a tree sighting with this
@@ -417,7 +426,7 @@ app that labels a control with a useless name (&quot;button1&quot;) counts as la
 <tr>
 <td><code>another process is writing this body</code></td>
 <td>a writer holds <code>body.lock</code> for more than 5 s</td>
-<td>Wait for it, or stop it; readers (<code>status</code>, <code>plan</code>, <code>verify</code>) need no lock</td>
+<td>Wait and try again; readers (<code>status</code>, <code>plan</code>, <code>verify</code>) need no lock. An <code>nxdb mcp --allow-write</code> server from before 2026-12-26 keeps the lock until it ends: update it or stop it</td>
 </tr>
 <tr>
 <td><code>journal record N does not match its hash</code> / <code>does not continue the chain</code></td>

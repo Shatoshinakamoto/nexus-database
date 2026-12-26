@@ -169,6 +169,10 @@ if that sentence does not fit, the page is still dropped.</li>
 <li>The cut keeps sentences that share question words. An answer that shares no word with the question and is not
 next to the run is not found this way.</li>
 </ul>
+<h2 id="note-of-2026-12-22">Note of 2026-12-22</h2>
+<p>The marks changed: <code>...</code> now stands only where text was left out, also at the start and at the end of a cut document, and
+8 characters of the budget are kept for the last two. The numbers above were measured before; the sentences that are chosen
+are the same, except in a document whose choice filled the budget to the last characters.</p>
 <h2 id="reproduce">Reproduce</h2>
 <div class="code" data-lang="bash" data-title="bash"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">cp</span> -r STORE /tmp/nx-copy &amp;&amp; <span class="hljs-built_in">cp</span> full.catdb /tmp/cat-copy.catdb
 python3 -I scripts/bench/nxdb38_bench.py --nxdb target/release/nxdb --catdb ../nexus-engine/target/release/nexus-catdb \
@@ -180,7 +184,7 @@ python3 -I scripts/bench/nxdb38_bench.py --nxdb target/release/nxdb --catdb ../n
 <p class="page-source">Rendered from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/nxdb38d-long-documents.md"><code>docs/research/nxdb38d-long-documents.md</code></a> in the repository.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../../reference/research/nxdb38c-plain-questions.html"><span>Previous</span>NXDB-38c: plain questions about stored text</a><a class="pager-next" href="../../reference/research/nxdb38e-commit-journal.html"><span>Next</span>NXDB-38e: append-only commit journal and small learned partitions</a></nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#the-gap">The gap</a></li><li class="toc-l2"><a href="#what-was-built">What was built</a></li><li class="toc-l2"><a href="#results-2026-12-12-fresh-copies-of-both-240942-document-stores">Results (2026-12-12, fresh copies of both 240,942-document stores)</a></li><li class="toc-l2"><a href="#choices-measured">Choices measured</a></li><li class="toc-l2"><a href="#limits">Limits</a></li><li class="toc-l2"><a href="#reproduce">Reproduce</a></li></ul></nav>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#the-gap">The gap</a></li><li class="toc-l2"><a href="#what-was-built">What was built</a></li><li class="toc-l2"><a href="#results-2026-12-12-fresh-copies-of-both-240942-document-stores">Results (2026-12-12, fresh copies of both 240,942-document stores)</a></li><li class="toc-l2"><a href="#choices-measured">Choices measured</a></li><li class="toc-l2"><a href="#limits">Limits</a></li><li class="toc-l2"><a href="#note-of-2026-12-22">Note of 2026-12-22</a></li><li class="toc-l2"><a href="#reproduce">Reproduce</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">

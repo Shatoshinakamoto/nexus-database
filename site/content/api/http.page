@@ -44,12 +44,11 @@ Authorization: Bearer PUT-A-LONG-RANDOM-TOKEN-HERE
 | Tenant token | a [tenants file](doc:docs/files/nxdb-serve-tenants.md), as a hash | the store routes only, and only in the folder of its tenant | set in the file |
 
 On an address that other computers can reach, the main and the reader token must have at least 16 characters. On
-`127.0.0.1` the server only warns about a shorter one. It cannot see how long a tenant's token is, because the file holds
-just the hash. `nxdb serve-tenants digest`, which makes that hash, warns about a short one.
+`127.0.0.1` the server only warns. It cannot see how long a tenant's token is: the file holds just the hash.
+`nxdb serve-tenants digest`, which makes that hash, warns about a short one.
 
 `--token` puts the main token on the command line, where other users of the computer can see it. Use it for tests only.
-The examples below read the header line from a file, so that the token does not show in the list of programs. On Linux
-or a Mac:
+For the same reason the examples read the header line from a file. On Linux or a Mac:
 
 ```sh
 umask 077
@@ -57,6 +56,11 @@ openssl rand -hex 32 > token.txt
 printf 'Authorization: Bearer %s\n' "$(cat token.txt)" > header.txt
 NXDB_SERVE_TOKEN="$(cat token.txt)" nxdb serve notes
 ```
+
+The server does not start on a folder without a store (exit 1). With `--packs`, `--embodied`, `--tenants`, a key option
+or loose partition files there it has other work, and a missing store is only a warning. If there is a store that does
+not open, the server never starts. `--count-uses` counts which files the answers used, for the
+[storage tiers](../tutorials/storage-tier-plan.html).
 
 ## nxdb serve: every route
 
@@ -66,10 +70,10 @@ given answers 404.
 | Route | Who | Switch | Answer |
 |---|---|---|---|
 | `GET /health` | no token | always on | `ok` and the format name. Not in the log |
-| `GET /v1/snapshot/query?q=&limit=` | any | always on | `hits`: the first 200 characters of each text in which the words of `q` stand next to each other. `limit` 1 to 20, 5 without it; a number outside becomes the nearest limit |
+| `GET /v1/snapshot/query?q=&limit=` | any | always on | `hits`: up to 200 characters of each text in which the words of `q` stand next to each other. `partitions_unreadable`: parts of the store that could not be read. `limit` 1 to 20, 5 without it; a number outside becomes the nearest limit |
 | `POST /v1/snapshot/query` | any | always on | For a whole question: `render` (text for a model), `sources`, `tokens` |
 | `POST /v1/chat/completions` | any | always on | The search of the first `GET` query with the last message, in the form of a chat answer: up to 3 texts, 200 characters each. No model runs |
-| `GET /v1/partitions/{name}/meta` | any | always on | Size and hashes of one file that lies directly in the store folder, such as `router` or `ids` |
+| `GET /v1/partitions/{name}/meta` | any | always on | Size and hashes of one partition file directly in the folder, such as `router`. The store's private files, such as `ids` and `edits`, get 404 |
 | `GET /v1/partitions/{name}/range?offset=&len=` | any | always on | Raw bytes of that file, 1 byte to 4 MiB |
 | `GET /v1/packs?after=&limit=` | main, reader | `--packs` | List of published packs. `limit` 1 to 200, 50 without it; `next` goes into `after` |
 | `POST /v1/packs` | main | `--packs` | Publishes one signed pack |
@@ -110,8 +114,10 @@ curl -H @header.txt "http://127.0.0.1:8787/v1/snapshot/query?q=shop+server&limit
 ```
 
 ```json title="answer"
-{"hits":["The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month."],"query":"shop server"}
+{"hits":["The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month."],"partitions_unreadable":[],"query":"shop server"}
 ```
+
+Two empty lists mean: searched, and nothing found.
 
 ```sh
 curl -H @header.txt -d '{"query": "How long do I bake the bread?", "budget": 200}' \
@@ -144,8 +150,8 @@ curl -H @header.txt -d '{"messages":[{"role":"user","content":"shop server"}]}' 
 {"choices":[{"finish_reason":"stop","index":0,"message":{"content":"The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.","role":"assistant"}}],"id":"nxdb-1797955469551","object":"chat.completion"}
 ```
 
-When nothing fits, `content` is `No matching NXDB context found.` The server reads only the last message, and its
-`content` has to be plain text. Other values, such as `model`, change nothing.
+When nothing fits, `content` is `No matching NXDB context found.` The server reads only the last message. Its `content`
+has to be plain text, else the answer is 400. Other values, such as `model`, change nothing.
 
 ### Examples: files
 
@@ -159,7 +165,7 @@ curl -H @header.txt "http://127.0.0.1:8787/v1/partitions/router/range?offset=0&l
 NXDBPRT1
 ```
 
-The second answer is the first eight bytes of the file, the mark of the partition format.
+The second answer is the mark at the start of every partition file.
 
 ### Examples: packs, machines, receipts
 
@@ -186,10 +192,9 @@ curl -H @header.txt http://127.0.0.1:8787/v1/revocations
 {"error":"no list held"}
 ```
 
-A fresh server knows little, so most lists are empty. `min_reporters` and `min_publishers` say how many different keys
-must agree before something shows; `--warn-k` sets it, from 3 to 1000. A vote or a new list of revoked keys counts from
-the next request on. The two addresses with a hash take it whole. In place of `PACK-SHA256` put the long word after
-`sha256`, in place of `NODE-KEY` a machine's public key:
+`min_reporters` and `min_publishers` say how many different keys must agree before something shows; `--warn-k` sets it,
+from 3 to 1000. A vote or a new list of revoked keys counts from the next request on. In place of `PACK-SHA256` put the
+whole word after `sha256`, in place of `NODE-KEY` a machine's public key:
 
 ```sh
 curl -H @header.txt -o got.pack http://127.0.0.1:8787/v1/packs/PACK-SHA256
@@ -201,6 +206,8 @@ curl -H @header.txt http://127.0.0.1:8787/v1/reputation/NODE-KEY
 {"fail_votes":0,"ok_votes":0,"pack":"92951978...","score":0.0,"versions":[]}
 {"node_key":"ab48d40d...","reputation":{"disputed":0,"done":0,"good":0,"logged":0,"score":0.0,"tasks":0,"witness_rejected":0,"witnessed":0}}
 ```
+
+`versions` lists, for each version of the program, how many keys voted "works" and how many "fails".
 
 A pack can carry a second signature, made to hold against quantum computers. Start the server with `NEXUS_REQUIRE_PQ=1`
 in its environment if it should take only such packs. Any other pack then gets `pq_required`.
@@ -249,8 +256,7 @@ What the other `POST` routes take:
 
 ## nxdb serve: errors
 
-An error is a status number and a small JSON object. This is what a wrong or missing token gets, on every address but
-`/health`:
+An error is a status number and a small JSON object. A wrong or missing token gets this, except on `/health`:
 
 ```sh
 curl -H "Authorization: Bearer wrong" http://127.0.0.1:8787/v1/snapshot/query
@@ -263,7 +269,8 @@ curl -H "Authorization: Bearer wrong" http://127.0.0.1:8787/v1/snapshot/query
 | Status | `error` | When |
 |---|---|---|
 | 400 | `invalid json`, `bad question`, `out of range`, `invalid query encoding` | The question is not in the form described above |
-| 400 | `invalid partition name`, `range not readable` | Wrong name; a range that is empty, too long or outside the file, or no such file |
+| 400 | `invalid partition name`, `range not readable` | Wrong name; a range that is empty, too long or outside the file |
+| 400 | `the last message has no text content` | Chat: `content` is missing or not plain text |
 | 400 | `malformed request line`, `malformed header`, `unreadable header`, `truncated header`, `truncated body`, `transfer-encoding not supported` | The request itself is broken, or sent in pieces (*chunked*) |
 | 400 | `bad_pack`, `irreversible_step`, `recipe_has_values_or_bad_step`, `needs_consent`, `consent_not_share`, `consent_expired`, `pq_required`, `bad_id`, `bad_vote`, `bad_app`, `bad_kind`, `bad_filter`, `bad_advert`, `bad_event`, `bad_node`, `bad_task`, `bad_gap`, `bad_head`, `bad_list`, `list_from_future`, `wrong_key`, `not_independent`, `receipt_mismatch` and other words with `bad_` | What was sent to the pack, machine or receipt routes is refused |
 | 401 | `unauthorized` | No token, or a wrong one |
@@ -277,7 +284,8 @@ curl -H "Authorization: Bearer wrong" http://127.0.0.1:8787/v1/snapshot/query
 | 429 | `rate limit exceeded`, `vote budget exceeded`, `advert budget exceeded` | Too many requests with this token; wait |
 | 429 | `tenant rate limit exceeded`, `tenant busy`, `tenant byte quota exceeded` | The limits in the tenants file |
 | 500 | `io`, `pack_damaged` | A file on the server cannot be read or written |
-| 503 | `store unavailable`, `context unavailable` | From `POST /v1/snapshot/query`: the store cannot be opened or read |
+| 503 | `store unavailable`, `context unavailable` | The store cannot be opened or read |
+| 503 | `part of the store is unreadable` | Chat: nothing found, but not everything could be searched |
 | 503 | `server busy` | All connections are in use. With TLS the connection is closed without a word |
 | 503 | `audit_unavailable` | The log cannot be written, so no answer is given |
 | 503 | `commons_full`, `index_full`, `directory_full`, `too_many_records` | The place for packs or notices is full |
@@ -299,6 +307,7 @@ directly.
 that the server could not read: time, method, path, kind of token and status. The question, the part of an address after
 `?` and the address of the caller are not in it. Connections turned away with `server busy` are counted together, in at
 most one line every 10 seconds. `nxdb serve-audit verify notes/audit.jsonl` checks the chain of hashes between the lines.
+Keep the `head` it prints somewhere else: with `--head` it also finds a cut end.
 
 ## nxdb snapshot serve: every route
 
@@ -308,16 +317,15 @@ nxdb snapshot serve shared
 
 At the start it checks every file against the list in the snapshot and prints a report. Then it prints one line on the
 error channel for each request: time, address, reader's name, method, route, status, size and duration. Requests that it
-could not read are there too. Connections it turned away because it was full are only counted, in at most one line every
-10 seconds. Who may call the routes is the same for all: every program on this computer, or with `--users FILE` everyone
-with a token from that file.
+could not read are there too; connections it turned away are only counted. Every program on this computer may call the
+routes, or with `--users FILE` everyone with a token from that file.
 
 | Route | Answer |
 |---|---|
 | `GET /v1/snapshot/manifest` | The list of all files with sizes and hashes, itself a partition file |
 | `GET /v1/snapshot/signature` | The signature of that list as JSON. 404 if the snapshot is not signed |
 | `GET /v1/snapshot/files/{path}` | A piece of one listed file. Needs a `Range` header with start and end, at most 8 MiB. Status 206 |
-| `POST /v1/query` | Texts that match, with number, topic and a snippet, the first 200 characters |
+| `POST /v1/query` | Texts that match, with number, topic and a snippet of up to 200 characters |
 | `POST /v1/context` | The best sentences for a whole question, with their sources |
 
 The first three are what `nxdb snapshot pull` and `nxdb snapshot query` use; those two also check the signature and the
@@ -344,8 +352,7 @@ curl http://127.0.0.1:8457/v1/snapshot/signature
 curl -H "Range: bytes=0-63" -o piece.bin http://127.0.0.1:8457/v1/snapshot/files/router.nxdbp
 ```
 
-The first command saves the list of files, the second shows the signature, the third saves the first 64 bytes of one
-file.
+These save the list of files, show the signature, and save the first 64 bytes of one file.
 
 ### A token for each reader
 
@@ -410,15 +417,15 @@ curl http://127.0.0.1:8457/v1/snapshot/files/router.nxdbp
 :::
 
 :::honest What it does not do
-- You cannot teach or forget over HTTP. Do that with `nxdb store` on the computer with the store, then start the server
-  again so that it answers from the new state.
+- You cannot teach or forget over HTTP. Do that with `nxdb store` on the computer with the store. `nxdb serve` answers
+  from the new state at once, a snapshot stays as it was.
 - The token is the only lock. Take a long random one, as in the example above, and not a word of your own.
 - `/v1/chat/completions` looks like a model but is a search for a few words that stand next to each other. For a real
   question use `POST /v1/snapshot/query`.
 - The files with your texts are in a sub-folder of the store, and the partition routes do not reach them. To hand out a
   whole store, use a snapshot.
 - `nxdb snapshot serve` sends the copy as it is. The receiver has to check the signature, and `nxdb snapshot pull` does.
-- Tokens are read at the start. To take one back, start the server again without it.
+- Tokens are read at the start only. To take one back, start the server again without it.
 - Neither server was tried between two computers for this page.
 :::
 

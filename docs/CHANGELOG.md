@@ -2,6 +2,16 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — Public site: every page and lab compared with the program after the fixes of the day
+
+### Changed
+- **39 of 52 pages and 9 of 54 Visual Labs** follow the program of `efd636a5` (the entry below). All commands on the pages were run again
+  with a build of that commit; a second reader compared each change with the code. Among the changes: approving a step beside a running
+  server, `missing_edits` and `--head` for cut logs, tasks that stay reserved for 30 minutes, stores that need two topics, the
+  stricter check of notebook answers, exit code 1 for work that was done in part, and servers that follow edits of other programs.
+- The reference pages are rebuilt from the documents of the same commit.
+- `site/examples/files/mcp_client.py` counts the length of a question in characters, as the server does, not in bytes.
+
 ## 2026-12-26 — Commands that work as their help says, exit codes that tell the truth, and a body that two programs can write
 
 ### Fixed

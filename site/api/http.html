@@ -86,10 +86,11 @@ sends something. This page lists every route. To set a server up step by step, t
 </tbody>
 </table></div>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve &lt;store_dir&gt; [--addr IP:PORT] [--token TOKEN (tests only: other users see it)] [--tls-cert PEM --tls-key PEM] [--max-conns N] [--tenants FILE]
-           [--packs] [--embodied] [--warn-k K] [--receipt-log-key HEX] [--revocations-key HEX]   (token: NXDB_SERVE_TOKEN)
+           [--count-uses] [--packs] [--embodied] [--warn-k K] [--receipt-log-key HEX] [--revocations-key HEX]   (token: NXDB_SERVE_TOKEN)
 nxdb serve-tenants digest   (reads one token on stdin, prints its SHA-256 for a tenants file)
 nxdb serve-tenants check &lt;tenants.json&gt; &lt;store_dir&gt;
-nxdb serve-audit verify &lt;audit.jsonl&gt;   (checks the hash chain; prints lines, legacy, head, broken_at)
+nxdb serve-audit verify &lt;audit.jsonl&gt; [--head HEX]
+    (checks the hash chain; prints lines, legacy, head, broken_at; --head: a head noted earlier must still be there)
 nxdb snapshot serve &lt;snapshot-dir&gt; [--bind 127.0.0.1:PORT] [--users FILE] [--public] [--no-rate-limit]
                     [--max-conns N] [--max-conns-per-ip N] [--max-inflight-per-user N]
                     [--per-ip-per-min N] [--per-user-per-min N] [--client-ip-header NAME]
@@ -128,15 +129,18 @@ nxdb snapshot new-token</code></pre></div><p class="src-note">Read from <a class
 </tbody>
 </table></div>
 <p>On an address that other computers can reach, the main and the reader token must have at least 16 characters. On
-<code>127.0.0.1</code> the server only warns about a shorter one. It cannot see how long a tenant's token is, because the file holds
-just the hash. <code>nxdb serve-tenants digest</code>, which makes that hash, warns about a short one.</p>
+<code>127.0.0.1</code> the server only warns. It cannot see how long a tenant's token is: the file holds just the hash.
+<code>nxdb serve-tenants digest</code>, which makes that hash, warns about a short one.</p>
 <p><code>--token</code> puts the main token on the command line, where other users of the computer can see it. Use it for tests only.
-The examples below read the header line from a file, so that the token does not show in the list of programs. On Linux
-or a Mac:</p>
+For the same reason the examples read the header line from a file. On Linux or a Mac:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">umask</span> 077
 openssl rand -hex 32 &gt; token.txt
 <span class="hljs-built_in">printf</span> <span class="hljs-string">&#x27;Authorization: Bearer %s\n&#x27;</span> <span class="hljs-string">&quot;<span class="hljs-subst">$(cat token.txt)</span>&quot;</span> &gt; header.txt
 NXDB_SERVE_TOKEN=<span class="hljs-string">&quot;<span class="hljs-subst">$(cat token.txt)</span>&quot;</span> nxdb serve notes</code></pre></div>
+<p>The server does not start on a folder without a store (exit 1). With <code>--packs</code>, <code>--embodied</code>, <code>--tenants</code>, a key option
+or loose partition files there it has other work, and a missing store is only a warning. If there is a store that does
+not open, the server never starts. <code>--count-uses</code> counts which files the answers used, for the
+<a href="../tutorials/storage-tier-plan.html">storage tiers</a>.</p>
 <h2 id="nxdb-serve-every-route">nxdb serve: every route</h2>
 <p>&quot;Any&quot; means every token, also a tenant's. &quot;Main, reader&quot; leaves tenants out: they get 403. A route whose switch is not
 given answers 404.</p>
@@ -160,7 +164,7 @@ given answers 404.</p>
 <td><code>GET /v1/snapshot/query?q=&amp;limit=</code></td>
 <td>any</td>
 <td>always on</td>
-<td><code>hits</code>: the first 200 characters of each text in which the words of <code>q</code> stand next to each other. <code>limit</code> 1 to 20, 5 without it; a number outside becomes the nearest limit</td>
+<td><code>hits</code>: up to 200 characters of each text in which the words of <code>q</code> stand next to each other. <code>partitions_unreadable</code>: parts of the store that could not be read. <code>limit</code> 1 to 20, 5 without it; a number outside becomes the nearest limit</td>
 </tr>
 <tr>
 <td><code>POST /v1/snapshot/query</code></td>
@@ -178,7 +182,7 @@ given answers 404.</p>
 <td><code>GET /v1/partitions/{name}/meta</code></td>
 <td>any</td>
 <td>always on</td>
-<td>Size and hashes of one file that lies directly in the store folder, such as <code>router</code> or <code>ids</code></td>
+<td>Size and hashes of one partition file directly in the folder, such as <code>router</code>. The store's private files, such as <code>ids</code> and <code>edits</code>, get 404</td>
 </tr>
 <tr>
 <td><code>GET /v1/partitions/{name}/range?offset=&amp;len=</code></td>
@@ -298,7 +302,8 @@ for the public key whose signature the server accepts.</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl http://127.0.0.1:8787/health</code></pre></div>
 <div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;format&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;nxdb-serve-v1&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;ok&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">}</span></code></pre></div>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt <span class="hljs-string">&quot;http://127.0.0.1:8787/v1/snapshot/query?q=shop+server&amp;limit=3&quot;</span></code></pre></div>
-<div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;hits&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;query&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;shop server&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;hits&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;partitions_unreadable&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;query&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;shop server&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>Two empty lists mean: searched, and nothing found.</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt -d <span class="hljs-string">&#x27;{&quot;query&quot;: &quot;How long do I bake the bread?&quot;, &quot;budget&quot;: 200}&#x27;</span> \
   http://127.0.0.1:8787/v1/snapshot/query</code></pre></div>
 <div class="code" data-lang="json" data-title="answer, the hash is shortened"><div class="code-title">answer, the hash is shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;budget_tokens&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">200</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;partitions_read&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;partitions_unreadable&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;path&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;span&quot;</span><span class="hljs-punctuation">,</span>
@@ -341,14 +346,14 @@ for the public key whose signature the server accepts.</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt -d <span class="hljs-string">&#x27;{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;shop server&quot;}]}&#x27;</span> \
   http://127.0.0.1:8787/v1/chat/completions</code></pre></div>
 <div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;choices&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;finish_reason&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;stop&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;index&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;message&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;content&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;role&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;assistant&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;nxdb-1797955469551&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;object&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;chat.completion&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
-<p>When nothing fits, <code>content</code> is <code>No matching NXDB context found.</code> The server reads only the last message, and its
-<code>content</code> has to be plain text. Other values, such as <code>model</code>, change nothing.</p>
+<p>When nothing fits, <code>content</code> is <code>No matching NXDB context found.</code> The server reads only the last message. Its <code>content</code>
+has to be plain text, else the answer is 400. Other values, such as <code>model</code>, change nothing.</p>
 <h3 id="examples-files">Examples: files</h3>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt http://127.0.0.1:8787/v1/partitions/router/meta
 curl -H @header.txt <span class="hljs-string">&quot;http://127.0.0.1:8787/v1/partitions/router/range?offset=0&amp;len=8&quot;</span></code></pre></div>
 <div class="code" data-lang="text" data-title="answers, the hashes are shortened"><div class="code-title">answers, the hashes are shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">{"bytes":36943,"file_sha256":"cd491226...","name":"router","root_sha256":"377509d3..."}
 NXDBPRT1</code></pre></div>
-<p>The second answer is the first eight bytes of the file, the mark of the partition format.</p>
+<p>The second answer is the mark at the start of every partition file.</p>
 <h3 id="examples-packs-machines-receipts">Examples: packs, machines, receipts</h3>
 <p><code>notes.pack</code> was made with <code>nxdb body pack export</code>. The server ran with <code>--packs --embodied</code>, and for the last two lines
 with a key for each of the two lists.</p>
@@ -366,15 +371,15 @@ curl -H @header.txt http://127.0.0.1:8787/v1/revocations</code></pre></div>
 <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;bodies&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;next&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span>
 <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;head&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;log_key&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;2178462a...&quot;</span><span class="hljs-punctuation">}</span>
 <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;error&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;no list held&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
-<p>A fresh server knows little, so most lists are empty. <code>min_reporters</code> and <code>min_publishers</code> say how many different keys
-must agree before something shows; <code>--warn-k</code> sets it, from 3 to 1000. A vote or a new list of revoked keys counts from
-the next request on. The two addresses with a hash take it whole. In place of <code>PACK-SHA256</code> put the long word after
-<code>sha256</code>, in place of <code>NODE-KEY</code> a machine's public key:</p>
+<p><code>min_reporters</code> and <code>min_publishers</code> say how many different keys must agree before something shows; <code>--warn-k</code> sets it,
+from 3 to 1000. A vote or a new list of revoked keys counts from the next request on. In place of <code>PACK-SHA256</code> put the
+whole word after <code>sha256</code>, in place of <code>NODE-KEY</code> a machine's public key:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt -o got.pack http://127.0.0.1:8787/v1/packs/PACK-SHA256
 curl -H @header.txt http://127.0.0.1:8787/v1/packs/PACK-SHA256/votes
 curl -H @header.txt http://127.0.0.1:8787/v1/reputation/NODE-KEY</code></pre></div>
 <div class="code" data-lang="json" data-title="answers of the last two, the hash and the key are shortened"><div class="code-title">answers of the last two, the hash and the key are shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;fail_votes&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;ok_votes&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;pack&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;92951978...&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;score&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0.0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;versions&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span>
 <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;node_key&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;ab48d40d...&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;reputation&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;disputed&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;done&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;good&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;logged&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;score&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0.0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;tasks&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;witness_rejected&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;witnessed&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>versions</code> lists, for each version of the program, how many keys voted &quot;works&quot; and how many &quot;fails&quot;.</p>
 <p>A pack can carry a second signature, made to hold against quantum computers. Start the server with <code>NEXUS_REQUIRE_PQ=1</code>
 in its environment if it should take only such packs. Any other pack then gets <code>pq_required</code>.</p>
 <h3 id="examples-what-agents-could-not-do">Examples: what agents could not do</h3>
@@ -442,8 +447,7 @@ two in the middle. A new report from a key replaces its older one.
 </tbody>
 </table></div>
 <h2 id="nxdb-serve-errors">nxdb serve: errors</h2>
-<p>An error is a status number and a small JSON object. This is what a wrong or missing token gets, on every address but
-<code>/health</code>:</p>
+<p>An error is a status number and a small JSON object. A wrong or missing token gets this, except on <code>/health</code>:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H <span class="hljs-string">&quot;Authorization: Bearer wrong&quot;</span> http://127.0.0.1:8787/v1/snapshot/query</code></pre></div>
 <div class="code" data-lang="json" data-title="answer, status 401"><div class="code-title">answer, status 401</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;error&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;unauthorized&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
 <div class="table-wrap"><table>
@@ -463,7 +467,12 @@ two in the middle. A new report from a key replaces its older one.
 <tr>
 <td>400</td>
 <td><code>invalid partition name</code>, <code>range not readable</code></td>
-<td>Wrong name; a range that is empty, too long or outside the file, or no such file</td>
+<td>Wrong name; a range that is empty, too long or outside the file</td>
+</tr>
+<tr>
+<td>400</td>
+<td><code>the last message has no text content</code></td>
+<td>Chat: <code>content</code> is missing or not plain text</td>
 </tr>
 <tr>
 <td>400</td>
@@ -533,7 +542,12 @@ two in the middle. A new report from a key replaces its older one.
 <tr>
 <td>503</td>
 <td><code>store unavailable</code>, <code>context unavailable</code></td>
-<td>From <code>POST /v1/snapshot/query</code>: the store cannot be opened or read</td>
+<td>The store cannot be opened or read</td>
+</tr>
+<tr>
+<td>503</td>
+<td><code>part of the store is unreadable</code></td>
+<td>Chat: nothing found, but not everything could be searched</td>
 </tr>
 <tr>
 <td>503</td>
@@ -562,14 +576,14 @@ directly.</p>
 <p><strong>The log.</strong> <code>audit.jsonl</code> in the store folder gets one line for each request, also for a refused token or a request
 that the server could not read: time, method, path, kind of token and status. The question, the part of an address after
 <code>?</code> and the address of the caller are not in it. Connections turned away with <code>server busy</code> are counted together, in at
-most one line every 10 seconds. <code>nxdb serve-audit verify notes/audit.jsonl</code> checks the chain of hashes between the lines.</p>
+most one line every 10 seconds. <code>nxdb serve-audit verify notes/audit.jsonl</code> checks the chain of hashes between the lines.
+Keep the <code>head</code> it prints somewhere else: with <code>--head</code> it also finds a cut end.</p>
 <h2 id="nxdb-snapshot-serve-every-route">nxdb snapshot serve: every route</h2>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot serve shared</code></pre></div>
 <p>At the start it checks every file against the list in the snapshot and prints a report. Then it prints one line on the
 error channel for each request: time, address, reader's name, method, route, status, size and duration. Requests that it
-could not read are there too. Connections it turned away because it was full are only counted, in at most one line every
-10 seconds. Who may call the routes is the same for all: every program on this computer, or with <code>--users FILE</code> everyone
-with a token from that file.</p>
+could not read are there too; connections it turned away are only counted. Every program on this computer may call the
+routes, or with <code>--users FILE</code> everyone with a token from that file.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -592,7 +606,7 @@ with a token from that file.</p>
 </tr>
 <tr>
 <td><code>POST /v1/query</code></td>
-<td>Texts that match, with number, topic and a snippet, the first 200 characters</td>
+<td>Texts that match, with number, topic and a snippet of up to 200 characters</td>
 </tr>
 <tr>
 <td><code>POST /v1/context</code></td>
@@ -627,8 +641,7 @@ curl -d <span class="hljs-string">&#x27;{&quot;q&quot;: &quot;How long do I bake
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -o manifest.nxdbp http://127.0.0.1:8457/v1/snapshot/manifest
 curl http://127.0.0.1:8457/v1/snapshot/signature
 curl -H <span class="hljs-string">&quot;Range: bytes=0-63&quot;</span> -o piece.bin http://127.0.0.1:8457/v1/snapshot/files/router.nxdbp</code></pre></div>
-<p>The first command saves the list of files, the second shows the signature, the third saves the first 64 bytes of one
-file.</p>
+<p>These save the list of files, show the signature, and save the first 64 bytes of one file.</p>
 <h3 id="a-token-for-each-reader">A token for each reader</h3>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot new-token</code></pre></div>
 <div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;token&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;113811b4...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;users_file_line&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;NAME 0aa2bfed...&quot;</span> <span class="hljs-punctuation">}</span></code></pre></div>
@@ -739,15 +752,15 @@ a limit (CWE-20, CWE-400).</li>
 </div></aside>
 <aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
 <ul>
-<li>You cannot teach or forget over HTTP. Do that with <code>nxdb store</code> on the computer with the store, then start the server
-again so that it answers from the new state.</li>
+<li>You cannot teach or forget over HTTP. Do that with <code>nxdb store</code> on the computer with the store. <code>nxdb serve</code> answers
+from the new state at once, a snapshot stays as it was.</li>
 <li>The token is the only lock. Take a long random one, as in the example above, and not a word of your own.</li>
 <li><code>/v1/chat/completions</code> looks like a model but is a search for a few words that stand next to each other. For a real
 question use <code>POST /v1/snapshot/query</code>.</li>
 <li>The files with your texts are in a sub-folder of the store, and the partition routes do not reach them. To hand out a
 whole store, use a snapshot.</li>
 <li><code>nxdb snapshot serve</code> sends the copy as it is. The receiver has to check the signature, and <code>nxdb snapshot pull</code> does.</li>
-<li>Tokens are read at the start. To take one back, start the server again without it.</li>
+<li>Tokens are read at the start only. To take one back, start the server again without it.</li>
 <li>Neither server was tried between two computers for this page.</li>
 </ul>
 </div></aside>

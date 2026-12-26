@@ -37,8 +37,10 @@ export NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
 nxdb serve notes
 ```
 
-These lines are for a Linux shell. The server prints nothing and runs until you press Ctrl+C. It listens at
-`127.0.0.1:8787`, which only programs on this computer can reach. In a second window:
+These lines are for a Linux shell. The server prints nothing and runs until you press Ctrl+C. If the folder holds no
+store, or one that does not open, it stops at once and says so. A few options give it other work, such as `--tenants`
+below. With them it also starts in a folder without a store, and prints a warning. It listens at `127.0.0.1:8787`, which
+only programs on this computer can reach. In a second window:
 
 ```sh
 export NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
@@ -56,8 +58,10 @@ curl -H "Authorization: Bearer $NXDB_SERVE_TOKEN" -d '{"query":"How long do I ba
 Without a valid token the answer is `{"error":"unauthorized"}`. Each source names the hash of the file it came from.
 
 **A chat address.** Programs that speak the common chat format can send their messages to `/v1/chat/completions`. No model
-runs there. The reply holds up to three texts in which the last message stands word for word, for example `shop server`,
-or the sentence `No matching NXDB context found.` For a real question, use the address above. The
+runs there. The reply holds up to three texts in which the last message stands word for word, for example `shop server`.
+Of a long text it shows about 200 characters around these words. If no text holds the whole message, the server looks for
+its rarest words that stand next to each other. If that finds nothing either, you get the sentence
+`No matching NXDB context found.` For a real question the address above is better, because it weighs all words. The
 [list of web addresses](../api/http.html) has the rest.
 
 **Other computers.** Without a certificate the server refuses to listen on any address except that of your own computer.
@@ -68,7 +72,14 @@ tried it on one computer; the [server document](doc:docs/features/network-server
 nxdb serve notes --addr 127.0.0.1:18932 --tls-cert cert.pem --tls-key key.pem
 ```
 
-**After a change.** Run `nxdb store compact notes`, or start the server again, so that it answers from the new state.
+**After a change.** What you teach, forget or compact while the server runs counts from the next request on. You do not
+have to start it again.
+
+**When something cannot be read.** If a single file is damaged, the answer still comes, and `partitions_unreadable` in it
+counts or names what was left out. So look there before you take an empty answer for "nothing found". The chat answer has
+no such field: that address answers with status 503 when it found nothing and could not read everything. If the store does
+not open any more, both answer with 503 and `store unavailable`. A program that asks the server must be ready for this
+status.
 
 **Several groups, one server.** A *tenant* is a group with its own store folder, its own tokens and its own limits. You
 list them in a [tenants file](doc:docs/files/nxdb-serve-tenants.md). It holds hashes of the tokens, not the tokens, and
@@ -91,6 +102,13 @@ nxdb serve-audit verify notes/audit.jsonl
 
 ```json title="answer after one question, shortened"
 {"lines":1,"head":"64b13420...","broken_at":null}
+```
+
+`head` is the hash of the last line. Note it in another place. Later, `--head` with that value checks whether the log
+still holds the line. If not, the command ends with exit code 1:
+
+```sh
+nxdb serve-audit verify notes/audit.jsonl --head PUT-THE-NOTED-HEAD-HERE
 ```
 
 ```gen consts names=DEFAULT_MAX_CONNS,MAX_CONNS_CEILING file=crates/nxdb/src/serve.rs
@@ -164,7 +182,7 @@ files were not read. After a wanted change, commit again. `nxdb db log home`
 shows the chain of lists. Old lists stay, old files do not: this is a check, not a backup.
 
 `nxdb replica catalog` and `nxdb replica sync` copy the partition files that lie directly in one folder to another one. A
-store keeps its texts in a sub-folder, so for a store use `nxdb snapshot`.
+store keeps its texts in a sub-folder, so both commands refuse a store. Use `nxdb snapshot` for it.
 
 :::secure How it is kept safe
 - Only `/health` answers without a token. Tokens are compared in a way that gives no hint through timing (CWE-208).
@@ -182,11 +200,14 @@ store keeps its texts in a sub-folder, so for a store use `nxdb snapshot`.
   can read the copy. With `--public` it does not start without that file.
 - A copy that is handed out cannot be called back. If you forget a text later, old copies still have it.
 - `nxdb serve` cannot teach or forget. You do that on the computer with the store.
-- The log of `nxdb serve` does not show by itself that its last line was changed or that lines were cut off its end. Note
-  the `head` value somewhere else and compare.
+- The log of `nxdb serve` does not show by itself that its last line was changed or that lines were cut off its end. Only
+  a `head` value that you noted in another place shows it, and nothing vouches for the lines written after that.
 - That log gets a line for every request, also a refused one, and nothing shortens it. Watch its size, and move it away
   while the server is stopped. It does not hold the address of the caller.
 - Tokens are read when the server starts. To change one, start it again.
+- If the store has [tiers](../tutorials/storage-tier-plan.html), questions to the server do not count as use, so files that
+  it reads every day can be planned for the archive. Start it with `--count-uses` to have them counted. The counts are
+  saved every 64 questions or once a minute, so stopping the server can lose the last ones.
 - The servers were not tried between two computers yet, and web pages cannot call `nxdb serve` directly.
 :::
 
