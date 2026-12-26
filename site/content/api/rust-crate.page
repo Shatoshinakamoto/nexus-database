@@ -142,7 +142,7 @@ with `NxdbClient::new` refuses other addresses before it connects.
 | `lineage::attach_results` | Keeps test results with a merged or grown model. It checks no signature | `nxdb lineage evidence` |
 | `Body::fork_at` | Makes a new body as it was at a moment, and reports what it copied | `nxdb body fork` |
 | `Body::skill_resume` | Goes on with a skill run that a restart cut. A step that cannot be undone is not given out twice | the agent tool `skill_resume` |
-| `body_saga::save_run_checkpoint`, `resume_run_checkpoint` | The same idea for runs of your own program: go on only when the screen is still the same | none |
+| `NxdbClient::report_gap`, `gaps`, `replay_intent`, `gap_board` | Send signed reports on gaps and single skills to `nxdb serve`, and read the lists | none |
 
 The guides on [lineage](../learn/lineage.html) and [skills](../learn/agent-tasks-and-skills.html) say what each does not
 do.
