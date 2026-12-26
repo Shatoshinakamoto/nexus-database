@@ -100,8 +100,8 @@ drawers; the long list further down is there for looking things up.</p>
 built that way, but a library follows the settings of the program that uses it. The
 <a href="../examples/rust-library.html">example program</a> explains each line and runs from start to end.</p>
 <h2 id="the-functions-most-programs-need">The functions most programs need</h2>
-<p>Nearly every function gives back a <code>Result</code>: either the answer or a reason in plain words. None of them is <code>async</code>. A
-call returns when the work is done, so an <code>async</code> program should call them on a thread of their own.</p>
+<p>Nearly every function gives back a <code>Result</code>: either the answer or a reason in plain words. None is <code>async</code>: a call
+returns when the work is done, so an <code>async</code> program should call them on a thread of their own.</p>
 <h3 id="open-a-store-and-ask">Open a store and ask</h3>
 <div class="code" data-lang="rust" data-title="nxdb::store and nxdb::compose"><div class="code-title">nxdb::store and nxdb::compose</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-comment">// The folder, and how many MB of memory the sketches may take (DEFAULT_SKETCH_RAM_MB = 1024).</span>
 Store::<span class="hljs-title function_ invoke__">open</span>(dir: &amp;Path, sketch_ram_mb: <span class="hljs-type">u64</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;Store, <span class="hljs-type">String</span>&gt;
@@ -145,7 +145,8 @@ still holds the old state, forgotten texts included.</p>
 <h3 id="check-one-file">Check one file</h3>
 <div class="code" data-lang="rust" data-title="nxdb::partition"><div class="code-title">nxdb::partition</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">PartitionReader::<span class="hljs-title function_ invoke__">open</span>(path: &amp;Path) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;PartitionReader, PartitionError&gt;
 
-<span class="hljs-comment">// Reads every block and compares it with its hash. Gives the number of segments and of bytes.</span>
+<span class="hljs-comment">// Reads every block and compares it with its hash, and refuses data that belongs to no segment.</span>
+<span class="hljs-comment">// Gives the number of segments and of bytes.</span>
 PartitionReader::<span class="hljs-title function_ invoke__">verify_all</span>(&amp;<span class="hljs-keyword">mut</span> <span class="hljs-keyword">self</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;(<span class="hljs-type">usize</span>, <span class="hljs-type">u64</span>), PartitionError&gt;</code></pre></div>
 <h3 id="ask-a-server">Ask a server</h3>
 <p><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs" rel="noopener noreferrer" class="src-link"><code>NxdbClient</code></a> in <code>nxdb::serve</code> talks to <a href="http.html">nxdb serve</a>. Use
@@ -163,7 +164,7 @@ with <code>NxdbClient::new</code> refuses other addresses before it connects.</p
 <tbody>
 <tr>
 <td><code>lineage::merge_linear_with</code></td>
-<td>Merges models; with <code>recipe_only</code> it keeps only the recipe, but needs room for the whole mix while it works</td>
+<td>Merges models; with <code>recipe_only</code> it writes only the recipe</td>
 <td><code>nxdb lineage merge --recipe-only</code></td>
 </tr>
 <tr>
@@ -173,22 +174,37 @@ with <code>NxdbClient::new</code> refuses other addresses before it connects.</p
 </tr>
 <tr>
 <td><code>lineage::kinship_folders</code></td>
-<td>Measures how close two models are</td>
+<td>Says if a merge takes two models, and if not, why</td>
 <td><code>nxdb lineage kinship</code></td>
 </tr>
 <tr>
-<td><code>lineage::attach_evidence</code></td>
-<td>Adds test scores to the record of a merged or grown model. It checks no signature</td>
-<td>none; <code>nxdb lineage show</code> prints them and marks an output with fewer points than its best source</td>
+<td><code>lineage::attach_results</code></td>
+<td>Keeps test results with a merged or grown model. It checks no signature</td>
+<td><code>nxdb lineage evidence</code></td>
 </tr>
 <tr>
 <td><code>Body::fork_at</code></td>
-<td>Makes a new body as it was at a moment</td>
+<td>Makes a new body as it was at a moment, and reports what it copied</td>
 <td><code>nxdb body fork</code></td>
 </tr>
 <tr>
-<td><code>body_saga::save_run_checkpoint</code>, <code>resume_run_checkpoint</code></td>
-<td>The first notes where a skill run stopped. The second says if the screen is still the same, so that the run may go on</td>
+<td><code>Body::skill_compile_with</code>, <code>body_demo::compile_to_skill</code></td>
+<td>Make a skill; <code>Typing</code> says what to do with typed text</td>
+<td><code>nxdb body skill compile</code> for the first</td>
+</tr>
+<tr>
+<td><code>Body::skill_resume</code></td>
+<td>Goes on with a skill run that a restart cut. A step that cannot be undone is not given out twice</td>
+<td>agent tool <code>skill_resume</code></td>
+</tr>
+<tr>
+<td><code>Body::skill_step_done</code></td>
+<td>A person says that the waiting step was done</td>
+<td><code>nxdb body skill step-done</code></td>
+</tr>
+<tr>
+<td><code>NxdbClient::report_gap</code>, <code>gaps</code>, <code>replay_intent</code>, <code>gap_board</code></td>
+<td>Send signed reports on gaps and single skills to <code>nxdb serve</code>, and read the lists</td>
 <td>none</td>
 </tr>
 </tbody>
@@ -197,7 +213,7 @@ with <code>NxdbClient::new</code> refuses other addresses before it connects.</p
 do.</p>
 <h2 id="every-public-module">Every public module</h2>
 <p>A <em>module</em> is one drawer of the library, and each has a file of the same name. <strong>A star means that no command, no agent
-tool and no web address uses the module.</strong> Only a Rust program can reach it.</p>
+tool and no web address uses the module.</strong></p>
 <h3 id="stores-and-answers">Stores and answers</h3>
 <div class="table-wrap"><table>
 <thead>
@@ -277,7 +293,7 @@ tool and no web address uses the module.</strong> Only a Rust program can reach 
 </tr>
 <tr>
 <td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/knowledge.rs" rel="noopener noreferrer" class="src-link">knowledge</a>*</td>
-<td>Move confirmed notes to long-term files; documents by library and version</td>
+<td>Move confirmed notes to long-term files; documents by library and version, up to 32 MiB</td>
 </tr>
 <tr>
 <td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/distil.rs" rel="noopener noreferrer" class="src-link">distil</a>*</td>
@@ -349,6 +365,10 @@ blocks.</p>
 <td>Pack folders into one <code>.nxm</code> file</td>
 </tr>
 <tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/named_json.rs" rel="noopener noreferrer" class="src-link">named_json</a></td>
+<td>Read a signed record only when its fields have names</td>
+</tr>
+<tr>
 <td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/partition_map.rs" rel="noopener noreferrer" class="src-link">partition_map</a>*</td>
 <td>Read a sealed file through a memory map; each block is checked at its first use</td>
 </tr>
@@ -397,7 +417,11 @@ blocks.</p>
 </tr>
 <tr>
 <td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_embodied.rs" rel="noopener noreferrer" class="src-link">serve_embodied</a></td>
-<td>A directory of machines and their record; a list of what agents could not do</td>
+<td>A directory of machines and their record</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_gaps.rs" rel="noopener noreferrer" class="src-link">serve_gaps</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_intents.rs" rel="noopener noreferrer" class="src-link">serve_intents</a></td>
+<td>What agents could not do yet; which packs closed such a gap</td>
 </tr>
 <tr>
 <td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_witness.rs" rel="noopener noreferrer" class="src-link">serve_witness</a></td>
@@ -435,8 +459,8 @@ blocks.</p>
 <td>The same for other model formats</td>
 </tr>
 <tr>
-<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/lineage.rs" rel="noopener noreferrer" class="src-link">lineage</a></td>
-<td>Merge or grow models and record their parents</td>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/lineage.rs" rel="noopener noreferrer" class="src-link">lineage</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/lineage_evidence.rs" rel="noopener noreferrer" class="src-link">lineage_evidence</a></td>
+<td>Merge or grow models and record their parents; test results beside them</td>
 </tr>
 <tr>
 <td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/growth_caps.rs" rel="noopener noreferrer" class="src-link">growth_caps</a></td>
@@ -444,7 +468,7 @@ blocks.</p>
 </tr>
 <tr>
 <td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/engram_nvme_table.rs" rel="noopener noreferrer" class="src-link">engram_nvme_table</a></td>
-<td>A lookup table on a fast drive</td>
+<td><a href="../learn/engram-tables.html">Small records under a number</a>, in one file</td>
 </tr>
 <tr>
 <td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/decision.rs" rel="noopener noreferrer" class="src-link">decision</a></td>
@@ -673,7 +697,7 @@ blocks.</p>
 <h2 id="read-all-the-details">Read all the details</h2>
 <p>The functions carry comments in the code. This makes web pages from them, in a copy of the repository:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">cargo doc --release --locked --no-deps -p nxdb</code></pre></div>
-<p>Open <code>target/doc/nxdb/index.html</code> afterwards. The warnings about links that <code>cargo</code> prints do no harm.</p>
+<p>Open <code>target/doc/nxdb/index.html</code> afterwards. Warnings about links do no harm.</p>
 <h2 id="what-is-stable">What is stable</h2>
 <div class="table-wrap"><table>
 <thead>
@@ -693,11 +717,11 @@ blocks.</p>
 </tr>
 <tr>
 <td>Texts of errors</td>
-<td>They can change. Most errors are plain text, so do not make your program depend on the wording</td>
+<td>They can change, so do not make your program depend on the wording</td>
 </tr>
 <tr>
 <td>Starred modules</td>
-<td>The same. They have tests of their own, but no command uses them, so they have been used least</td>
+<td>The same. They have tests of their own, but no command uses them</td>
 </tr>
 </tbody>
 </table></div>
@@ -738,7 +762,6 @@ library has such blocks in seven files:</p>
 <p>The libraries for signing, encryption and compression bring their own <code>unsafe</code> blocks and C code.</p>
 <aside class="callout honest"><p class="callout-title">What to know before you build on it</p><div class="callout-body">
 <ul>
-<li>The library is young: this is its first version, and nothing about its functions is promised.</li>
 <li>Our automatic tests run on Linux. The programs for Windows and macOS are built from the same code.</li>
 <li>It trusts your program. Which folder is opened, and who may teach or forget, is for you to decide. The library does not
 ask.</li>
@@ -766,7 +789,7 @@ them. One part of <code>store</code>, the document converter, starts another pro
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (235)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

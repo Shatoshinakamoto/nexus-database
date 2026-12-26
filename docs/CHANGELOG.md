@@ -2,6 +2,33 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — The secret scan judges the change, not the branches of others
+
+### Changed
+- CI: the secret scan fails for a finding in the history of the tested commit or in its files. A finding on another branch is a
+  warning in the log. Before, a made-up test token on one unfinished branch failed all pull requests
+  ([commands/ci.md](commands/ci.md)).
+
+## 2026-12-26 — A release holds the licence texts
+
+### Fixed
+- `release.yml` adds `LICENSE-MIT` and `LICENSE-APACHE` to the files of a release. Until now the programs were published without
+  them. The next release has them; published releases are unchanged ([commands/ci.md](commands/ci.md)). The licences of the
+  packages inside the program are named in its SBOM file (`nxdb-*.cdx.json`), without their full texts.
+
+## 2026-12-26 — Public site: pages and labs follow the database code of 26 December
+
+### Added
+- A guide for engram tables (`site/content/learn/engram-tables.page`): what they are for, the commands, and what is checked when.
+
+### Changed
+- 35 guides, tutorials, examples and library pages and 12 labs of the public site were compared with the entries of 26 December
+  below and corrected. Examples: typed text in skills, runs that were cut, older copies in the warm folder, the vault without its key,
+  damaged records, snapshots of stores with tiers, waiting for a busy server, and the answers to replay reports. A second reader
+  tried the changed commands with a program built from main.
+- The roadmap page shows plan rows that are a library without a caller as "Built, not used yet". It reads the code to check this,
+  and does not count unit tests as callers ([features/site-home-and-roadmap.md](features/site-home-and-roadmap.md)).
+
 ## 2026-12-26 — Data of any size is kept, damage is always named, and a body keeps to its own names, keys and approvals
 
 ### Fixed

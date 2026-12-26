@@ -1,5 +1,17 @@
 # Security log
 
+## 2026-12-26 — The secret scan blocks on the tested commit and warns about other branches
+- **Type:** patch
+- **CVE / CWE / advisory:** none; CWE-798, CWE-540
+- **Severity:** none; no real credential was found. The finding was a made-up token in a test
+- **Affected:** `.github/workflows/ci.yml`, job `secrets`
+- **What changed:** the scan read every branch, so a finding on one unfinished branch failed every pull request. The blocking scan
+  now reads the tested commit with its whole history, and the files. A second scan reads all other branches and warns.
+- **Why it is secure now:** nothing can reach `main` without the blocking scan (NIST SP 800-53 SI-4, IA-5(7)), and a credential on
+  another branch is still reported. Residual: a warning does not stop anyone, so read it.
+- **Verification:** gitleaks 8.30.1 in the cloud. The old command found 1 value, the made-up token, on the branch of another
+  change, and none in this one. That value is in `.gitleaksignore` by now; both new scans end without a finding.
+
 ## 2026-12-26 — Damage that was silent is refused, and names, keys and approvals stay with their body
 - **Type:** patch and hardening
 - **CVE / CWE / advisory:** no CVE requested. CWE-354 and CWE-345 (journal records, bridge digest), CWE-359 (names from other

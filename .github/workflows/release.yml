@@ -90,12 +90,15 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
+          # Both licences ask that their text goes along with a copy of the program. Every system adds the same two
+          # files, so the release holds them once.
+          cp LICENSE-MIT LICENSE-APACHE dist/
           BIN="target/${{ matrix.target }}/release/nxdb${{ matrix.ext }}"
           if [ -f "$BIN" ]; then
             cp "$BIN" "dist/nxdb-${{ matrix.label }}${{ matrix.ext }}"
             cp "crates/nxdb/nxdb_bin_${{ matrix.target }}.cdx.json" "dist/nxdb-${{ matrix.label }}.cdx.json"
           else
-            tar -czf "dist/nexus-database-lib-${{ matrix.label }}.tar.gz" Cargo.toml crates/nxdb/src
+            tar -czf "dist/nexus-database-lib-${{ matrix.label }}.tar.gz" Cargo.toml LICENSE-MIT LICENSE-APACHE crates/nxdb/src
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

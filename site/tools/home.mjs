@@ -142,7 +142,7 @@ curl http://127.0.0.1:7440/v1/snapshot/query -H "Authorization: Bearer $NXDB_SER
 ${c.callout('honest', 'What to know before you rely on it', `<ul>
   <li>Unless a row says otherwise, the numbers come from a cloud computer with 4 processor cores and the files already in memory. Your numbers will differ.</li>
   <li>In NEXUS Engine the use of a store in a chat is off until you switch it on.</li>
-  <li>${Number(c.libraryOnly)} parts that the plan marks as built are library code with tests, and no command uses them yet. The <a href="roadmap/index.html">roadmap</a> names them.</li>
+  <li>${Number(c.libraryOnly)} parts are library code with tests, and no command or server route uses them yet. The <a href="roadmap/index.html">roadmap</a> names them.</li>
   <li>Splitting a model into files does not make it run faster than the drive can deliver it. <code>nxdb bound --model deepseek-v3 --machine low-end-laptop</code> prints at best about 0.26 tokens per second.</li>
   <li>The version is 0.1.0, and file formats can still change.</li>
 </ul>

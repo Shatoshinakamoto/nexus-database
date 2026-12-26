@@ -120,6 +120,9 @@ The town library lends an e-reader for four weeks. Bring your library card and a
 That is a search, not a stored answer: you or your model still has to read the text and see whether it answers the
 question.
 
+A page is also found when its part of the store lies in the [warm folder](storage-physics.html). If that part is in an
+archive, or on a drive that is not connected, the lookup ends with exit code 1 and says how to bring it back.
+
 Without `--ttl-days` an entry never expires. If you remember the same link with a new text, the old text is forgotten,
 unless another link still uses it or you taught it by hand.
 
@@ -172,7 +175,9 @@ apart, so this is not built in: a remembered page comes back only for its own li
   in the path of a link, or under an ordinary name, passes. So do not store private links.
 - **A very long document is cut off after 1,024 parts**, about 4 million characters. The answer then says
   `"truncated": true`, and the command ends with exit code 1. Its message shows how to find the place where it stopped, so
-  that you can import the rest as a second document. Larger parts, up to `--chunk-chars 12000`, let more in.
+  that you can import the rest as a second document. Larger parts, up to `--chunk-chars 12000`, let more in. If you
+  import the same long file again, the program knows it and does not convert it a second time. The rest is still missing,
+  so the answer and the exit code are the same.
 - One file for each command. Scanned pages without text need text recognition first.
 - The parts are text. Pictures and layout are not kept.
 :::

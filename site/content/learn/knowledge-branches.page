@@ -158,7 +158,7 @@ A branch with names like `rules/receipts` cannot be applied to a store, because 
 - Commits are not signed, and `nxdb sign` does not take them. Someone who can rewrite the whole folder can write a new
   history. Note the id of the last commit in another place, so you can compare it.
 - If a store has [tiers](../tutorials/storage-tier-plan.html) and a file of it lies in the archive, `snapshot` and
-  `apply` stop with the words `failed its check`, although the file is not damaged. Bring everything back first with
+  `apply` stop. The message names the file and the command that brings it back. To bring back everything at once, use
   `nxdb store tiers notes move --to hot --all --wear-ledger wear.json`.
 - A command that crashed can leave the file `lock` behind. Remove it when no other `nxdb branch` runs.
 :::
