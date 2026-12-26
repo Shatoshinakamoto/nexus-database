@@ -326,7 +326,7 @@ impl Checkpoint {
         }
         let start = lo * BLOCK;
         let b = self.index(start, BLOCK.min(self.n - start))?;
-        let recs: Vec<&[u8]> = b.chunks_exact(INDEX_RECORD).collect();
+        let recs = b.as_chunks::<INDEX_RECORD>().0;
         // SECURITY: a binary search needs sorted keys; an unsorted block is damage, not a miss (NIST SI-7).
         if recs.windows(2).any(|w| w[0][..32] >= w[1][..32]) {
             return Err(damaged("index order"));
@@ -567,7 +567,7 @@ impl View {
             let ib = read_segment(&mut cp.r, "research/index", MAX_FILE_BYTES)?;
             let eb = read_segment(&mut cp.r, "research/entries", MAX_FILE_BYTES)?;
             let mut prev: Option<&[u8]> = None;
-            for rec in ib.chunks_exact(INDEX_RECORD) {
+            for rec in ib.as_chunks::<INDEX_RECORD>().0 {
                 if prev.is_some_and(|p| p >= &rec[..32]) {
                     return Err(damaged("index order"));
                 }

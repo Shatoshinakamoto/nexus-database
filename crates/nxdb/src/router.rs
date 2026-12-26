@@ -645,8 +645,10 @@ impl Bloom {
             return Err(bad());
         }
         let bits = b[20..]
-            .chunks_exact(8)
-            .map(|c| u64::from_le_bytes(c.try_into().expect("8 bytes")))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| u64::from_le_bytes(*c))
             .collect();
         Ok(Bloom { bits, m, k })
     }

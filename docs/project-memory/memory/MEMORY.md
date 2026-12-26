@@ -1,0 +1,49 @@
+- [desktop-redesign](desktop-redesign.md): new claude-electron/claude-rust apps + shared claude-ui/; decisions, ids, constraints, status
+- [long-runs](long-runs.md): long runs go on the owner's Windows PC <redacted-name> AND in the cloud (decided 2026-11-23); how PC runs are done and archived
+- [security-scans](security-scans.md): how secret/dependency/hidden-character scans are run and archived; gitleaks ignore-file and tool-escape pitfalls
+- [universal-nxm-plan](universal-nxm-plan.md): docs-only plan for one combined multi-modal .nxm (formats, tags, composite container, software catalog); where it lives, UNX ids, ten open owner decisions
+- [workflow-usage-limit](workflow-usage-limit.md): multi-agent workflow runs can exhaust the 5-hour usage limit and stall the thread; commit first, batch look-ups, restart once
+- [code-signing](code-signing.md): owner's signing choices: self-signed now (PR #21), FIDO-locked key next, SignPath for free public. SignPath parked by owner 2026-11-28 — don't raise until they do.
+- [unx-implementation](unx-implementation.md): code built for the universal .nxm plan (P0 merged, P1 loader + nexus-detect crate); next tasks, gaps, merge habits
+- D10 decided 2026-11-28 by owner: lock ONLY child-safety rule; other six media rules are switchable safe defaults.
+- Merging: owner said 2026-11-28 "Automerge all pull requests in incremental order" — merge PRs lowest number first after rebase + local tests (repo has no CI).
+- Owner preference 2026-11-28: threads should go with the recommended option / auto-decide and keep moving without waiting for owner decisions. Offline Mode off by default for testing.
+- Owner 2026-11-29: ALL PC test runs go on the <drive> drive (not <drive>). Use LM Studio model files as well as Ollama; some Ollama entries are cloud models (no local weights) — detect them. Owner allows Claude to drive their PC for testing; admin/UAC prompts stay with them.
+- Owner 2026-12-01 STANDING RULE: GPU work must never disrupt the display/end users. A desktop GPU discovery/benchmark run froze Windows display until stopped. Always plan precautions: bounded short kernels under Windows TDR, don't probe/load the active display GPU without opt-in, timeouts + cancel, warnings. Applies to all future GPU code.
+- [model-growth](model-growth.md): grow .nxm models (depth/widen/MoE) toward 600B; PR #325 merged 2026-11-29; measured quality; PC run on <drive>. <pc-path> deleted by owner 2026-11-30.
+- Owner 2026-11-30: dynamic growth + background training must support BOTH a max parameter-count cap and a max storage-size cap (thread "Add growth size caps").
+- Owner 2026-11-30: testing via Ollama/llama.cpp counts as a mock. The priority is a fully native NEXUS runtime for all model types (text, vision, diffusion, tools, embeddings, audio). Thread "Build full native NEXUS runtime" started 2026-11-30 and owns this, including vision.
+- QUEUED AFTER native runtime: (2) desktop app working end to end on the native runtime; benchmarks of the desktop's incremental sweep + other new execution modes (not only the full-audit one-shot sweep), with real prompts; (3) hardening + full desktop tests in BOTH cloud and owner's PC (<drive>) for dual verification.
+- 600B work: PR #331 merged 2026-11-30 (612B composite, 671B DeepSeek .nxm, sliced loads, 671B fuse works in llama.cpp). Outputs in <pc-path> (729 GB kept). Gaps: native .nxm v2 convert doesn't scale (F5), dequant scalar; NEXUS can't generate from 671B yet.
+- PC permission guard: deletes outside the project folder and merges on a relayed rule are blocked; owner must type the approval in the thread or run a size-checked command.
+- Real-run testing (2026-11-28): plan docs/qa/real-run-test-plan.md. W7 Windows testing complete (MSI F17 fixed, PR 314). Cloud gaps closed PRs #310-#313 (consent hook, supervisor, VAD, voice cloning).
+- Defender false positive submitted to Microsoft 2026-11-29, ref <reference-id>, determination pending (PR 315).
+
+- [mock-audit](mock-audit.md): 2026-11-29 mock audit MA-01..16; #316 merged (ticks reset, real-reply default); open items fuse/workshop/pytorch converter/caps. PR #330 merged: Granite 4, Gemma 4, GLM-4 convert. PR #333: vision models convert text-only.
+- [growth-limits](growth-limits.md): growth size caps (params, disk, free floor) PR #332 merged 2026-11-30; where enforced; no background trainer exists yet
+- [network-training](network-training.md): passive + opt-in public network training: design #334 and .nxu format+verifier #335 merged 2026-11-30; next NT-03 passive trainer
+- [sweep-modes](sweep-modes.md): native sweep modes + three-level retrieval config, PR #338 merged 2026-11-30; benchmark status; GitHub MCP retired, use gh api for PRs
+- [credits](credits.md): where credits/NOTICE/CITATION.cff live (PR #357) and the owner-required credits (Claude, Antigravity, Arena, Cogentic, Codex, OpenCode)
+- [rubiks-cube-runtime](rubiks-cube-runtime.md): Rubik's Cube runtime plan (RCR ids), thread split with Neuro-Synaptic + native-formats threads, RCR-1 in PR #360
+- [mid-prompt-injection](mid-prompt-injection.md): MPI plan (PR #379 merged), owner OK to merge all MPI PRs lowest first, split with RCR/NNS/OGEC/NRT/NFL
+- [omnimodal-generative-cortex](omnimodal-generative-cortex.md): OGEC thread plan, ids, split with RCR/NNS/NRT/MPI, OGEC-1/2 results, licence OK, next tasks
+- [peer-swarm](peer-swarm.md): automatic peering + slice swarms (SWM ids), NEXUS-owned STUN separate from P2P-AI; plan PR #392
+- [desktop-parity-2](desktop-parity-2.md): PR #417 2026-12-01 CLI-only tools in NEXUS Desktop (swarm, big models, GPU, .nxu sign, Studio); what's still CLI-only; click-through gotchas
+- [native-runtime](native-runtime.md): native runtime thread status (batched MLA + prefetch, SD 2.1 multi-step, Qwen3.5 DeltaNet), cloud model paths, open NRT gaps
+- [public-website](public-website.md): public site in site/ (Vercel nexus-engine-docs), static builder, no git auto-deploy, real-stack examples; PR #437 merged + in production 2026-12-01
+- [multi-device-compute](multi-device-compute.md): MDC multi-GPU/NUMA plan + deferred ALR (alt languages) plan, PR #457; owner wants Rust GPU options (CubeCL) first
+- Owner 2026-12-05: commit DIRECTLY to main (not PRs) for new work; unstable code in separate opt-in files. Five threads started 2026-12-05: runtime brainstorm, P2P-AI restructure, license routing, Develop tab+CLI, cross-repo roadmap sweep.
+- [p2p-nexus-restructure](p2p-nexus-restructure.md): P2P-AI restructure for NEXUS nodes (NR ids): plan file, NR-1..4 built on main 2026-12-05, next items, file split with licence thread
+- [develop-tab](develop-tab.md): Develop tab + nexus-develop board/MCP + NEXUS CLI plan (DEV/CLI ids) on main 2026-12-05; open items
+- [runtime-methods](runtime-methods.md): runtime methods plan (RTM ids) on main 2026-12-05, nexus-fit predictor, Q8 kernel lab; measured CPU decode ~21% of bandwidth ceiling
+- [universal-roadmaps](universal-roadmaps.md): universal roadmap + totals in P2P-AI/IDE/Private, owner goal map G-01..G-30, 2026-12-05 audit pages, private zip decision open
+- [licence-routing](licence-routing.md): licence detection + accepted-licence selector + licence pools (LIC ids) in nexus-engine and P2P-AI; whole LIC plan built on main by 2026-12-06
+- [open-prs](open-prs.md): 2026-12-05 merge sweep; PRs left open on purpose (P2P-AI #658 private mirror in public repo, nexus #457) and sweep method
+- [arena-suggestions](arena-suggestions.md): arena-nexus-engine suggestions audited vs nexus-engine (AR ids), singleflight + late prefix lookup + NXWP weight codec built 2026-12-06, measured real-weight compression
+- [router9](router9.md): 9router port (new 9router tab, keep old Router tab), nexus-router9 crate, reproduced Ollama/Claude Code root causes
+- [latency-audit](latency-audit.md): LAT latency audit 2026-12-06 on main: spin worker pool default (NEXUS_MATVEC_POOL), exact parallel/AVX2 attention, top-k select, BPE ranks; results, open LAT backlog
+- Owner 2026-12-06 rule for idea lists (arena ideas, latency items): implement ONLY items whose benchmarks show a real improvement; list first, test, then build.
+- Owner 2026-12-06 STANDING PROCEDURE: threads must NOT poll/background-check or give up while waiting on another thread or PC run. When a thread finishes something another thread waits on, it messages that thread (or the coordinator, who relays). Coordinator: tell every new/waiting thread this in instructions/messages.
+- Owner 2026-12-07 STANDING RULE: the COORDINATOR decides PC run order (not the owner); threads never wait on owner "go". Coordinator sets the queue, runs light jobs in parallel where safe, gives fair PC time, and tells waiting threads to keep coding in the cloud meanwhile. Each thread messages the next in queue when it frees the PC.
+
+- [cross-project-agent-workflows](cross-project-agent-workflows.md): shared NEXUS workflow contract, P2P worker trust boundaries, RSCode/editor benchmarks, connectome and JEPA research, repository ownership and exclusions (2026-12-23)

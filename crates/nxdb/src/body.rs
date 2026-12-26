@@ -2097,7 +2097,7 @@ fn hex_is(h: &str, d: &[u8; 32]) -> bool {
     let h = h.as_bytes();
     h.len() == 64
         && d.iter()
-            .zip(h.chunks_exact(2))
+            .zip(h.as_chunks::<2>().0)
             .all(|(&x, p)| p[0] == H[(x >> 4) as usize] && p[1] == H[(x & 15) as usize])
 }
 
@@ -2502,19 +2502,17 @@ fn find_newline(b: &[u8]) -> Option<usize> {
     const LO: u64 = 0x0101_0101_0101_0101;
     const HI: u64 = 0x8080_8080_8080_8080;
     const NL: u64 = LO * b'\n' as u64;
-    let mut chunks = b.chunks_exact(8);
+    let (chunks, rest) = b.as_chunks::<8>();
     let mut at = 0usize;
-    for c in &mut chunks {
-        let mut w = [0u8; 8];
-        w.copy_from_slice(c);
-        let v = u64::from_le_bytes(w) ^ NL;
+    for c in chunks {
+        let v = u64::from_le_bytes(*c) ^ NL;
         let z = v.wrapping_sub(LO) & !v & HI;
         if z != 0 {
             return Some(at + (z.trailing_zeros() / 8) as usize);
         }
         at += 8;
     }
-    chunks.remainder().iter().position(|&x| x == b'\n').map(|i| at + i)
+    rest.iter().position(|&x| x == b'\n').map(|i| at + i)
 }
 
 /// Bytes a journal scan reads at once (NXDB-58.11b).

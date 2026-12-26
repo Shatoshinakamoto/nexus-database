@@ -239,30 +239,9 @@ pub(super) fn clear_next(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Puts `from` in the place of `to` in one step ([`crate::partition::rename_atomic`]).
 pub(super) fn rename_replace(from: &Path, to: &Path) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        // On Windows, AV/indexer or a just-closed handle can briefly hold a newly written `.next` file,
-        // causing `MoveFileExW` to return `PermissionDenied` or sharing violation (OS error 32/5).
-        for attempt in 0..25 {
-            match std::fs::rename(from, to) {
-                Ok(()) => return Ok(()),
-                Err(e)
-                    if (e.kind() == std::io::ErrorKind::PermissionDenied
-                        || matches!(e.raw_os_error(), Some(5) | Some(32)))
-                        && attempt < 24 =>
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-                Err(_) => return Err("cannot replace the file".to_string()),
-            }
-        }
-        Err("cannot replace the file".to_string())
-    }
-    #[cfg(not(windows))]
-    {
-        std::fs::rename(from, to).map_err(|_| "cannot replace the file".to_string())
-    }
+    crate::partition::rename_atomic(from, to).map_err(|_| "cannot replace the file".to_string())
 }
 
 /// NXDB-38b: moves `path.next` over `path` AFTER its edit committed, without syncing the folder: if a crash loses
@@ -1916,7 +1895,9 @@ impl IdIndex {
             return Err(format!("{IDS_FILE} is not valid"));
         }
         let ids: Vec<(u64, u32)> = b
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .map(|c| {
                 (
                     u64::from_le_bytes(c[..8].try_into().expect("8 bytes")),

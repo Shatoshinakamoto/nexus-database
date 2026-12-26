@@ -328,7 +328,7 @@ pub(crate) fn unhex32(s: &str) -> Option<[u8; 32]> {
         return None;
     }
     let mut out = [0u8; 32];
-    for (o, p) in out.iter_mut().zip(b.chunks_exact(2)) {
+    for (o, p) in out.iter_mut().zip(b.as_chunks::<2>().0) {
         *o = (nib(p[0])? << 4) | nib(p[1])?;
     }
     Some(out)
@@ -340,7 +340,7 @@ fn hex_eq(d: &[u8], h: &str) -> bool {
     let h = h.as_bytes();
     h.len() == d.len() * 2
         && d.iter()
-            .zip(h.chunks_exact(2))
+            .zip(h.as_chunks::<2>().0)
             .all(|(&x, p)| p[0] == H[(x >> 4) as usize] && p[1] == H[(x & 15) as usize])
 }
 
@@ -632,7 +632,7 @@ impl PartitionWriter {
         if self.replace {
             // SECURITY: one atomic step (POSIX rename / MoveFileEx REPLACE_EXISTING): readers see the old file or
             // the new one, never a mix (CWE-367).
-            std::fs::rename(&self.tmp, &self.dest)?;
+            rename_atomic(&self.tmp, &self.dest)?;
             // Unix: sync the folder so the rename survives a crash (Windows std has no folder handle to sync;
             // NTFS journals the rename itself).
             #[cfg(unix)]
@@ -644,6 +644,24 @@ impl PartitionWriter {
         }
         Ok(manifest)
     }
+}
+
+/// Renames `from` over `to` in one step: readers see the old file or the new one, never a mix (CWE-367).
+///
+/// On Windows a virus scanner, the search indexer or a reader that has just closed can hold a file for some
+/// milliseconds. The rename then fails with access denied (5), a sharing violation (32) or a lock violation (33),
+/// so it is tried again for at most 2 seconds. Every other error, and one that lasts, is returned (CWE-400).
+pub(crate) fn rename_atomic(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    for _ in 0..80 {
+        match std::fs::rename(from, to) {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            done => return done,
+        }
+    }
+    std::fs::rename(from, to)
 }
 
 /// Moves a finished, synced temp file to `dest` without ever replacing an existing file, then syncs the folder.
@@ -666,7 +684,7 @@ pub(crate) fn publish_no_clobber(tmp: &Path, dest: &Path) -> Result<()> {
                 let _ = std::fs::remove_file(tmp);
                 return Err(invalid("destination appeared while writing; refusing to overwrite"));
             }
-            std::fs::rename(tmp, dest)?;
+            rename_atomic(tmp, dest)?;
         }
     }
     if let Some(dir) = dest.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -1284,6 +1302,33 @@ fn check_manifest(m: &Manifest, header_end: u64, file_len: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A program that holds the old file for a moment delays the replacement instead of failing it, and a missing
+    /// source still fails at once.
+    #[cfg(windows)]
+    #[test]
+    fn rename_waits_for_a_file_that_is_held_for_a_moment() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = std::env::temp_dir().join(format!("nxdb-rename-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (from, to) = (d.join("new"), d.join("old"));
+        std::fs::write(&from, b"new").unwrap();
+        std::fs::write(&to, b"old").unwrap();
+        // share_mode(0): nobody else may open, rename or replace the file while this handle lives.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&to).unwrap();
+        assert!(std::fs::rename(&from, &to).is_err(), "the handle does not block, so the test proves nothing");
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(held);
+        });
+        rename_atomic(&from, &to).unwrap();
+        t.join().unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"new");
+        let start = std::time::Instant::now();
+        assert!(rename_atomic(&from, &to).is_err());
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn manifest_shortcuts_equal_the_serializer() {

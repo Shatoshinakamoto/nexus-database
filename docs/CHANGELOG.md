@@ -2,6 +2,19 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — A file held for a moment no longer fails a write on Windows
+
+### Fixed
+- **Windows:** when a virus scanner, the search indexer or a reader holds a file for some milliseconds, finishing a partition
+  or an edit journal waits up to 2 seconds for it. Before, only the store's edits did, so `PartitionWriter::finish` and a new
+  journal could fail with "access denied". All of them now use `partition::rename_atomic`.
+- `.gitattributes`, `docs/project-memory/` and `scripts/sync_project_memory.py`, which the entry of 2026-12-23 below names, had
+  not reached this repository. They are here now. The memory is the public, redacted copy that nexus-engine publishes.
+- **Windows checkouts:** `tests/help_text.rs` failed when Git had written the sources with CRLF. Rust sources now keep LF.
+- Clippy of Rust 1.99.1 reported 19 uses of `chunks_exact` with a fixed size. They are `as_chunks` now, which the pinned 1.97.0
+  also has.
+- Plan row NXDB-20 said that nexus-engine has a module `nxdb_bridge.rs`. It does not, so the row is "partial" again.
+
 ## 2026-12-26 — Public site: every page and lab compared with the program after the fixes of the day
 
 ### Changed
