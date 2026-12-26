@@ -75,7 +75,7 @@ use crate::body_kb;
 use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
 use crate::body_pack::target_irreversible;
 use crate::body_records::{self, RecSet, Records};
-use crate::body_skills::{Skill, SkillRec, SkillStep, Skills};
+use crate::body_skills::{Compiled, Skill, SkillRec, SkillStep, Skills, Typing};
 use crate::body_trails::{self, Associate, Link, NamedTrail, TrailStep, Trails};
 use crate::body_waits::{self, WaitRecommendation, Waits};
 use crate::partition::{LazySegment, PartitionReader, PartitionWriter, SegmentKind};
@@ -1149,6 +1149,9 @@ struct Faculties {
     radius: Option<u32>,
     /// The competence segment is keyed blocks (v5) rather than one JSON object (v4).
     competence_kb: bool,
+    /// NXDB-99: every label of the atlas says whether it came from a peer (the checkpoint has [`MARKS_ATTR`]). False for
+    /// a checkpoint of an older nxdb: see [`Body::settle_label_marks`].
+    labels_marked: bool,
     /// The checkpoint is in the current format, so a faculty never decoded can be written to the next checkpoint
     /// as its checked bytes (same encoding) instead of decoded and encoded again.
     current_format: bool,
@@ -1172,6 +1175,7 @@ impl Faculties {
             records: Lazy::ready(Records::default()),
             radius: None,
             competence_kb: true,
+            labels_marked: true,
             current_format: true,
             clean: Default::default(),
         }
@@ -2584,6 +2588,20 @@ fn check_plain(p: &Path, dir: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Checks that `dir` is a plain folder and holds a body. A mistyped folder is the most frequent mistake, so it is said in
+/// words; the text names no path, because it can reach the client of a server (CWE-209).
+///
+/// # Errors
+/// No such folder, no checkpoint in it, a link or a file in its place (CWE-59).
+fn check_body(dir: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(dir.join(CHECKPOINT_FILE)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!(
+            "no nxdb body there: the folder is missing or holds no {CHECKPOINT_FILE}"
+        )),
+        _ => check_plain(dir, true),
+    }
+}
+
 /// Opens body file `p` (read, plus write when `write`), which must be a regular file, and returns it with its
 /// length (NXDB-58.11b: one open and one `fstat` instead of `lstat` + open + `fstat`).
 ///
@@ -2633,6 +2651,11 @@ const NEEDS_ATTR: &str = "body_needs";
 /// that came from a peer.
 const NEEDS: [(&str, &str, &str); 1] = [("peer_labels", "atlas/json", "\"peer_label\":true")];
 
+/// NXDB-99: the checkpoint attribute that says "the labels in here carry a mark when a peer gave them". Without it a body
+/// that an older nxdb folded looks like one that holds own labels only, and names from other machines would leave under
+/// this machine's key (CWE-359). A reader that does not know the attribute passes over it.
+const MARKS_ATTR: &str = "label_marks";
+
 /// The names of [`NEEDS`] that apply to the checkpoint segments `segs`, comma-separated; `None` when none does. Taken
 /// from the bytes about to be written, so no writer can forget it and it goes when the last such field goes.
 fn needs_of(segs: &[(&'static str, Vec<u8>)]) -> Option<String> {
@@ -2645,6 +2668,63 @@ fn needs_of(segs: &[(&'static str, Vec<u8>)]) -> Option<String> {
     };
     let names: Vec<&str> = NEEDS.iter().filter(|n| used(n.1, n.2)).map(|n| n.0).collect();
     (!names.is_empty()).then(|| names.join(","))
+}
+
+/// The ids of the screens whose label was given on this machine, as the journal of the body in `dir` tells it up to
+/// record `upto`: the own labels of the journal's base, and every screen that a label record names. A label from a peer
+/// never replaces another one, so a screen with a label record holds its own label.
+///
+/// # Errors
+/// A damaged base or journal; a body whose history was cut after `upto` (another program wrote meanwhile).
+fn own_labels(dir: &Path, upto: u64) -> Result<std::collections::BTreeSet<String>, String> {
+    let mut own = Default::default();
+    own_labels_into(dir, upto, &mut own)?;
+    Ok(own)
+}
+
+/// As [`own_labels`], for a body whose old history may be damaged: the labels that can still be shown to be this machine's.
+/// Every other one then counts as another machine's.
+///
+/// Damage in old records must not stop a person from working in the body, or from trimming it, which is what makes it whole
+/// again: an nxdb without the marks did both without reading these records.
+///
+/// # Errors
+/// A body whose history was cut after `upto`.
+///
+/// # Security
+/// Fails closed: the hash chain covers every record that counts here, and a label without one is never shared (CWE-359).
+fn own_labels_known(dir: &Path, upto: u64) -> Result<std::collections::BTreeSet<String>, String> {
+    let mut own = Default::default();
+    match own_labels_into(dir, upto, &mut own) {
+        Err(e) if e == CHANGED_MEANWHILE => Err(e),
+        _ => Ok(own),
+    }
+}
+
+/// The error of [`own_labels`] when another program cut the history meanwhile.
+const CHANGED_MEANWHILE: &str = "the body changed meanwhile; try again";
+
+/// Collects into `own` what [`own_labels`] returns; on damage it holds the labels up to there.
+fn own_labels_into(dir: &Path, upto: u64, own: &mut std::collections::BTreeSet<String>) -> Result<(), String> {
+    let (c, base, _) = base_state(dir)?;
+    if c.base_seq > upto {
+        return Err(CHANGED_MEANWHILE.into());
+    }
+    own.extend(base.atlas()?.own_labels());
+    let jf = open_journal(dir, &c)?;
+    scan(&jf, 0, None, c.base_seq, &c.base_head, c.base_t, |r, _| {
+        if r.seq > upto {
+            return Ok(false);
+        }
+        // Only the few records that name the operation are parsed (its name can also stand inside a text).
+        if r.op.contains("atlas_label") {
+            if let Op::AtlasLabel { id, .. } = parse_op(r.op, r.seq)? {
+                own.insert(id);
+            }
+        }
+        Ok(true)
+    })
+    .map(|_| ())
 }
 
 /// Checks a checkpoint's needs list against what this program knows.
@@ -2751,6 +2831,7 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
         records: Lazy::pending_kb(lazy("records/kb")?, 8, kb_sha("records/kb")),
         radius: None,
         competence_kb: version >= 5,
+        labels_marked: get(MARKS_ATTR) == Some("1"),
         current_format: version == FORMATS.len(),
         clean: Default::default(),
     };
@@ -2758,7 +2839,8 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
 }
 
 /// Writes a checkpoint partition at `dest` (temp file + atomic rename; replaces an existing one) holding `segs`
-/// (from [`Faculties::segments`]). Returns the partition's root (hex).
+/// (from [`Faculties::segments`]). Returns the partition's root (hex). The labels in `segs` must carry their marks
+/// ([`Body::settle_label_marks`]): the checkpoint says so ([`MARKS_ATTR`]).
 fn write_checkpoint(dest: &Path, c: &Ckpt, segs: &[(&'static str, Vec<u8>)]) -> Result<String, String> {
     if segs.iter().any(|(_, v)| v.len() as u64 > MAX_SEGMENT_BYTES) {
         return Err("body checkpoint segment above the 1 GiB cap".into());
@@ -2808,6 +2890,7 @@ fn write_checkpoint_with(
     ] {
         w.set_attr(k, &v);
     }
+    w.set_attr(MARKS_ATTR, "1");
     if let Some(needs) = needs_of(segs) {
         w.set_attr(NEEDS_ATTR, &needs);
     }
@@ -2987,6 +3070,10 @@ pub struct VerifyReport {
     pub undo_files_checked: u64,
     /// Code edits whose undo bytes were dropped under the budget (they can no longer be undone).
     pub undo_files_expired: u64,
+    /// Stored values whose fractions differ from the journal in the last bits only: an nxdb before 2026-12-26 read them
+    /// so and wrote them into the checkpoint. The body is sound.
+    #[serde(skip_serializing_if = "none_rounded")]
+    pub values_rounded: u64,
     /// NXDB-58.11d: the tail index (`body.tail`): `none`; `ok` (it equals a replay of the journal to its record);
     /// `unused` (it names another checkpoint, its header does not check, or its record is not on the journal:
     /// readers ignore it); `damaged` (a block fails its hash: readers drop it when they reach that block). An index
@@ -2996,6 +3083,11 @@ pub struct VerifyReport {
     /// given; then nothing vouches for the records after the latest checkpoint being all there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head_found: Option<bool>,
+}
+
+/// Whether [`VerifyReport::values_rounded`] has nothing to say.
+fn none_rounded(n: &u64) -> bool {
+    *n == 0
 }
 
 /// Counts for a status display.
@@ -3159,7 +3251,7 @@ impl Body {
     /// # Errors
     /// Another writer for 5 s, or a missing / damaged checkpoint or journal.
     pub fn open_rw(dir: &Path) -> Result<Body, String> {
-        check_plain(dir, true)?;
+        check_body(dir)?;
         let l = lock(dir)?;
         let mut b = Body::open_inner(dir, Some(l), false)?;
         b.cleanup()?;
@@ -3269,7 +3361,7 @@ impl Body {
     /// Opens a body: a writer with `lock`, else a reader, which uses a valid tail index when `use_tail`
     /// (NXDB-58.11d) and otherwise scans the whole tail.
     fn open_inner(dir: &Path, lock: Option<File>, use_tail: bool) -> Result<Body, String> {
-        check_plain(dir, true)?;
+        check_body(dir)?;
         // A reader racing a writer's `trim` may find the journal its checkpoint names already replaced: read again.
         let mut tries = 0;
         let (c, mut fac, cbytes, jf) = loop {
@@ -3844,8 +3936,54 @@ impl Body {
     ///
     /// # Errors
     /// `bad_app`, `too_large`, load errors.
+    ///
+    /// # Security
+    /// With `include_labels`, only labels given on this machine are shared (NXDB-99, CWE-359). A body that an nxdb
+    /// without the marks wrote is asked through its journal first; a label from before the journal's start is of
+    /// unknown origin and stays here.
     pub fn atlas_export_peer(&self, apps: &[String], include_labels: bool) -> Result<PeerSegment, String> {
-        self.atlas()?.export_peer(apps, include_labels)
+        let own = if include_labels { self.unmarked_own()? } else { None };
+        self.atlas()?.export_peer_with(apps, include_labels, own.as_ref())
+    }
+
+    /// How many labels [`Body::atlas_export_peer`] leaves out for `apps` although labels are shared, because they came
+    /// from other machines or it is not known who gave them.
+    ///
+    /// # Errors
+    /// Load errors.
+    pub fn labels_left_out(&self, apps: &[String]) -> Result<usize, String> {
+        let own = self.unmarked_own()?;
+        Ok(self.atlas()?.labels_not_own(apps, own.as_ref()))
+    }
+
+    /// The screens with an own label, from the journal, when the checkpoint of an older nxdb does not mark them.
+    fn unmarked_own(&self) -> Result<Option<std::collections::BTreeSet<String>>, String> {
+        if self.fac.0.labels_marked {
+            return Ok(None);
+        }
+        own_labels_known(&self.dir, self.seq).map(Some)
+    }
+
+    /// NXDB-99: gives the labels of a body that an older nxdb wrote their marks, before this writer writes a checkpoint.
+    /// Once per body: the checkpoint then names the need `peer_labels` when a label is another machine's. The journal still
+    /// says who gave which label; one from before the journal's start, or from behind a damaged record, counts as another
+    /// machine's ([`Atlas::mark_labels`]). A body without labels has nothing to look up.
+    ///
+    /// # Errors
+    /// Another program cut the history meanwhile; load errors of the atlas.
+    fn settle_label_marks(&mut self) -> Result<(), String> {
+        if self.fac.0.labels_marked {
+            return Ok(());
+        }
+        if !self.fac.0.atlas()?.has_labels() {
+            self.fac.0.labels_marked = true;
+            return Ok(());
+        }
+        let own = own_labels_known(&self.dir, self.seq)?;
+        self.fac.0.atlas_mut()?.mark_labels(&own);
+        self.fac.0.clean[0] = None;
+        self.fac.0.labels_marked = true;
+        Ok(())
     }
 
     // ---------------------------------------------------------------------------------------------- ledger
@@ -4307,7 +4445,8 @@ impl Body {
     ///
     /// # Errors
     /// `bad_name`, `bad_min`, `skill_exists`, `too_many_skills`, `no_route`, `already_there`, `too_long`,
-    /// `not_proven`, `unknown_state`, `read_only`, journal errors.
+    /// `not_proven`, `unknown_state`, `read_only`, journal errors; `typing_left_out` when text was typed on a screen of
+    /// the route without changing the screen ([`Body::skill_compile_with`] says what to do with it).
     pub fn skill_compile(&mut self, name: &str, from: &str, goal: &str, min_successes: u64) -> Result<Skill, String> {
         self.skill_compile_tagged(name, from, goal, min_successes, None)
     }
@@ -4325,16 +4464,32 @@ impl Body {
         min_successes: u64,
         intent: Option<&str>,
     ) -> Result<Skill, String> {
+        let c = self.skill_compile_with(name, from, goal, min_successes, intent, Typing::Ask)?;
+        Ok(c.skill)
+    }
+
+    /// [`Body::skill_compile_tagged`] with the choice what to do with text that was typed on a screen of the route
+    /// without changing it. The answer names every step on the route's screens that is not in the skill.
+    ///
+    /// # Errors
+    /// As [`Body::skill_compile_tagged`]; `typing_left_out` only with [`Typing::Ask`].
+    pub fn skill_compile_with(
+        &mut self,
+        name: &str,
+        from: &str,
+        goal: &str,
+        min_successes: u64,
+        intent: Option<&str>,
+        typing: Typing,
+    ) -> Result<Compiled, String> {
         // SECURITY: allow-listed intent words only (CWE-20); checked again on every replay (check_shape).
         crate::body_skills::check_intent(intent)?;
-        let mut r = self
-            .fac
-            .0
-            .skills()?
-            .compile(self.fac.0.atlas()?, name, from, goal, min_successes)?;
+        let skills = self.fac.0.skills()?;
+        let (mut r, left_out) = skills.compile(self.fac.0.atlas()?, name, from, goal, min_successes, typing)?;
         r.intent = intent.map(str::to_string);
         self.skill_add(name, r, false)?;
-        self.fac.0.skills()?.get(name).ok_or_else(|| "unknown_skill".into())
+        let skill = self.fac.0.skills()?.get(name).ok_or("unknown_skill")?;
+        Ok(Compiled { skill, left_out })
     }
 
     fn skill_add(&mut self, name: &str, r: SkillRec, peer: bool) -> Result<(), String> {
@@ -4925,6 +5080,7 @@ impl Body {
         };
         let p = self.dir.join(CHECKPOINT_FILE);
         let mut c = c;
+        self.settle_label_marks()?;
         let segs = self.fac.0.segments(true)?;
         c.root = write_checkpoint(&p, &c, &segs)?;
         sync_dir(&self.dir)?;
@@ -4969,6 +5125,8 @@ impl Body {
         if self.ckpt.base_seq == self.seq {
             return Ok(());
         }
+        // The journal that tells who gave a label goes away below.
+        self.settle_label_marks()?;
         let old_j = self.dir.join(self.ckpt.journal_name());
         let old_b = (self.ckpt.base_seq > 0).then(|| self.dir.join(base_name(self.ckpt.base_seq)));
         let c = Ckpt {
@@ -5023,6 +5181,8 @@ impl Body {
         if self.writer.is_none() || self.seq != self.ckpt.seq || self.journal_len <= keep_bytes {
             return Ok(());
         }
+        // The records that tell who gave a label may go away below.
+        self.settle_label_marks()?;
         let cut_min = self.journal_len - keep_bytes;
         let (c, mut fac, _) = base_state(&self.dir)?;
         if c.seq != self.ckpt.seq || c.journal_len != self.journal_len {
@@ -5146,6 +5306,7 @@ impl Body {
 
     /// Lists the journal records (oldest first) with `t` in `from..=to`, at most `limit`.
     pub fn records(dir: &Path, from: u64, to: u64, limit: usize) -> Result<Vec<Record>, String> {
+        check_body(dir)?;
         let (c, _, _) = read_checkpoint(&dir.join(CHECKPOINT_FILE))?;
         let jf = open_journal(dir, &c)?;
         let mut out = Vec::new();
@@ -5179,7 +5340,7 @@ impl Body {
     /// # Errors
     /// As [`Body::verify`]. A head that is not there is no error: it is reported.
     pub fn verify_with(dir: &Path, head: Option<&str>) -> Result<VerifyReport, String> {
-        check_plain(dir, true)?;
+        check_body(dir)?;
         let cp = dir.join(CHECKPOINT_FILE);
         let mut r = PartitionReader::open(&cp).map_err(|_| "the body checkpoint does not open".to_string())?;
         r.verify_all()
@@ -5201,7 +5362,13 @@ impl Body {
                 return Err("a keyed-blocks index attribute does not match its segment".into());
             }
         }
-        let (c, latest, cbytes) = read_checkpoint(&cp)?;
+        let (c, mut latest, cbytes) = read_checkpoint(&cp)?;
+        if !latest.labels_marked {
+            // NXDB-99: a checkpoint of an older nxdb does not say which labels came from a peer. The replay below does, so
+            // the checkpoint gets the marks the journal gives; everything else must be equal as it stands.
+            let own = own_labels(dir, c.seq)?;
+            latest.atlas_mut()?.mark_labels(&own);
+        }
         let (_, mut fac, _) = base_state(dir)?;
         let jf = open_journal(dir, &c)?;
         let flen = jf.metadata().map_err(|_| "cannot read the body journal")?.len();
@@ -5225,7 +5392,24 @@ impl Body {
         }
         // Every faculty decoded on both sides (no pass-through): a malformed segment fails here.
         let want = latest.segments(false)?;
-        let mut matched = c.seq == c.base_seq && fac.segments(false)? == want;
+        let mut values_rounded = 0;
+        // Equal byte for byte, or equal but for the last bits of fractions in the records (see `values_rounded`).
+        let mut same = |fac: &Faculties| -> Result<bool, String> {
+            let got = fac.segments(false)?;
+            if got == want {
+                return Ok(true);
+            }
+            let others_equal = got.len() == want.len()
+                && got.iter().zip(&want).all(|(a, b)| a == b || (a.0 == b.0 && a.0 == "records/kb"));
+            let rounded = if others_equal {
+                fac.records()?.differ_by_rounding(latest.records()?)
+            } else {
+                None
+            };
+            values_rounded = rounded.unwrap_or(0);
+            Ok(rounded.is_some())
+        };
+        let mut matched = c.seq == c.base_seq && same(&fac)?;
         let mut at_ckpt = None;
         if c.seq == c.base_seq {
             fac.tracking_reset();
@@ -5239,7 +5423,7 @@ impl Body {
                 .map_err(|e| format!("journal record {} breaks a faculty rule: {e}", rec.seq))?;
             if rec.seq == c.seq {
                 at_ckpt = Some((rec.h().to_string(), end));
-                matched = fac.segments(false)? == want;
+                matched = same(&fac)?;
                 // The keyed faculties' changes are tracked from the checkpoint on, as a writer's are.
                 fac.tracking_reset();
             }
@@ -5322,6 +5506,7 @@ impl Body {
             checkpoint_bytes: cbytes,
             undo_files_checked: checked,
             undo_files_expired: expired,
+            values_rounded,
             tail_index: tail_state.to_string(),
             head_found,
         })
@@ -5406,14 +5591,20 @@ fn history_from(dir: &Path, h: History, at: u64) -> Result<Body, String> {
 
 /// The state at the journal's base: genesis (empty) or the `base-<seq>.nxdbp` written by `trim`.
 fn base_state(dir: &Path) -> Result<(Ckpt, Faculties, u64), String> {
-    check_plain(dir, true)?;
+    check_body(dir)?;
     let (c, _, cbytes) = read_checkpoint(&dir.join(CHECKPOINT_FILE))?;
     if c.base_seq == 0 {
         return Ok((c, Faculties::empty(), cbytes));
     }
-    let (b, fac, _) = read_checkpoint(&dir.join(base_name(c.base_seq)))?;
+    let (b, mut fac, _) = read_checkpoint(&dir.join(base_name(c.base_seq)))?;
     if b.seq != c.base_seq || b.head != c.base_head || b.t != c.base_t {
         return Err("the body base does not match its checkpoint".into());
+    }
+    if !fac.labels_marked {
+        // SECURITY: nothing is left that says who gave the labels of a base from an older nxdb, so they count as other
+        // machines' and are never shared (CWE-359).
+        fac.atlas_mut()?.mark_labels(&Default::default());
+        fac.labels_marked = true;
     }
     Ok((c, fac, cbytes))
 }
@@ -8849,6 +9040,7 @@ mod tests {
         b.fold().unwrap();
         assert_eq!(needs(CHECKPOINT_FILE), None);
         drop(b);
+
         assert!(Body::verify(&d).unwrap().checkpoint_matches);
         // A list from a later version: the first name this one does not know.
         assert!(check_needs(None).is_ok() && check_needs(Some("peer_labels")).is_ok());
@@ -8867,5 +9059,181 @@ mod tests {
             assert_eq!(check_needs(Some(bad)).unwrap_err(), "bad body checkpoint", "{bad:?}");
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The checkpoint `name` in `d` as an nxdb without the label marks wrote it: no `peer_label`, no `body_needs`.
+    fn as_older_nxdb(d: &Path, name: &str) {
+        let cp = d.join(name);
+        let (c, f, _) = read_checkpoint(&cp).unwrap();
+        let mut segs = f.segments(false).unwrap();
+        drop(f);
+        let atlas = String::from_utf8(segs[0].1.clone()).unwrap();
+        segs[0].1 = atlas.replace(",\"peer_label\":true", "").into_bytes();
+        let names: Vec<&str> = segs.iter().map(|s| s.0).collect();
+        rewrite_checkpoint(&cp, FORMAT, &names, &(c, segs.clone()));
+    }
+
+    /// Fractions in stored records: a folded body opens and verifies, also when an older nxdb read one of them a last bit
+    /// off before it wrote the checkpoint. Any other difference still fails.
+    #[test]
+    fn stored_fractions_do_not_damage_a_body() {
+        let d = tmp("fractions");
+        let mut b = Body::create(&d).unwrap();
+        let mut x = 0.123_456_789_f64;
+        for i in 0..200 {
+            x = 3.7 * x * (1.0 - x);
+            b.stores_write(vec![RecSet::put("aff", &format!("k{i}"), serde_json::json!({ "p": x }))])
+                .unwrap();
+        }
+        b.fold().unwrap();
+        drop(b);
+        let v = Body::verify(&d).unwrap();
+        assert!(v.checkpoint_matches && v.values_rounded == 0, "{v:?}");
+        assert!(!serde_json::to_string(&v).unwrap().contains("values_rounded"));
+        use crate::body_records::RecordsView;
+        let last = |b: &Body| b.stores().unwrap().get("aff", "k199").unwrap()["p"].as_f64().unwrap();
+        assert_eq!(last(&Body::open(&d).unwrap()).to_bits(), x.to_bits());
+
+        let refold = |steps: u64| {
+            let mut b = Body::open_rw(&d).unwrap();
+            let y = f64::from_bits(x.to_bits() + steps);
+            b.task_add(None, "one", None, 1).unwrap();
+            let p = [RecSet::put("aff", "k199", serde_json::json!({ "p": y }))];
+            b.fac.0.records.get_mut(&dec_records).unwrap().apply(&p).unwrap();
+            b.fold().unwrap();
+        };
+        refold(1);
+        let v = Body::verify(&d).unwrap();
+        assert!(v.checkpoint_matches && v.values_rounded == 1, "{v:?}");
+        refold(100);
+        assert!(Body::verify(&d).unwrap_err().contains("does not equal a replay"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// NXDB-99 for bodies that an older nxdb folded: the names other machines gave are found again in the journal, so
+    /// they never leave under this machine's key, and the body verifies.
+    #[test]
+    fn names_from_other_machines_are_told_apart_in_a_body_of_an_older_nxdb() {
+        let d = tmp("peer-label-old");
+        let mut b = Body::create(&d).unwrap();
+        let apps = ["mail".to_string()];
+        let see = |b: &mut Body, name: &str| b.observe_tree("mail", &node("window", name, vec![])).unwrap().id;
+        let (theirs, mine, both) = (see(&mut b, "Inbox"), see(&mut b, "Sent"), see(&mut b, "Drafts"));
+        let peer = |id: &str, label: &str| body_atlas::PeerState {
+            id: id.into(),
+            app: "mail".into(),
+            source: "tree".into(),
+            dhash: None,
+            nodes: 1,
+            label: Some(label.into()),
+        };
+        let seg = PeerSegment {
+            states: vec![peer(&theirs, "their inbox"), peer(&both, "their drafts")],
+            edges: vec![],
+        };
+        b.atlas_import_peer(&seg, &apps).unwrap();
+        b.label(&mine, "my sent").unwrap();
+        b.label(&both, "my drafts").unwrap();
+        b.fold().unwrap();
+        drop(b);
+        let shared = |b: &Body| {
+            let s = b.atlas_export_peer(&apps, true).unwrap();
+            let mut v: Vec<String> = s.states.into_iter().filter_map(|x| x.label).collect();
+            v.sort();
+            (v, b.labels_left_out(&apps).unwrap())
+        };
+        let want = (vec!["my drafts".to_string(), "my sent".to_string()], 1);
+        assert_eq!(shared(&Body::open(&d).unwrap()), want);
+        // Every checkpoint of this nxdb says that its labels are marked.
+        let marked = |d: &Path| {
+            let r = PartitionReader::open(&d.join(CHECKPOINT_FILE)).unwrap();
+            r.manifest().attrs.contains_key(MARKS_ATTR)
+        };
+        assert!(marked(&d));
+
+        as_older_nxdb(&d, CHECKPOINT_FILE);
+        assert!(!marked(&d));
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        assert_eq!(shared(&Body::open(&d).unwrap()), want, "asked from the journal, nothing written");
+        assert!(!marked(&d));
+        // The next fold writes the marks.
+        let mut b = Body::open_rw(&d).unwrap();
+        b.task_add(None, "one", None, 1).unwrap();
+        b.fold().unwrap();
+        drop(b);
+        assert!(marked(&d));
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        assert_eq!(shared(&Body::open(&d).unwrap()), want);
+
+        // Cut by the older nxdb: nothing says any more who gave a name from before the cut, so all of them stay here
+        // until the person names the screen again.
+        let mut b = Body::open_rw(&d).unwrap();
+        b.trim().unwrap();
+        let base = base_name(b.status().unwrap().base_seq);
+        drop(b);
+        assert_eq!(shared(&Body::open(&d).unwrap()), want, "cut by this nxdb the marks stay");
+        as_older_nxdb(&d, CHECKPOINT_FILE);
+        as_older_nxdb(&d, &base);
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        assert_eq!(shared(&Body::open(&d).unwrap()), (vec![], 3));
+        let mut b = Body::open_rw(&d).unwrap();
+        b.label(&mine, "my sent").unwrap();
+        assert_eq!(shared(&b), (vec!["my sent".to_string()], 2));
+        b.fold().unwrap();
+        drop(b);
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        assert_eq!(shared(&Body::open(&d).unwrap()), (vec!["my sent".to_string()], 2));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Damage in the old history of a body that an older nxdb folded stops neither its use nor `trim`, which makes it whole
+    /// again: the look for the names' marks leaves out what cannot be read. A name from behind the damage is not shared.
+    #[test]
+    fn old_damage_does_not_stop_a_body_of_an_older_nxdb() {
+        for with_names in [false, true] {
+            let d = tmp(&format!("old-damage-{with_names}"));
+            let mut b = Body::create(&d).unwrap();
+            let apps = ["mail".to_string()];
+            let ids = ["Inbox", "Sent"].map(|n| b.observe_tree("mail", &node("window", n, vec![])).unwrap().id);
+            if with_names {
+                b.label(&ids[0], "early").unwrap();
+            }
+            b.task_add(None, "before the damage", None, 1).unwrap();
+            let jp = d.join(b.ckpt.journal_name());
+            let hurt = usize::try_from(b.journal_len).unwrap() - 30;
+            if with_names {
+                b.label(&ids[1], "late").unwrap();
+            }
+            b.fold().unwrap();
+            drop(b);
+            as_older_nxdb(&d, CHECKPOINT_FILE);
+            let mut j = std::fs::read(&jp).unwrap();
+            j[hurt] ^= 1;
+            std::fs::write(&jp, &j).unwrap();
+            assert!(Body::verify(&d).is_err());
+
+            let shared = |b: &Body| {
+                let s = b.atlas_export_peer(&apps, true).unwrap();
+                let v: Vec<String> = s.states.into_iter().filter_map(|x| x.label).collect();
+                (v, b.labels_left_out(&apps).unwrap())
+            };
+            let want = if with_names { (vec!["early".to_string()], 1) } else { (vec![], 0) };
+            assert_eq!(shared(&Body::open(&d).unwrap()), want);
+            let mut b = Body::open_rw(&d).unwrap();
+            // Past the size at which a writer folds on its own.
+            let folded = b.ckpt.seq;
+            for n in 0..200 {
+                b.task_add(None, &format!("{n} {}", "x".repeat(380)), None, 1).unwrap();
+            }
+            assert!(b.ckpt.seq > folded);
+            b.fold().unwrap();
+            drop(b);
+            assert_eq!(shared(&Body::open(&d).unwrap()), want);
+            assert!(Body::verify(&d).is_err(), "the damage is still reported");
+            Body::open_rw(&d).unwrap().trim().unwrap();
+            assert!(Body::verify(&d).unwrap().checkpoint_matches);
+            assert_eq!(shared(&Body::open(&d).unwrap()), want);
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 }

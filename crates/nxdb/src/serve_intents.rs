@@ -193,6 +193,8 @@ fn lower_hex(s: &str, len: usize) -> Option<Vec<u8>> {
 /// # Parameters
 /// - `root`: the store folder; `id`: the pack id from the route (the report must name the same one).
 /// - `body`: the report as JSON (UNTRUSTED); `now_ms`: this server's time.
+/// - `k`: how many distinct keys close a gap on this server (`--warn-k`), as for [`pack_rows`] and [`board`]: the sender
+///   must not read "closed" where the board says "open".
 ///
 /// # Errors
 /// `bad_report` (shape, pattern, signature or time), `not_found` (no such pack), `no_such_pair` (the pack has no
@@ -202,7 +204,7 @@ fn lower_hex(s: &str, len: usize) -> Option<Vec<u8>> {
 /// # Security
 /// Everything in the report is untrusted. The order is: size, shape, patterns, signature, then the pack's own signed
 /// pairs, then the caps; nothing is written before all of them pass (fail closed, CWE-20, CWE-347, CWE-345).
-pub fn record(root: &Path, id: &str, body: &[u8], now_ms: i64) -> Result<Answer, &'static str> {
+pub fn record(root: &Path, id: &str, body: &[u8], k: usize, now_ms: i64) -> Result<Answer, &'static str> {
     if body.len() > MAX_BODY_BYTES {
         return Err("bad_report");
     }
@@ -296,7 +298,7 @@ pub fn record(root: &Path, id: &str, body: &[u8], now_ms: i64) -> Result<Answer,
             version: &r.app_version,
             intent: &r.intent,
         },
-        crate::serve_votes::MIN_WARN_K,
+        k,
         now_ms,
     );
     let text = serde_json::to_vec(&book).map_err(|_| "io")?;

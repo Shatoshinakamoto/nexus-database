@@ -32,8 +32,10 @@
 // Security controls:
 //   - Integrity (NIST SI-7, CWE-345): the hash chain starts from the base's Merkle root, so a journal can only be
 //     replayed over the exact state it was written for; a record whose digest or payload hash fails stops the
-//     open (fail closed) unless it is the torn tail of an interrupted append (nothing valid after it), which is
-//     not committed by definition and is cut by the next writer (CWE-662).
+//     open (fail closed) unless it is the torn tail of an interrupted append, which is not committed by definition
+//     and is cut by the next writer (CWE-662). A torn tail is recognised by what such a write leaves: a record that
+//     ends with the file, or parts that were never written and read as zeros. Every other record that does not check
+//     is damage, also when its mark or its lengths are what changed.
 //   - Bounded parsing (CWE-20, CWE-400, CWE-190): the file is read up to 64 MiB, each head up to 16 MiB, each word
 //     blob up to 32 MiB; counts are checked against the bytes left before any loop; varints are at most 10 bytes;
 //     words must be single tokens (what `router::tokens` produces) of 1 to 1,024 bytes, topics allow-listed.
@@ -215,10 +217,10 @@ fn seed(kind: &Kind, h: &[u8]) -> [u8; 32] {
 /// Returns an inactive journal when there is no file, or when the file extends an older base whose records are all
 /// folded already (generation <= `base.generation`: a fold or compaction finished but the old journal was not yet
 /// removed; the next writer replaces it). With `verify_heads`, every record head is hashed against its record
-/// (callers that parse heads); word blobs are hashed when used ([`Journal::words_of`]).
+/// (callers that parse heads); word blobs are hashed when used ([`Journal::words_of`]). The last record is always checked
+/// whole, because an interrupted append can only be there.
 ///
-/// Errors (the store is refused, never guessed): a file that is not a journal, larger than 64 MiB, damaged before
-/// its last record, with generations that do not increase, or extending another state with newer records.
+/// Errors (the store is refused, never guessed): a file that is not a journal, larger than 64 MiB, damaged, with generations that do not increase, or extending another state with newer records.
 ///
 /// Security: every length is checked against the bytes left before slicing (CWE-20, CWE-125); the chain from the
 /// base's root binds the records to that state (NIST SI-7, CWE-345).
@@ -280,9 +282,9 @@ pub(crate) fn parse(kind: &'static Kind, mut b: Vec<u8>, base: &Base, verify_hea
     let mut records = Vec::new();
     while pos < b.len() {
         let rest = b.len() - pos;
-        // A record header that does not fit, or does not start with the magic, is a torn append (nothing valid
-        // can follow it: a writer cuts the tail before appending).
-        if rest < RECORD_HEADER || &b[pos..pos + 4] != RECORD_MAGIC {
+        // A record header that does not fit is a torn append (nothing can follow it: a writer cuts the tail before
+        // appending).
+        if rest < RECORD_HEADER {
             break;
         }
         let r = &b[pos..pos + RECORD_HEADER];
@@ -292,20 +294,34 @@ pub(crate) fn parse(kind: &'static Kind, mut b: Vec<u8>, base: &Base, verify_hea
         let head_sha: [u8; 32] = r[20..52].try_into().expect("32 bytes");
         let words_sha: [u8; 32] = r[52..84].try_into().expect("32 bytes");
         let digest: [u8; 32] = r[84..116].try_into().expect("32 bytes");
+        let damaged = || Err(format!("{file} is damaged; the store is inconsistent"));
+        // SECURITY: the header (mark, lengths, generation, hashes) is what was committed, or nothing in it is believed:
+        // a changed mark or length must not pass as "the file ends here", which dropped every later edit without a word
+        // (NIST SI-7, CWE-354).
+        if &r[..4] != RECORD_MAGIC || sha(&[&prev, &r[..RECORD_SIGNED]]) != digest {
+            if never_written(r, pos) && !whole_record_after(&b, pos) {
+                break;
+            }
+            return damaged();
+        }
         let total = RECORD_HEADER as u64 + head_len as u64 + words_len as u64;
-        if head_len > MAX_HEAD_BYTES || words_len > MAX_WORDS_BYTES || total > rest as u64 {
-            break; // lengths past the end: torn
+        if head_len > MAX_HEAD_BYTES || words_len > MAX_WORDS_BYTES {
+            return damaged(); // `append` writes no such record
+        }
+        if total > rest as u64 {
+            break; // the file ends inside the record: torn
         }
         let end = pos + total as usize;
         let head = pos + RECORD_HEADER..pos + RECORD_HEADER + head_len;
-        let ok =
-            sha(&[&prev, &r[..RECORD_SIGNED]]) == digest && (!verify_heads || sha(&[&b[head.clone()]]) == head_sha);
-        if !ok {
-            if end < b.len() {
-                // SECURITY: a bad record with bytes after it is damage, not a torn append (NIST SI-7).
-                return Err(format!("{file} is damaged; the store is inconsistent"));
+        let last = end == b.len();
+        let whole = (!(verify_heads || last) || sha(&[&b[head.clone()]]) == head_sha)
+            && (!last || sha(&[&b[head.end..end]]) == words_sha);
+        if !whole {
+            // The last record, with a part that was never written: torn.
+            if last && has_hole(&b, head.start..end) {
+                break;
             }
-            break;
+            return damaged();
         }
         if generation <= last_gen {
             return Err(format!(
@@ -345,6 +361,65 @@ pub(crate) fn parse(kind: &'static Kind, mut b: Vec<u8>, base: &Base, verify_hea
         last_generation: last_gen,
         appended: 0,
     })
+}
+
+/// Whether the record header `r`, at byte `pos` of the file, looks like one that a crash kept from being written: the disk
+/// gave the file its new length, but not all of its 512-byte sectors, so the bytes before or after a sector border are zero.
+///
+/// Security: damage changes bytes and seldom clears exactly such a part, so anything else is refused (NIST SI-7).
+fn never_written(r: &[u8], pos: usize) -> bool {
+    let zero = |b: &[u8]| b.iter().all(|x| *x == 0);
+    if zero(r) {
+        return true;
+    }
+    let border = pos.next_multiple_of(512);
+    // A header that starts on a border has no part before it: an empty part is no sign of anything (CWE-754).
+    border > pos && border < pos + r.len() && (zero(&r[border - pos..]) || zero(&r[..border - pos]))
+}
+
+/// Whether one of the 512-byte sectors that `range` of the file `b` touches holds only zeros there: a part of an append that
+/// a crash kept from being written.
+fn has_hole(b: &[u8], range: std::ops::Range<usize>) -> bool {
+    let mut at = range.start;
+    while at < range.end {
+        let next = (at + 1).next_multiple_of(512).min(range.end);
+        if b[at..next].iter().all(|x| *x == 0) {
+            return true;
+        }
+        at = next;
+    }
+    false
+}
+
+/// Whether a whole record (its head and words have the hashes that its header states) lies somewhere after byte `pos`. An
+/// interrupted append leaves nothing behind itself, so then the record at `pos` was committed and is damaged.
+///
+/// Security: at most four times the file's length is hashed; a file made to need more counts as damaged (CWE-400, CWE-407).
+fn whole_record_after(b: &[u8], pos: usize) -> bool {
+    let mut left = b.len().saturating_mul(4);
+    let mut at = pos + 1;
+    while at + RECORD_HEADER <= b.len() {
+        let Some(skip) = b[at..].windows(4).position(|w| w == RECORD_MAGIC) else {
+            return false;
+        };
+        at += skip;
+        let Some(r) = b.get(at..at + RECORD_HEADER) else {
+            return false;
+        };
+        let len = |i: usize| u32::from_le_bytes(r[i..i + 4].try_into().expect("4 bytes")) as usize;
+        let (head, words) = (at + RECORD_HEADER, at + RECORD_HEADER + len(4));
+        if let (Some(h), Some(w)) = (b.get(head..words), b.get(words..words + len(8))) {
+            let Some(rest) = left.checked_sub(h.len() + w.len()) else {
+                return true;
+            };
+            left = rest;
+            if sha(&[h])[..] == r[20..52] && sha(&[w])[..] == r[52..84] {
+                return true;
+            }
+        }
+        at += 1;
+    }
+    false
 }
 
 impl Journal {
@@ -885,6 +960,92 @@ mod tests {
         // Generations must increase; a short file is damage.
         std::fs::write(&p, &full[..HEADER_BYTES - 1]).unwrap();
         assert!(read(&d, &b, true).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Whatever byte of a committed record changes, the journal is refused or the record's own use fails; no later record
+    /// disappears without a word. An interrupted append, in every form a crash leaves, still opens.
+    #[test]
+    fn a_changed_byte_never_hides_a_later_record() {
+        let d = tmp("hidden");
+        let b = base(5);
+        let mut j = read(&d, &b, true).unwrap();
+        j.append(&d, &b, 6, b"{\"a\":1}", b"\x00").unwrap();
+        let first = j.len() as usize;
+        j.append(&d, &b, 7, b"{\"b\":2}", b"\x00").unwrap();
+        let second = j.len() as usize;
+        j.append(&d, &b, 8, b"{\"c\":3}", b"\x00").unwrap();
+        let p = d.join(JOURNAL_FILE);
+        let good = std::fs::read(&p).unwrap();
+        for keep in [first, good.len()] {
+            for at in HEADER_BYTES..keep {
+                for flip in [1u8, 0x80, 0xff] {
+                    let mut bad = good[..keep].to_vec();
+                    bad[at] ^= flip;
+                    std::fs::write(&p, &bad).unwrap();
+                    match read(&d, &b, true) {
+                        Err(e) => assert!(e.contains("damaged"), "byte {at}: {e}"),
+                        Ok(r) => {
+                            // Only the words are checked later, when they are used.
+                            assert!((0..r.records.len()).any(|i| r.words_of(i).is_err()), "byte {at} went unnoticed");
+                        }
+                    }
+                }
+            }
+        }
+        // A crash while the third record was written: the file ends early, or the end was never written.
+        for cut in second..good.len() {
+            std::fs::write(&p, &good[..cut]).unwrap();
+            assert_eq!(read(&d, &b, true).unwrap().records.len(), 2, "cut at {cut}");
+        }
+        let mut bad = good.clone();
+        bad[second..].fill(0);
+        std::fs::write(&p, &bad).unwrap();
+        assert_eq!(read(&d, &b, true).unwrap().records.len(), 2);
+        // A longer record that crosses borders of 512 bytes, each border in turn being the last or the first written.
+        let long = format!("{{\"c\":\"{}\"}}", "x".repeat(2000));
+        std::fs::write(&p, &good[..second]).unwrap();
+        let mut j = read(&d, &b, true).unwrap();
+        j.append(&d, &b, 8, long.as_bytes(), b"\x00").unwrap();
+        let good = std::fs::read(&p).unwrap();
+        for border in (second.next_multiple_of(512)..good.len()).step_by(512) {
+            for lost in [border..good.len(), second..border] {
+                let mut bad = good.clone();
+                bad[lost.clone()].fill(0);
+                std::fs::write(&p, &bad).unwrap();
+                for heads in [true, false] {
+                    assert_eq!(read(&d, &b, heads).unwrap().records.len(), 2, "never written: {lost:?}");
+                }
+            }
+        }
+        // A last record that starts exactly on such a border: a changed header is damage there, too, and only a header that
+        // was never written is not.
+        let fill = 1024 - (first + RECORD_HEADER + b"{\"b\":\"\"}".len() + 1);
+        std::fs::write(&p, &good[..first]).unwrap();
+        let mut j = read(&d, &b, true).unwrap();
+        j.append(&d, &b, 7, format!("{{\"b\":\"{}\"}}", "x".repeat(fill)).as_bytes(), b"\x00").unwrap();
+        assert_eq!(j.len(), 1024);
+        j.append(&d, &b, 8, b"{\"c\":3}", b"\x00").unwrap();
+        let mut bad = std::fs::read(&p).unwrap();
+        for at in 1024..1024 + RECORD_HEADER {
+            bad[at] ^= 1;
+            std::fs::write(&p, &bad).unwrap();
+            assert!(read(&d, &b, true).is_err_and(|e| e.contains("damaged")), "byte {at}");
+            bad[at] ^= 1;
+        }
+        bad[1024..].fill(0);
+        std::fs::write(&p, &bad).unwrap();
+        assert_eq!(read(&d, &b, true).unwrap().records.len(), 2);
+        // The same hole in a committed record, with another one after it, is damage.
+        let mut j = {
+            std::fs::write(&p, &good).unwrap();
+            read(&d, &b, true).unwrap()
+        };
+        j.append(&d, &b, 9, b"{}", b"\x00").unwrap();
+        let mut bad = std::fs::read(&p).unwrap();
+        bad[second..good.len()].fill(0);
+        std::fs::write(&p, &bad).unwrap();
+        assert!(read(&d, &b, true).unwrap_err().contains("damaged"));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

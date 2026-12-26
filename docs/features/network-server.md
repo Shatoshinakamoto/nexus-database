@@ -50,7 +50,8 @@ finds nothing and is not searched. A chat request whose last message has no text
 | No store in the folder, it does not open, or its word table fails its check | 503 `store unavailable` | 503 | 503 `store unavailable` |
 | A partition that should be searched cannot be read | 200, the partition is named in `partitions_unreadable` (topic and shard, for example `B/Z/z/s0`) | 200, counted in `partitions_unreadable` | 200 when other files hold hits, else 503 `part of the store is unreadable` |
 
-`nxdb serve` checks the folder before it starts: a folder without a store, with one that does not open, or with a router file
+`nxdb serve` checks the folder before it starts: a folder that does not exist (a mistyped path, a drive that is not
+connected) is always refused and never made. A folder without a store, with one that does not open, or with a router file
 that fails its check is refused (exit 1). Partition files are not read then: one that cannot be read is named in the
 answers (see the table). A folder without a store only gives a warning when the server has another use (`--packs`, `--embodied`, `--tenants`,
 `--receipt-log-key`, `--revocations-key`) or when loose partition files are in the folder. The folder of a tenant only
@@ -63,7 +64,7 @@ With `--packs`, the server also keeps a commons of signed embodied body packs (n
 
 | Route | Token | Result |
 |---|---|---|
-| `POST /v1/packs` | admin | body = one pack file (at most 4 MiB). Kept only if its signatures (v2: Ed25519 AND ML-DSA-65), head (every app id 1 to 64 of `A-Z a-z 0-9 . _ : -`), Merkle root and every segment present verify, and its recipes, sounds and vocal items pass the content rules every reader applies (no values in a recipe; a voice-derived item carries its speaker's signed consent to sharing, not expired); `NEXUS_REQUIRE_PQ=1` refuses v1. `{pack: summary, duplicate}`; codes `bad_pack`, `pq_required`, `irreversible_step`, `recipe_has_values_or_bad_step`, `needs_consent`, `consent_not_share`, `consent_expired`, `bad_consent` (400), `too_large` (413), `commons_full` (503, 10,000 packs) |
+| `POST /v1/packs` | admin | body = one pack file (at most 4 MiB). Refused with `irreversible_step` when a skill or an edge of its screen map sends, pays, deletes or the like. Kept only if its signatures (v2: Ed25519 AND ML-DSA-65), head (every app id 1 to 64 of `A-Z a-z 0-9 . _ : -`), Merkle root and every segment present verify, and its recipes, sounds and vocal items pass the content rules every reader applies (no values in a recipe; a voice-derived item carries its speaker's signed consent to sharing, not expired); `NEXUS_REQUIRE_PQ=1` refuses v1. `{pack: summary, duplicate}`; codes `bad_pack`, `pq_required`, `irreversible_step`, `recipe_has_values_or_bad_step`, `needs_consent`, `consent_not_share`, `consent_expired`, `bad_consent` (400), `too_large` (413), `commons_full` (503, 10,000 packs) |
 | `GET /v1/packs?after=<sha256>&limit=1..200` | any | `{packs: [{sha256, bytes, publisher, envelope, format, created_at, apps, segments}], next}` sorted by id |
 | `GET /v1/packs/<sha256>` | any | the exact pack bytes, re-hashed on every read (`pack_damaged` 500 if the file changed on disk) |
 
@@ -101,7 +102,8 @@ one (2.0-beta before 2.0). Versions are free text, so no rule is always right.
 `NXDB_PULL_TOKEN`) copies a primary's commons into another store, verifying every pack as if it were published there
 (`serve_packs::pull`); a replica can be stricter (`NEXUS_REQUIRE_PQ=1` skips Ed25519-only packs, counted as
 `refused`). A pack that an older primary stored and that fails a rule added since (the content rules of 2026-12-22,
-for example) is counted as `refused` too. Votes are not copied (they are stored without signatures).
+for example) is counted as `refused` too. When `refused` is over 0 the command ends with exit 1 after its report, also in a
+replica that is stricter on purpose: a script that keeps such a replica reads the number. Votes are not copied (they are stored without signatures).
 
 ### Receipt-log witness and revocation mirror (EMB-46 / EMB-47)
 

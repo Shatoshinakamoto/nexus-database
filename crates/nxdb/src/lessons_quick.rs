@@ -12,11 +12,10 @@
 //   - NIST SI-7: persisted lessons live in a verified NXDB partition (`lessons.nxdbp`).
 // =============================================================================
 
-use crate::partition::{PartitionReader, PartitionWriter, SegmentKind, MAX_MANIFEST_BYTES};
+use crate::families::write_single_seg;
+use crate::partition::{PartitionReader, SegmentKind};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::fs;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 const LESSONS_PART: &str = "lessons.nxdbp";
@@ -71,6 +70,13 @@ impl LessonStore {
         })
     }
 
+    /// The memory at `root` for questions only: nothing is made, and a folder without lessons answers none.
+    pub fn read_only(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+        }
+    }
+
     fn part_path(&self) -> PathBuf {
         self.root.join(LESSONS_PART)
     }
@@ -105,15 +111,7 @@ impl LessonStore {
         if len > MAX_LESSONS_JSON {
             return Err("lessons partition exceeds size cap".into());
         }
-        let cb = (1u64 << 20).max(len);
-        let mut w = PartitionWriter::create_replacing(&self.part_path(), cb, 65_536u64.min(MAX_MANIFEST_BYTES))
-            .map_err(|e| e.to_string())?;
-        w.set_attr("nxdb_kind", "lessons");
-        let mut cur = Cursor::new(bytes);
-        w.add_segment("lessons/json", SegmentKind::Meta, BTreeMap::new(), &mut cur, len)
-            .map_err(|e| e.to_string())?;
-        w.finish().map_err(|e| e.to_string())?;
-        Ok(())
+        write_single_seg(&self.part_path(), "lessons/json", SegmentKind::Meta, "nxdb_kind", "lessons", &bytes)
     }
 
     /// Stages a raw tool/test failure for later distillation.

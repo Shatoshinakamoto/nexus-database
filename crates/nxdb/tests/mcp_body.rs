@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use nxdb::body::Body;
+use nxdb::body_records::{RecSet, RecordsView};
 use nxdb::guards::Registry;
 use nxdb::mcp::Server;
 use nxdb::mcp_body::BodyTools;
@@ -437,6 +438,98 @@ fn a_writing_server_lets_others_write_between_its_calls() {
     let v = Body::verify(&b.0).unwrap();
     assert!(v.checkpoint_matches && !v.torn_tail, "{v:?}");
     assert_eq!(Body::open(&b.0).unwrap().ledger().unwrap().progress().pending, 4);
+}
+
+/// Point 55 (CWE-362): two servers hold one skill run. The one that did not go on with it hands out nothing, and a run
+/// that was ended stays ended and is counted once. Point 57: the reasons of `skill_resume` reach the agent.
+#[test]
+fn two_servers_never_both_hand_out_the_steps_of_one_run() {
+    let b = tmp("two-servers");
+    let mut p = Body::create(&b.0).unwrap();
+    let ids: Vec<String> = ["Draft", "Checked", "Sent"]
+        .iter()
+        .map(|n| {
+            let tree = json!({"role": "window", "name": n, "children": []});
+            p.observe_tree("mail", &serde_json::from_value(tree).unwrap()).unwrap().id
+        })
+        .collect();
+    let act = |t: &str| serde_json::from_value(json!({"kind": "click", "target": t})).unwrap();
+    for _ in 0..3 {
+        p.record(&ids[0], &act("button:Check"), &ids[1], true).unwrap();
+        p.record(&ids[1], &act("button:Send"), &ids[2], true).unwrap();
+    }
+    p.skill_compile("mail", &ids[0], &ids[2], 3).unwrap();
+    drop(p);
+    let (a, c) = (server(Some(&b.0), None, true), server(Some(&b.0), None, true));
+    let begin = || call(&a, "skill_begin", json!({"name": "mail", "current": ids[0]}))["run"].clone();
+    let counts = || {
+        let k = Body::open(&b.0).unwrap().skills().unwrap().get("mail").unwrap();
+        (k.ok, k.fail)
+    };
+
+    // The other server ends the run: the first one has nothing to go on with, and "Send" is not handed out.
+    let run = begin();
+    let on = call(&c, "skill_resume", json!({"run": run, "observed": ids[0]}));
+    assert_eq!(on["status"], json!("next"), "{on}");
+    call(&c, "skill_abort", json!({"run": run}));
+    let gone = json!({"error": "unknown_run"});
+    assert_eq!(call(&a, "skill_observe", json!({"run": run, "observed": ids[1]})), gone);
+    assert_eq!(call(&a, "skill_abort", json!({"run": run})), gone);
+    let vis = json!({"run": run, "visible": ["button:Check"]});
+    assert_eq!(call(&a, "skill_resolve", vis), gone);
+    assert_eq!(counts(), (0, 1), "counted once");
+    let left = call(&a, "skill_list", json!({}));
+    assert!(left.get("unfinished").is_none(), "{left}");
+
+    // The other server goes on with the run: the first one says so, and can take it over again from the screen.
+    let run = begin();
+    call(&c, "skill_resume", json!({"run": run, "observed": ids[0]}));
+    let send = call(&c, "skill_observe", json!({"run": run, "observed": ids[1]}));
+    assert_eq!(send["action"]["target"], json!("button:Send"), "{send}");
+    let moved = call(&a, "skill_observe", json!({"run": run, "observed": ids[1]}));
+    assert_eq!(moved, json!({"error": "run_moved"}));
+    let done = call(&a, "skill_resume", json!({"run": run, "observed": ids[2]}));
+    assert_eq!(done["status"], json!("done"), "{done}");
+    assert_eq!(
+        call(&c, "skill_observe", json!({"run": run, "observed": ids[2]})),
+        gone
+    );
+    assert_eq!(counts(), (1, 1));
+
+    // The one that resumes has the run, also while both stand at the same step.
+    let run = begin();
+    call(&c, "skill_resume", json!({"run": run, "observed": ids[0]}));
+    let moved = call(&a, "skill_observe", json!({"run": run, "observed": ids[1]}));
+    assert_eq!(moved, json!({"error": "run_moved"}));
+    let send = call(&c, "skill_observe", json!({"run": run, "observed": ids[1]}));
+    assert_eq!(send["action"]["target"], json!("button:Send"), "{send}");
+    call(&c, "skill_observe", json!({"run": run, "observed": ids[2]}));
+    assert_eq!(counts(), (2, 1));
+
+    // Either server may end a run that the other one has open, wherever it stands.
+    let run = begin();
+    call(&c, "skill_abort", json!({"run": run}));
+    assert_eq!(counts(), (2, 2));
+    assert_eq!(call(&a, "skill_observe", json!({"run": run, "observed": ids[1]})), gone);
+
+    // A position that names other content of the skill, and one that cannot be read.
+    let run = begin();
+    let mut at = Body::open(&b.0)
+        .unwrap()
+        .stores()
+        .unwrap()
+        .get("skill_run", run.as_str().unwrap())
+        .unwrap();
+    at["digest"] = json!("0".repeat(64));
+    let put = |v: Value| {
+        let set = RecSet::put("skill_run", run.as_str().unwrap(), v);
+        Body::open_rw(&b.0).unwrap().stores_write(vec![set]).unwrap();
+    };
+    put(at);
+    let resume = || call(&c, "skill_resume", json!({"run": run, "observed": ids[0]}));
+    assert_eq!(resume(), json!({"error": "skill_changed"}));
+    put(json!({"skill": "mail"}));
+    assert_eq!(resume(), json!({"error": "damaged_skill_run"}));
 }
 
 #[test]

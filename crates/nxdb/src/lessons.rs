@@ -121,7 +121,8 @@ const SAMPLE_SLACK: usize = 64;
 pub const STATUSES: &[&str] = &["open", "learned", "verified", "regressed", "unresolved"];
 
 /// A fixed error code (as catdb's `CatDbError`): `bad_tool`, `bad_signature`, `bad_status`, `bad_label`,
-/// `empty_text`, `not_found`, `no_fix`, `not_a_store`, `busy`, `io`, `damaged`, `store`, `too_many`.
+/// `empty_text`, `not_found`, `no_fix`, `not_a_store`, `busy`, `io`, `damaged`, `store`, `store_part_away`,
+/// `store_needs_two_topics`, `too_many`.
 ///
 /// Security: codes are static strings, never paths or file contents (CWE-209).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,10 +177,16 @@ pub struct Lesson {
     pub fix_source: Option<String>,
     /// 0..1: how much the fix is trusted (verified successes raise it, regressions halve it).
     pub confidence: f64,
-    /// Consolidated summary (set once samples were cleared).
+    /// Consolidated summary (set once samples were cleared). Always for the state above, also while the store still has an
+    /// older text about this lesson.
     pub summary: Option<String>,
     /// Raw samples still stored for this lesson.
     pub samples: i64,
+}
+
+/// Whether a verified fix of the lesson failed later and none was verified since.
+fn has_failed_fix(r: &Rec) -> bool {
+    matches!(r.status.as_str(), "regressed" | "learned") && r.reg > 0
 }
 
 /// Result of recording a failure.
@@ -193,6 +200,11 @@ pub struct FailureOutcome {
     /// What fixed it before, if anything (reference text, never executed).
     pub known_fix: Option<String>,
     pub confidence: f64,
+    /// Why the lesson's text in the store could not be brought up to date (a code of [`LessonError`]); absent when nothing
+    /// was to be done or it worked. The failure is recorded either way. Until the next failure or verified success of this
+    /// lesson, a question to the store may get the old text, which still praises the fix.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_not_updated: Option<&'static str>,
 }
 
 /// One candidate fix with its record (LRN-5).
@@ -707,10 +719,14 @@ fn chain_build(k: &ChainKind, header: &[String], lines: &[(u64, String)]) -> (Ve
 ///
 /// The store's own text can hold a file name, so only fixed codes leave this module (CWE-209). The one cause a
 /// person can fix by themselves gets its own code: a store with a single topic cannot route (`EditStore::open`
-/// refuses it), which PC run 2026-12-20 showed as a bare `store` after 3 lessons.
+/// refuses it), which PC run 2026-12-20 showed as a bare `store` after 3 lessons. So does a part of the store that is in
+/// an archive or on a warm drive that is not connected (the texts of `store::tiers::unreadable_hint`): it is not damaged
+/// and can be brought back.
 fn store_error(e: &str) -> LessonError {
     if e.contains("at least two topics") {
         LessonError("store_needs_two_topics")
+    } else if e.starts_with("partition ") && (e.contains(" is in archive ") || e.contains(" is on the warm drive")) {
+        LessonError("store_part_away")
     } else {
         LessonError("store")
     }
@@ -1397,7 +1413,11 @@ impl Lessons {
             fix: r.fix.clone(),
             fix_source: r.fix_source.clone(),
             confidence: r.conf,
-            summary: r.summary.clone(),
+            // Correctness: the text in the store can be behind (it could not be changed, or a fix was recorded since).
+            summary: match &r.summary {
+                Some(_) if self.summary_is_old(r) => Some(cut(&self.summary(r), MAX_SUMMARY_BYTES)),
+                s => s.clone(),
+            },
             samples: self.by_sig.get(&r.sig).map_or(0, |s| s.len() as i64),
         }
     }
@@ -1632,25 +1652,19 @@ impl Lessons {
                     r
                 }
             };
+            let mut summary_not_updated = None;
             // The taught summary goes into prompts: it must not praise a fix that failed again, also not when a new fix
             // was recorded since then (`learned`).
-            if matches!(rec.status.as_str(), "regressed" | "learned") && rec.reg > 0 && rec.summary.is_some() {
-                let lead = |t: &str| t.split(". ").next().unwrap_or("").to_string();
-                let taught = lead(rec.summary.as_deref().unwrap_or(""));
-                // Taught again when its first sentence is out of date: for a fix that nobody has tried, and otherwise
-                // only until the text says that the fix failed. An untried fix has a failure of its own after the next
-                // failure, so each is taught once, and a storm of failures does not edit the store each time (CWE-400).
-                let untried = rec.fixes.iter().any(|c| c.f == 0 && Some(&c.fix) == rec.fix.as_ref());
-                let old = (untried || !taught.ends_with(&format!("{FIX_FAILED})"))) && lead(&s.summary(&rec)) != taught;
-                if regressed || rec.passage.is_none() || old {
-                    // SECURITY: a store that cannot be edited (its lessons partition is archived or damaged) must not
-                    // stop the failure from being counted: the fix would keep its trust (CWE-755). The record then
-                    // names the passage that is still in the store, or none, and the next failure tries again.
-                    let mut next = rec.clone();
-                    match s.reteach(&mut next) {
-                        Ok(()) => rec = next,
-                        Err(_) => rec.passage = next.passage,
-                    }
+            let behind = regressed || rec.passage.is_none() || s.summary_is_old(&rec);
+            if has_failed_fix(&rec) && rec.summary.is_some() && behind {
+                // SECURITY: a store that cannot be edited (its lessons partition is archived or damaged) must not stop
+                // the failure from being counted: the fix would keep its trust (CWE-755). The record then names the
+                // passage that is still in the store, or none, and the next failure tries again.
+                let mut next = rec.clone();
+                match s.reteach(&mut next) {
+                    Ok(()) => rec = next,
+                    // Correctness: whoever records the failure learns that the old text still stands.
+                    Err(e) => (rec.passage, summary_not_updated) = (next.passage, Some(e.0)),
                 }
             }
             let out = FailureOutcome {
@@ -1660,6 +1674,7 @@ impl Lessons {
                 regressed,
                 known_fix: rec.fix.clone(),
                 confidence: rec.conf,
+                summary_not_updated,
             };
             s.commit(vec![Op::Put { l: Box::new(rec) }])?;
             s.sample_add(&sig, now, err, ctx, lim)?;
@@ -1699,7 +1714,7 @@ impl Lessons {
             }
             match self.delete_inner(sig) {
                 Ok(()) => gone += 1,
-                Err(LessonError("store")) if *taught => store_ok = false,
+                Err(LessonError("store" | "store_part_away")) if *taught => store_ok = false,
                 Err(e) => return Err(e),
             }
         }
@@ -1877,6 +1892,17 @@ impl Lessons {
             s.push_str(&format!(" While: {}.", cut(&c, 200)));
         }
         s
+    }
+
+    /// Whether the first sentence of the lesson's taught summary is out of date: for a fix that nobody has tried, and
+    /// otherwise only until the text says that the fix failed. An untried fix has a failure of its own after the next
+    /// failure, so each is taught once, and a storm of failures does not edit the store each time (CWE-400).
+    fn summary_is_old(&self, r: &Rec) -> bool {
+        let lead = |t: &str| t.split(". ").next().unwrap_or("").to_string();
+        let taught = lead(r.summary.as_deref().unwrap_or(""));
+        let untried = r.fixes.iter().any(|c| c.f == 0 && Some(&c.fix) == r.fix.as_ref());
+        let said = !untried && taught.ends_with(&format!("{FIX_FAILED})"));
+        has_failed_fix(r) && !said && lead(&self.summary(r)) != taught
     }
 
     /// Replaces the lesson's taught summary with one for its state now and notes it in `r`; the caller commits `r`, also

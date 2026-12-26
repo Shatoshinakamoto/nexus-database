@@ -8,11 +8,15 @@
 //!   - `nxdb store query`, `compose` and the tiers: which readers count, and that a count which cannot be written never
 //!     costs the answer.
 //!   - `nxdb store tiers apply | verify`: exit code 1 when nothing could be moved or a check found an error.
+//!   - A part of a store that is in an archive is not called damaged: the commands that need it say how to bring it back.
+//!   - A mistake that a command finds late shows the help of that command, not all of it.
+//!   - `nxdb compose --render`: a partition file that cannot be read is named on stderr (findings of 2026-12-26).
+//!   - A text that is one word of the longest length does not make the store unreadable afterwards.
 //!
 //! Inputs / outputs: a private temporary folder per test, removed at the end. No network, no keys.
 //!
 //! Security: regression tests for CWE-754 (unusual conditions not checked), CWE-459 (incomplete cleanup), CWE-248
-//! (uncaught exception) and NIST AC-6 (a command that reads writes nothing unless it was asked to).
+//! (uncaught exception), CWE-190 (a length that wraps) and NIST AC-6 (a command that reads writes nothing unless it was asked to).
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -556,6 +560,307 @@ fn tier_apply_and_verify_end_with_an_error_when_they_must() {
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(v["ok"] == false && !v["errors"].as_array().unwrap().is_empty(), "{v}");
     assert!(err_of(&out).contains("problems were found"), "{}", err_of(&out));
+}
+
+/// A part in an archive is not damaged. The commands that need every part of a store stop, name the command that brings
+/// it back, and work after it.
+#[test]
+fn an_archived_part_is_named_with_the_way_back() {
+    let t = tmp("away");
+    let st = small_store(&t);
+    // A lesson with a summary in the store.
+    let sig = ok(&["lessons", "record-failure", s(&st), "cargo", "error[E0433]: failed to resolve"]);
+    let sig = sig["signature"].as_str().unwrap().to_string();
+    let fix = ["lessons", "record-fix", s(&st), &sig, "add the crate to Cargo.toml"];
+    ok(&[&fix[..], &["--source", "person"]].concat());
+    ok(&["lessons", "verify", s(&st), &sig]);
+    ok(&["store", "compact", s(&st)]);
+    let (_, _, led) = with_tiers(&t, &st);
+    let to = |place: &str| {
+        let head = ["store", "tiers", s(&st), "move", "--to", place, "--all"];
+        ok(&[&head[..], &["--wear-ledger", s(&led)]].concat());
+    };
+    let (repo, page) = (t.0.join("repo"), t.0.join("page.txt"));
+    std::fs::write(&page, "tide tables of the northern harbour").unwrap();
+    ok(&["branch", "init", s(&repo)]);
+    ok(&["branch", "snapshot", s(&repo), "main", s(&st)]);
+    to("archive");
+
+    let before = files_of(&st);
+    let snapshot = ["branch", "snapshot", s(&repo), "main", s(&st)];
+    let apply = ["branch", "apply", s(&repo), "main", s(&st)];
+    let teach = ["store", "teach", s(&st), "--leaf", "A/X/x", "--file", s(&page)];
+    let delete = ["lessons", "delete", s(&st), &sig];
+    // Point 62: a citation that cannot be opened now says what to look at, like the question that gave it.
+    let e = err_of(&nxdb(&["notebook", "passage", s(&st), "1"]));
+    assert!(e.contains("source_unreadable: ") && e.contains("store tiers"), "{e}");
+    for args in [&snapshot[..], &apply, &teach, &delete] {
+        let out = nxdb(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {}", err_of(&out));
+        let e = err_of(&out);
+        assert!(e.contains(" archive ") && e.contains("move --to hot"), "{args:?}: {e}");
+        assert!(!e.contains("failed its check"), "{args:?}: {e}");
+    }
+    assert_eq!(files_of(&st), before, "a refused step changed the store");
+    to("hot");
+    for args in [&apply[..], &teach, &delete, &snapshot] {
+        ok(args);
+    }
+}
+
+/// `snapshot create` and `catdb-bridge export` copy what is in `parts/`: with a part on another tier they stop instead of
+/// writing something that looks complete. A bridge file is checked against the parts that are there.
+#[test]
+fn a_copy_without_the_parts_of_other_tiers_is_refused() {
+    let t = tmp("copies");
+    let st = small_store(&t);
+    let (snap, all, some) = (t.0.join("snap"), t.0.join("all.json"), t.0.join("some.json"));
+    let export = ["catdb-bridge", "export", s(&st)];
+    ok(&[&export[..], &[s(&all)]].concat());
+    // What an older nxdb exported while one part was away: the entries of the other parts.
+    let file = "p000000.nxdbp";
+    let part = std::fs::read(st.join("parts").join(file)).unwrap();
+    std::fs::remove_file(st.join("parts").join(file)).unwrap();
+    ok(&[&export[..], &[s(&some)]].concat());
+    std::fs::write(st.join("parts").join(file), part).unwrap();
+    ok(&["store", "slice", s(&st)]);
+    let (_, _, led) = with_tiers(&t, &st);
+    let query = |f: &Path| nxdb(&["catdb-bridge", "query", s(f), "--store", s(&st)]);
+    for place in ["warm", "archive"] {
+        let head = ["store", "tiers", s(&st), "move", "--part", file, "--to"];
+        ok(&[&head[..], &[place, "--wear-ledger", s(&led)]].concat());
+        for args in [&["snapshot", "create", s(&st), s(&snap)][..], &[&export[..], &[s(&t.0.join("x"))]].concat()] {
+            let out = nxdb(args);
+            assert_eq!(out.status.code(), Some(1), "{args:?}");
+            assert!(err_of(&out).contains("move --to hot"), "{args:?}: {}", err_of(&out));
+        }
+        assert!(!snap.exists() && !t.0.join("x").exists());
+        assert!(query(&some).status.success(), "{}", err_of(&query(&some)));
+        let e = err_of(&query(&all));
+        assert!(e.contains("cannot be checked") && e.contains("move --to hot"), "{e}");
+    }
+    ok(&["store", "tiers", s(&st), "move", "--to", "hot", "--all", "--wear-ledger", s(&led)]);
+    assert!(query(&all).status.success());
+    ok(&["snapshot", "create", s(&st), s(&snap)]);
+}
+
+/// The text form of a context has no field for it, so a file that was not read is named on stderr (findings of 2026-12-26,
+/// 42): before, the answer looked whole.
+#[test]
+fn a_context_as_text_says_that_a_file_was_not_read() {
+    let t = tmp("render");
+    let st = small_store(&t);
+    let ask = ["compose", s(&st), "river flows into the sea", "--render"];
+    let good = nxdb(&ask);
+    assert!(good.status.success() && good.stderr.is_empty(), "{}", err_of(&good));
+    for (p, bytes) in files_of(&st.join("parts")) {
+        std::fs::write(&p, &bytes[..bytes.len() / 2]).unwrap();
+    }
+    let out = nxdb(&ask);
+    assert!(err_of(&out).contains("could not be read"), "{}", err_of(&out));
+    let v = ok(&ask[..3]);
+    assert!(v["partitions_unreadable"].as_u64().unwrap() > 0, "{v}");
+}
+
+/// A mistyped folder is the most frequent mistake; "entity not found" did not say what was not found, nor in which of the
+/// stores that `mcp` was given (findings of 2026-12-26, 52).
+#[test]
+fn a_missing_store_folder_is_named() {
+    let t = tmp("nostore");
+    let st = small_store(&t);
+    let gone = t.0.join("gone");
+    for args in [
+        vec!["store", "query", s(&gone), "apple"],
+        vec!["store", "teach", s(&gone), "--leaf", "A/X/x", "--file", s(&t.0.join("corpus.jsonl"))],
+        vec!["compose", s(&gone), "apple"],
+    ] {
+        let e = err_of(&nxdb(&args));
+        assert!(e.contains("no nxdb store there"), "{args:?}: {e}");
+    }
+    let (good, bad) = (format!("good={}", s(&st)), format!("bad={}", s(&gone)));
+    let out = with_input(&["mcp", "--store", &good, "--store", &bad], "");
+    assert_eq!(out.status.code(), Some(1));
+    let e = err_of(&out);
+    assert!(e.contains(&format!("--store {bad}: no nxdb store there")), "{e}");
+
+    // Point 61: also where the folder was not opened as a store first. Nothing is made there.
+    let (store, body, folder) = ("no nxdb store there", "no nxdb body there", "there is no such folder");
+    let mind = t.0.join("mind");
+    ok(&["body", "init", s(&mind)]);
+    let g = s(&gone);
+    for (args, want) in [
+        (vec!["store", "tiers", g, "status"], store),
+        (vec!["store", "tiers", g, "plan"], store),
+        (vec!["store", "tiers", g, "apply", "--dry-run"], store),
+        (vec!["store", "tiers", s(&mind), "verify"], store),
+        (vec!["store", "compact", g], store),
+        (vec!["lessons", "lookup", g, "cargo", "error"], store),
+        (vec!["mcp", "--lessons", g], store),
+        (vec!["db", "show", g], "no nxdb database there"),
+        (vec!["db", "log", g], "no nxdb database there"),
+        (vec!["db", "commit", g], "no nxdb database there"),
+        (vec!["db", "show", g, "--generation", "1"], "no nxdb database there"),
+        (vec!["db", "verify", g, "--generation", "1"], "no nxdb database there"),
+        (vec!["lessons", "query", g, "cargo"], folder),
+        (vec!["tiers", "verify-seals", g], folder),
+        (vec!["body", "journal", "pending", s(&mind), "--root", g], folder),
+        (vec!["body", "journal", "undo", s(&mind), "1", "--root", g], folder),
+        (vec!["body", "status", g], body),
+        (vec!["body", "log", g], body),
+        (vec!["body", "task", "add", s(&t.0), "x"], body),
+        (vec!["mcp", "--body", g], body),
+        (vec!["code", "find", g, "main"], folder),
+        (vec!["mcp", "--code-root", g], folder),
+        (vec!["mcp", "--body", s(&mind), "--stores", "saga", "--journal-root", g], folder),
+        (vec!["mcp", "--body", s(&mind), "--stores", "saga", "--doctwin-root", g], folder),
+    ] {
+        let out = with_input(&args, "");
+        let e = err_of(&out);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {e}");
+        assert!(e.contains(want), "{args:?}: {e}");
+        if want == folder {
+            assert!(e.contains(g), "which folder is said: {e}");
+        }
+        assert!(!gone.exists(), "{args:?}");
+    }
+    assert!(!t.0.join("body.lock").exists() && !mind.join("edit.lock").exists());
+
+    // A folder that is there: a question makes nothing in it, and a check that has nothing to check does not pass.
+    let empty = t.0.join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    assert_eq!(ok(&["lessons", "query", s(&empty), "cargo"]), Value::Array(Vec::new()));
+    let e = err_of(&nxdb(&["tiers", "verify-seals", s(&empty)]));
+    assert!(e.contains("no tiers.json") && e.contains("store tiers <store> verify"), "{e}");
+    assert_eq!(std::fs::read_dir(&empty).unwrap().count(), 0);
+    // A generation that the database does not have.
+    let base = t.0.join("base");
+    ok(&["db", "init", s(&base), "--name", "kb"]);
+    for cmd in ["show", "verify"] {
+        let e = err_of(&nxdb(&["db", cmd, s(&base), "--generation", "99"]));
+        assert!(e.contains("has no generation 99") && e.contains("db log"), "{e}");
+    }
+}
+
+/// Point 60: a failure after a verified fix is always counted, but when the text about it in the store cannot be changed,
+/// questions still get "verified". Whoever records the failure is told, and the next record puts it right.
+#[test]
+fn an_old_lesson_text_that_stays_in_the_store_is_said() {
+    let t = tmp("oldtext");
+    let st = small_store(&t);
+    let error = "error[E0433]: failed to resolve: use of undeclared crate";
+    let fail = ["lessons", "record-failure", s(&st), "cargo", error];
+    let first = nxdb(&fail);
+    assert!(first.status.success() && first.stderr.is_empty(), "{}", err_of(&first));
+    let v: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert!(v.get("summary_not_updated").is_none(), "{v}");
+    let sig = v["signature"].as_str().unwrap().to_string();
+    ok(&["lessons", "record-fix", s(&st), &sig, "add the crate to Cargo.toml", "--source", "person"]);
+    ok(&["lessons", "verify", s(&st), &sig]);
+    ok(&["store", "compact", s(&st)]);
+    let (_, _, led) = with_tiers(&t, &st);
+    let to = |place: &str| {
+        let head = ["store", "tiers", s(&st), "move", "--to", place, "--all"];
+        ok(&[&head[..], &["--wear-ledger", s(&led)]].concat());
+    };
+    to("archive");
+    let out = nxdb(&fail);
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "the failure is recorded: {}", err_of(&out));
+    assert_eq!((&v["regressed"], &v["occurrences"]), (&true.into(), &2.into()), "{v}");
+    assert_eq!(v["summary_not_updated"], "store_part_away", "{v}");
+    let e = err_of(&out);
+    assert!(e.contains("the failure is recorded") && e.contains("move --to hot"), "{e}");
+    // The way on does not end in a second record of the same failure.
+    assert!(e.contains("do not record it again") && !e.contains("not done") && !e.contains("try again"), "{e}");
+    // The lesson itself is right at once: its text goes with its status.
+    let now = ok(&["lessons", "lookup", s(&st), "cargo", error]);
+    assert_eq!(now["status"], "regressed", "{now}");
+    assert!(now["summary"].as_str().unwrap().contains("status regressed: the error came back"), "{now}");
+    to("hot");
+    let lessons = || ok(&["store", "passages", s(&st), "--topic", "lessons"]).to_string();
+    assert!(!lessons().contains("regressed"), "{}", lessons());
+    let out = nxdb(&fail);
+    assert!(out.status.success() && out.stderr.is_empty(), "{}", err_of(&out));
+    assert!(lessons().contains("regressed"), "{}", lessons());
+}
+
+/// A mistake that only the command itself can find is shown with the lines of that command. All 230 lines of the help
+/// would push the message off the screen.
+#[test]
+fn a_late_usage_error_shows_the_help_of_its_command() {
+    let t = tmp("late");
+    let st = small_store(&t);
+    let (_, _, led) = with_tiers(&t, &st);
+    let router = st.join("router.nxdbp");
+    let token = "t".repeat(32);
+    let token = token.as_str();
+    let serve = ["serve", s(&st), "--packs", "--addr", "127.0.0.1:0", "--token", token, "--warn-k", "2"];
+    let cases: [(&[&str], &str); 4] = [
+        (&["store", "tiers", s(&st), "apply"], "--wear-ledger"),
+        (&["cat", s(&router), "x", "--offset", "1"], "--offset needs --len"),
+        (&["wear", "set", s(&led), s(&t.0), "--endurance-tb", "0.0001"], "--endurance-tb"),
+        (&serve, "--warn-k"),
+    ];
+    for (args, names) in cases {
+        let out = nxdb(args);
+        let e = err_of(&out);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {e}");
+        assert!(e.lines().next().unwrap().contains(names), "{args:?}: {e}");
+        assert!(e.lines().count() < 20 && e.contains(&format!("nxdb {} ", args[0])), "{args:?}: {e}");
+        assert!(!e.contains(token), "{e}");
+    }
+    // Point 62: a command that stops before its name is complete, and one that shares its code with others.
+    let long = nxdb(&["help"]).stdout.len();
+    for (args, first) in [
+        (&["store", "tiers"][..], "store tiers needs a store folder"),
+        (&["body", "skill"], "body skill needs a subcommand"),
+        (&["explain"], "explain needs a store folder"),
+        (&["explain", s(&st)], "explain needs a question"),
+        (&["compose-batch"], "compose-batch needs a store folder"),
+        (&["compose-batch", s(&st)], "compose-batch needs a questions file"),
+        (&["compose"], "compose needs a store folder"),
+    ] {
+        let out = nxdb(args);
+        let e = err_of(&out);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {e}");
+        assert!(e.starts_with(&format!("nxdb: {first}")), "{args:?}: {e}");
+        assert!(e.len() < long / 3, "{args:?} shows {} of {long} bytes of help", e.len());
+    }
+    // A server for a folder that does not exist: no new and empty commons is made at a mistyped place.
+    let gone = t.0.join("stroe");
+    let args = ["serve", s(&gone), "--packs", "--embodied", "--addr", "127.0.0.1:0", "--token", token];
+    let out = nxdb(&args);
+    assert_eq!(out.status.code(), Some(1), "{}", err_of(&out));
+    assert!(err_of(&out).contains("there is no folder") && !gone.exists());
+}
+
+/// Findings of 2026-12-26: a text that is one word of exactly 65,536 bytes was taken, and after it every question, every
+/// removal and every compaction failed. One byte less and one byte more are tried beside it.
+#[test]
+fn the_longest_word_leaves_the_store_usable() {
+    let t = tmp("longest");
+    let st = small_store(&t);
+    let page = t.0.join("page.txt");
+    let mut ids = Vec::new();
+    for (n, c) in [(65_535usize, "q"), (65_536, "w")] {
+        std::fs::write(&page, c.repeat(n)).unwrap();
+        let r = ok(&["store", "teach", s(&st), "--leaf", "A/X/x", "--file", s(&page)]);
+        ids.push(r["id"].as_u64().unwrap().to_string());
+    }
+    // Longer than a taught text may be: refused as a whole, nothing cut.
+    std::fs::write(&page, "z".repeat(65_537)).unwrap();
+    assert!(!nxdb(&["store", "teach", s(&st), "--leaf", "A/X/x", "--file", s(&page)]).status.success());
+    let finds = |q: &str| {
+        let r = ok(&["store", "query", s(&st), q]);
+        r["matches"].as_array().unwrap().len()
+    };
+    assert!(finds("orchard") > 0);
+    ok(&["store", "compact", s(&st)]);
+    assert!(finds("orchard") > 0);
+    for id in &ids {
+        ok(&["store", "forget", s(&st), id]);
+    }
+    assert!(finds("orchard") > 0);
 }
 
 /// A decision file that already holds escalation output must not be fitted on: the temperature would be measured

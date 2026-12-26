@@ -918,9 +918,9 @@ impl Model {
                 .create_new(true)
                 .open(&tmp)
                 .map_err(|_| err("cannot create the output"))?;
-            let (n, sha, buf) = self.rebuild(std::io::BufWriter::with_capacity(4 << 20, file))?;
+            let (n, sha, buf) = self.rebuild(std::io::BufWriter::with_capacity(4 << 20, crate::wear::Counted(file)))?;
             let file = buf.into_inner().map_err(|_| err("write failed"))?;
-            file.sync_all().map_err(|_| err("sync failed"))?;
+            file.0.sync_all().map_err(|_| err("sync failed"))?;
             Ok(ExportReport {
                 bytes: n,
                 sha256: sha,
