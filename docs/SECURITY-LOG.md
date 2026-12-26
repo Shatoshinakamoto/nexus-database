@@ -1,5 +1,16 @@
 # Security log
 
+## 2026-12-26 — The secret scan blocks on the tested commit and warns about other branches
+- **Type:** patch
+- **CVE / CWE / advisory:** none; CWE-798, CWE-540
+- **Severity:** none; no real credential was found. The finding was a made-up token in a test
+- **Affected:** `.github/workflows/ci.yml`, job `secrets`
+- **What changed:** the scan read every branch, so a finding on one unfinished branch failed every pull request. The blocking scan
+  now reads the tested commit with its whole history, and the files. A second scan reads all other branches and warns.
+- **Why it is secure now:** nothing can reach `main` without the blocking scan (NIST SP 800-53 SI-4, IA-5(7)), and a credential on
+  another branch is still reported. Residual: a warning does not stop anyone, so read it.
+- **Verification:** gitleaks 8.30.1 in the cloud: 0 findings for the tested commit, 1 for the other branches (the test token).
+
 ## 2026-12-26 — Checks that see a cut log, exit codes that fail closed, and approvals beside a running agent
 - **Type:** patch and hardening
 - **CVE / CWE / advisory:** no CVE requested. CWE-778 and CWE-345 (a cut or deleted log passed its check), CWE-754 (a failed check or job ended with exit 0, impossible decision records were decided), CWE-354 (a damaged copy counted as good), CWE-362 and CWE-667 (the lock of a body), CWE-248 and CWE-191 (crashes), CWE-459 (half files), CWE-200 and CWE-178 (a store's own files on the partition routes)

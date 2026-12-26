@@ -106,7 +106,19 @@ jobs:
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $d/gitleaks.tar.gz" | sha256sum -c -
           tar -xzf "$d/gitleaks.tar.gz" -C "$d" gitleaks
           echo "$d" >> "$GITHUB_PATH"
-      - name: gitleaks (git history)
-        run: gitleaks detect --no-banner --redact --source .
+      - name: gitleaks (every commit in the history of this one)
+        # Without --log-opts gitleaks reads every branch that `fetch-depth: 0` brings along, so a made-up test value on an
+        # unfinished branch of somebody else failed every pull request. HEAD is the commit under test: on a pull request it
+        # holds the change and main. The two options before HEAD are the ones gitleaks uses by itself.
+        run: gitleaks detect --no-banner --redact --log-opts="--full-history --diff-filter=tuxdb HEAD" --source .
+      - name: gitleaks (the other branches, a warning only)
+        # SECURITY: a real credential on any branch of this public repository is public from the push on, so it is reported at
+        # once (NIST SI-4). It cannot reach main from there: the step above reads it as soon as it is part of a change.
+        # So this step reports and never fails the job.
+        run: |
+          if ! gitleaks detect --no-banner --redact --verbose \
+              --log-opts="--full-history --diff-filter=tuxdb --all --not HEAD" --source .; then
+            echo "::warning title=Secret scan of the other branches::A branch that is not part of this change has a finding nobody has reviewed. The log above names commit and file. If it is a real credential, revoke it now."
+          fi
       - name: gitleaks (working tree)
         run: gitleaks detect --no-banner --redact --no-git --source .

@@ -2,6 +2,13 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — The secret scan judges the change, not the branches of others
+
+### Changed
+- CI: the secret scan fails for a finding in the history of the tested commit or in its files. A finding on another branch is a
+  warning in the log. Before, a made-up test token on one unfinished branch failed all pull requests
+  ([commands/ci.md](commands/ci.md)).
+
 ## 2026-12-26 — A release holds the licence texts
 
 ### Fixed
