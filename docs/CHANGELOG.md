@@ -2,6 +2,16 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — Plan row NXDB-78 is true again: something writes the distillation id
+
+### Changed
+- `docs/roadmap/NXDB-ARCHITECTURE-PLAN.md` row NXDB-78. The row was ticked DONE on 2026-12-24 because
+  `EvidenceRec.distillation_id` exists in `crates/nxdb/src/lineage.rs`, but a caller search over this repository and
+  over nexus-engine found that nothing ever wrote one: the engine's merge probe filled in `None` and only unit tests
+  set a value. `nexus-runtime merge-probe --distillation-id ID` in nexus-engine now writes the `nexus-distil`
+  record's content id into every evidence record it attaches, so the row describes something a program does. The row
+  says plainly that it was ticked early.
+
 ## 2026-12-26 — The gap board says which pack closed a gap (NXDB-104)
 
 ### Added
