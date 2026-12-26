@@ -24,7 +24,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # A fixed, older system on purpose: a program built here runs on glibc 2.39 and newer (Ubuntu 24.04, 2024).
+          # ubuntu-latest is Ubuntu 26.04 since autumn 2026, and its programs can ask for glibc 2.43.
+          - os: ubuntu-24.04
             label: linux-x86_64
             target: x86_64-unknown-linux-gnu
             ext: ""
@@ -60,6 +62,21 @@ jobs:
           export RUSTFLAGS="--remap-path-prefix=${GITHUB_WORKSPACE}=/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
           # SECURITY: --locked builds exactly the audited Cargo.lock (SLSA, NIST SP 800-161).
           cargo build --locked --release --target ${{ matrix.target }}
+      - name: The Linux binary starts on glibc 2.39
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          BIN: target/${{ matrix.target }}/release/nxdb
+        run: |
+          set -euo pipefail
+          # The highest glibc version among the symbols that the binary asks for.
+          newest="$(objdump -T "$BIN" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -uV | tail -n 1)" || newest=""
+          # SECURITY: a file that cannot be judged stops the release instead of passing (CWE-636).
+          if [ -z "$newest" ]; then echo "::error::no glibc versions found in $BIN"; exit 1; fi
+          echo "nxdb needs $newest, promised is GLIBC_2.39"
+          if [ "$(printf '%s\nGLIBC_2.39\n' "$newest" | sort -V | tail -n 1)" != "GLIBC_2.39" ]; then
+            echo "::error::nxdb needs $newest, newer than the promised GLIBC_2.39"; exit 1
+          fi
       - name: CycloneDX SBOM
         shell: bash
         run: |

@@ -95,7 +95,7 @@ is not a dependency of the site; install it once with <code>npm install --global
 <td><code>engine</code>, <code>database</code>, <code>p2p</code> or <code>ide</code></td>
 <td>off</td>
 <td>Opens the pages in the site map of that public site instead of the local files</td>
-<td>The address comes from <code>site/tools/ecosystem.json</code>, never from the command line (CWE-918). This is the only mode that uses the network</td>
+<td>The address comes from <code>site/tools/ecosystem.json</code>, never from the command line (CWE-918). This is the only mode that uses the network. One page at a time with a pause of two seconds, because the host of the sites refuses a fast row of requests. A refused page (403 or 429) is reported as <code>refused</code>, not as a fault of the page, and after three refusals in a row the tool stops (CWE-400)</td>
 </tr>
 <tr>
 <td><code>--json</code></td>
@@ -174,6 +174,10 @@ with <code>--live</code>, <code>HTTPS_PROXY</code>.</p>
 <tr>
 <td><code>steps</code></td>
 <td>A step-by-step picture (IDE site) shows the same text for two steps, has a dead button, or text that runs out of its box</td>
+</tr>
+<tr>
+<td><code>refused</code></td>
+<td>With <code>--live</code> only: the host of the site did not answer the visit (403 or 429), so the page was not looked at</td>
 </tr>
 <tr>
 <td><code>controls</code></td>

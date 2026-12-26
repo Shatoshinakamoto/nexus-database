@@ -12,6 +12,12 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - `site/tools/browse.mjs --live` opens one page at a time with a pause of two seconds, and stops after the host of the site
   refused three pages in a row. A refused page is reported as `refused` instead of as three faults of the page.
 
+## 2026-12-26 — The next Linux release starts on systems from 2024 on
+
+### Fixed
+- `release.yml` builds the Linux binary on Ubuntu 24.04 and stops when it needs a glibc newer than 2.39. It used
+  `ubuntu-latest`, which GitHub moved to Ubuntu 26.04, so the next release could have asked for glibc 2.43 and refused to
+  start on most installed systems. Published releases are unchanged ([commands/ci.md](commands/ci.md)).
 ## 2026-12-26 — Public site: every Visual Lab follows the code
 
 ### Changed
