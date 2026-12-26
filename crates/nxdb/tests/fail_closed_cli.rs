@@ -11,6 +11,7 @@
 //!   - `nxdb store build` and `body skill import --peer`: say what was refused and why, and leave nothing behind.
 //!   - `nxdb serve`: a token that can be guessed is refused or warned about.
 //!   - `nxdb snapshot serve`: a request refused while it is read, and a connection refused as busy, are logged.
+//!   - `nxdb replica pull-packs`: a pack that did not pass the checks here ends the command with an error.
 //!
 //! Inputs / outputs: a private temporary folder per test, removed at the end. No network except loopback connections to
 //! servers the tests start themselves; no real keys.
@@ -887,6 +888,46 @@ fn snapshot_serve_counts_connections_refused_as_busy() {
 
 /// `nxdb serve` writes the counted refusals by itself once the interval is over, without a further connection: the
 /// program has no orderly end, so what waits longer would be lost with it.
+#[test]
+fn a_replica_that_did_not_take_every_pack_says_so() {
+    let t = tmp("pull-packs");
+    let (primary, copy) = (t.0.join("primary"), t.0.join("copy"));
+    std::fs::create_dir_all(&primary).unwrap();
+    std::fs::create_dir_all(&copy).unwrap();
+    // A pack with a classical signature only: taken by default, refused where a post-quantum one is required.
+    let v: Value = serde_json::from_str(include_str!("data/nxdb-pack-vectors.json")).unwrap();
+    let pack = serde_json::to_vec(&v["ed25519"]).unwrap();
+    nxdb::serve_packs::publish(&primary, &pack, Default::default()).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .unwrap()
+        .port();
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let token = "t".repeat(32);
+    let _srv = serve(&["serve", s(&primary), "--packs", "--addr", &addr.to_string()], &token);
+    (0..200)
+        .find_map(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            TcpStream::connect(addr).ok()
+        })
+        .expect("the server starts");
+    let pull = |require_pq: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_nxdb"))
+            .args(["replica", "pull-packs", s(&copy), "--from", &addr.to_string()])
+            .env("NXDB_PULL_TOKEN", &token)
+            .env("NEXUS_REQUIRE_PQ", require_pq)
+            .output()
+            .unwrap();
+        let rep: Value = serde_json::from_slice(&out.stdout).expect("the report comes first");
+        (out.status.code(), rep, String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (code, rep, e) = pull("1");
+    assert_eq!((code, rep["refused"].as_u64()), (Some(1), Some(1)), "{rep} {e}");
+    assert!(e.contains("1 packs of the primary were not copied"), "{e}");
+    let (code, rep, e) = pull("0");
+    assert_eq!((code, rep["added"].as_u64()), (Some(0), Some(1)), "{rep} {e}");
+}
+
 #[test]
 fn serve_writes_the_busy_count_without_another_connection() {
     let t = tmp("serve-busy");

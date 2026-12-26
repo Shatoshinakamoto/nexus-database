@@ -471,7 +471,7 @@ fn read_imports(dir: &Path, router_root: &str) -> Option<ImportsFile> {
 /// never supplies text that is shown (CWE-20).
 pub fn import_unchanged(dir: &Path, key: &str, topic: &str, name: &str) -> Result<Option<ImportReport>, String> {
     let t0 = Instant::now();
-    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    let rr = super::open_router(dir)?;
     let m = rr.manifest();
     if m.attrs.get("store_format").map(String::as_str) != Some(super::STORE_FORMAT) {
         return Err("not an nxdb store".into());

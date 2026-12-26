@@ -185,11 +185,23 @@ pub(crate) fn list_parts(dir: &Path) -> Result<Vec<String>, String> {
 
 /// Checks that `dir` holds an nxdb store (router file with the store format attribute).
 pub(crate) fn check_store(dir: &Path) -> Result<(), String> {
-    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    let rr = open_router(dir)?;
     if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
         return Err("not an nxdb store".into());
     }
     Ok(())
+}
+
+/// Opens the router file of the store `dir`. A folder that is not there, or that holds no store, is the most frequent
+/// mistake (a mistyped path), so it is said in words and not as the bare error of the system. The text names no path,
+/// because it can reach a client of a server (CWE-209); a command that takes several folders adds which one it was.
+pub(crate) fn open_router(dir: &Path) -> Result<PartitionReader, String> {
+    PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| match e {
+        crate::partition::PartitionError::Io(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            "no nxdb store there: the folder is missing or holds no router.nxdbp".into()
+        }
+        e => e.to_string(),
+    })
 }
 
 /// Loads every partition's sketch into `index` (a second pass, used when a preferred sliced sketch cannot be used).
@@ -1181,7 +1193,7 @@ impl Store {
     /// One try of [`Store::open_inner`].
     fn open_once(dir: &Path, sketch_ram_mb: u64, sliced_use: SlicedUse, models: bool) -> Result<Store, String> {
         let t0 = Instant::now();
-        let mut rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+        let mut rr = open_router(dir)?;
         if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
             return Err("not an nxdb store".into());
         }

@@ -623,6 +623,28 @@ fn a_context_as_text_says_that_a_file_was_not_read() {
     assert!(v["partitions_unreadable"].as_u64().unwrap() > 0, "{v}");
 }
 
+/// A mistyped folder is the most frequent mistake; "entity not found" did not say what was not found, nor in which of the
+/// stores that `mcp` was given (findings of 2026-12-26, 52).
+#[test]
+fn a_missing_store_folder_is_named() {
+    let t = tmp("nostore");
+    let st = small_store(&t);
+    let gone = t.0.join("gone");
+    for args in [
+        vec!["store", "query", s(&gone), "apple"],
+        vec!["store", "teach", s(&gone), "--leaf", "A/X/x", "--file", s(&t.0.join("corpus.jsonl"))],
+        vec!["compose", s(&gone), "apple"],
+    ] {
+        let e = err_of(&nxdb(&args));
+        assert!(e.contains("no nxdb store there"), "{args:?}: {e}");
+    }
+    let (good, bad) = (format!("good={}", s(&st)), format!("bad={}", s(&gone)));
+    let out = with_input(&["mcp", "--store", &good, "--store", &bad], "");
+    assert_eq!(out.status.code(), Some(1));
+    let e = err_of(&out);
+    assert!(e.contains(&format!("--store {bad}: no nxdb store there")), "{e}");
+}
+
 /// A mistake that only the command itself can find is shown with the lines of that command. All 230 lines of the help
 /// would push the message off the screen.
 #[test]

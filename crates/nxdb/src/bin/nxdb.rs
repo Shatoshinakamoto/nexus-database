@@ -2259,7 +2259,9 @@ fn cmd_mcp(args: &[String]) -> Result<(), (u8, String)> {
         if !mcp::valid_store_name(name) {
             return Err(usage("store names: 1..32 of a-z, 0-9, _ and -"));
         }
-        let mut st = store::Store::open_with(Path::new(dir), ram, sliced_flag(args)?).map_err(rt)?;
+        // Several stores can be named, so the message says which one it is about.
+        let mut st = store::Store::open_with(Path::new(dir), ram, sliced_flag(args)?)
+            .map_err(|e| rt(format!("--store {name}={dir}: {e}")))?;
         st.set_cache_mb(cache_mb);
         count_uses(args, &mut st);
         stores.insert(name.to_string(), st);
@@ -2302,7 +2304,8 @@ fn cmd_mcp(args: &[String]) -> Result<(), (u8, String)> {
     // NXDB-55: experience memory tools (catdb lesson tool names) for one store folder named by the operator;
     // write tools only with --allow-write (deny by default, OWASP LLM06).
     if let Some(ld) = flag(args, "--lessons") {
-        let mut lt = nxdb::mcp_lessons::LessonTools::open(Path::new(ld), allow_write, ram).map_err(rt)?;
+        let mut lt = nxdb::mcp_lessons::LessonTools::open(Path::new(ld), allow_write, ram)
+            .map_err(|e| rt(format!("--lessons {ld}: {e}")))?;
         if args.iter().any(|a| a == "--count-uses") {
             lt.count_uses();
         }
@@ -4203,7 +4206,12 @@ fn cmd_replica(args: &[String]) -> Result<(), (u8, String)> {
                 };
                 out["revocations"] = serde_json::json!({ "issued_at": issued_at, "updated": kept });
             }
-            print(&out).map_err(rt)
+            print(&out).map_err(rt)?;
+            // A script that keeps a replica must see that it is not whole (CWE-754).
+            not_all(&[(
+                rep.refused,
+                "packs of the primary were not copied: they could not be fetched, or did not pass the checks here",
+            )])
         }
         _ => Err(usage("replica needs catalog, sync or pull-packs")),
     }

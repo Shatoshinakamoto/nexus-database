@@ -3388,7 +3388,7 @@ pub fn index_ids(dir: &Path) -> Result<IdsReport, String> {
     let _lock = lock(dir)?;
     // NXDB-56: index-ids reads every partition from parts/.
     super::tiers::refuse_if_tiered(dir)?;
-    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    let rr = super::open_router(dir)?;
     if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
         return Err("not an nxdb store".into());
     }
@@ -3542,7 +3542,7 @@ pub fn edit_bench(
 
 /// True when the store has edits not yet folded into its router (the sliced sketch cannot be rebuilt then).
 pub(crate) fn edits_in_force(dir: &Path) -> Result<bool, String> {
-    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    let rr = super::open_router(dir)?;
     let folded = rr
         .manifest()
         .attrs

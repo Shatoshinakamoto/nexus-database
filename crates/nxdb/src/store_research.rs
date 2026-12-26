@@ -568,7 +568,7 @@ fn drop_hits(dir: &Path) {
 /// edits checkpoint's manifests and the journal's record headers only (NXDB-38e). None when the edits files do not
 /// belong to this router state (the slow path then reports the inconsistency).
 fn store_state(dir: &Path) -> Result<Option<(String, u64)>, String> {
-    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    let rr = super::open_router(dir)?;
     let a = &rr.manifest().attrs;
     if a.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
         return Err("not an nxdb store".into());
@@ -802,7 +802,7 @@ struct LightRoots {
 
 impl LightRoots {
     fn load(dir: &Path) -> Result<Option<LightRoots>, String> {
-        let mut rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+        let mut rr = super::open_router(dir)?;
         let a = &rr.manifest().attrs;
         if a.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
             return Err("not an nxdb store".into());
