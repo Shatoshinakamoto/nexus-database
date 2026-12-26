@@ -60,7 +60,7 @@
 - **Dependencies:** no new package. `serde_json` 1.0.157 is built with its own feature `float_roundtrip`. `cargo audit --deny warnings`
   on 2026-12-26 lists no advisory for the 89 packages of the lock file (1,691 advisories loaded). KEV and NVD were not asked.
 - **Verification:** locally on 2026-12-26 with the commands of `ci.yml` and Rust 1.97.0: `cargo clippy --locked -p nxdb --all-targets
-  -- -D warnings` clean; `cargo test --locked -p nxdb --tests --examples` 871 passed, 0 failed, 3 ignored (measurements) in 43
+  -- -D warnings` clean; `cargo test --locked -p nxdb --tests --examples` 875 passed, 0 failed, 3 ignored (measurements) in 43
   programs; gitleaks over the files and the history clean. Nearly every repair has a test of its own that failed before, among them
   `two_servers_never_both_hand_out_the_steps_of_one_run`, `a_damaged_index_key_is_never_answered_as_not_found` and
   `old_damage_does_not_stop_a_body_of_an_older_nxdb`. Not run on Windows yet

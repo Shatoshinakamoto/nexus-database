@@ -143,8 +143,9 @@ serde / serde_json, sha2, ring (tag CSPRNG), libc (`O_NOFOLLOW`); all already pi
 
   So nothing deletes them on its own. In the first case run `nxdb store tiers STORE apply --dry-run --remove-unlisted`, read the list,
   then run it with `--wear-ledger FILE` instead of `--dry-run`. It removes each file whose partition is whole in `parts/` and lists it in
-  `removed_unlisted`; for a partition that is in an archive, bring it back first (`move --to hot`). In the second case keep them and restore the matching state of the store. If you moved a store with an older
-  nxdb and then forgot a text, run `claim`, these two commands and `verify` once.
+  `removed_unlisted`; for a partition that is in an archive, bring it back first (`move --to hot`). In the second case
+  keep them and restore the matching state of the store. If you moved a store with an older nxdb and then forgot a text, run `claim`,
+  these two commands and `verify` once.
 - `the warm folder holds another file of this name, which this store does not use`: the same files, met by a move to warm. The move is
   refused until you decided as above.
 - `unlisted_archives` in the report of `verify`, or `the archive folder already holds aNNNNNN.nxar, which this store does not know`: archives

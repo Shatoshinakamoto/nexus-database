@@ -69,7 +69,7 @@ flowchart LR
   | Screen now | Answer |
   |---|---|
   | the one the last step starts on | the same step again. `maybe_done: true` when the step does not change the screen (typing, for example), so nobody can tell from the screen whether it was carried out |
-  | the same, and the step sends, pays or deletes | `ask_person` with the step and without its text. A person looks whether it was done, and does it if not; the run goes on when the screen after it is reported. When the step does not change the screen (text typed into "Send to"), the person says that it is done: next line |
+  | the same, and the step sends, pays or deletes | `ask_person` with the step and without its text. A person looks whether it was done, and does it if not; the run goes on when the screen after it is reported. When the step does not change the screen (text typed into "Send to"), the person says that it is done (`step-done`, below) |
   | the one the last step leads to | the step was carried out: the next step, or `done` |
   | any other | `diverged` with a fresh route, as in observe |
 
