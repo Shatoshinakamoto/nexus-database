@@ -52,7 +52,8 @@ from the real source code. Related pages: <a href="../files/site-lab-specs.html"
 <p>A lab is an interactive page that explains one part of the project. Until 2026-12-22 most labs on this site were
 drawn by two generic engines (<code>_claude_studio.js</code> and <code>_gemini_studio.js</code>). Those engines animated the same
 picture for every lab and filled the side panel with numbers that looked like measurements but came from no
-measurement and no code. A reader could not tell a real result from decoration.</p>
+measurement and no code. A reader could not tell a real result from decoration. Both engines were deleted on
+2026-12-26, when the last lab had its spec.</p>
 <p>The new format fixes that:</p>
 <ul>
 <li>every number a lab shows is worked out in the reader's browser by a short <code>model</code> function, and that function
@@ -64,8 +65,8 @@ measurements.&quot;;</li>
 <li>a checker refuses a lab whose cited file or name does not exist, whose worked examples are wrong, or whose
 slider changes nothing.</li>
 </ul>
-<p>A lab that has no spec yet still runs on an old engine. The checker counts those, and <code>LAB_STRICT</code> in
-<code>site/tools/check.mjs</code> turns them into build failures once every lab of the site is converted.</p>
+<p>Since 2026-12-26 every lab of this site has a spec, and <code>LAB_STRICT</code> in <code>site/tools/check.mjs</code> is on: a lab without a
+spec fails the site check.</p>
 <h2 id="2-how-it-works">2. How it works</h2>
 <figure class="diagram"><a class="only-dark" href="../../diagrams/6c4cc2136b7fe823-dark.svg" title="Open the diagram at full size"><img src="../../diagrams/6c4cc2136b7fe823-dark.svg" alt="Diagram" loading="lazy"></a><a class="only-light" href="../../diagrams/6c4cc2136b7fe823-light.svg" title="Open the diagram at full size"><img src="../../diagrams/6c4cc2136b7fe823-light.svg" alt="Diagram" loading="lazy"></a></figure>
 <div class="table-wrap"><table>
@@ -191,7 +192,7 @@ to a spec file.</p>
 <p>Writing a lab to these rules does not make the feature it describes correct or safe. The lab is an explanation.
 The tests of the feature itself are the evidence for the feature.</p>
 <h2 id="4-how-to-use-it">4. How to use it</h2>
-<p>Add or convert a lab:</p>
+<p>Add a lab:</p>
 <ol>
 <li>
 <p>Read the source code of the feature. Note the functions and constants the lab will follow.</p>
@@ -201,8 +202,9 @@ The tests of the feature itself are the evidence for the feature.</p>
 Work at least two examples by hand from the source and put them in <code>checks</code>.</p>
 </li>
 <li>
-<p>For a new lab, add its id to <code>CLAUDE_SCENES</code> and <code>GEMINI_SCENES</code> in <code>site/assets/lab/boot.js</code>. A converted
-lab is already there.</p>
+<p>Add its id to <code>CLAUDE_SCENES</code> and <code>GEMINI_SCENES</code> in <code>site/assets/lab/boot.js</code>, and a row with its id and its
+group to <code>site/tools/labs.json</code>. The order of that file is the order of the lab list. The build stops at a lab
+that has a spec and no row, or a row and no spec.</p>
 </li>
 <li>
 <p>Check that one lab while you write it:</p>
@@ -257,7 +259,6 @@ on its own. The checker catches a cited name that disappears, and a wrong worked
 whose value changed. Mitigation: name the constant in <code>sources</code>, quote it in a comment in the spec, and review
 the lab when the cited file changes.</li>
 <li>A lab holds at most 3 sliders, 3 cases and 8 steps. A feature that needs more is split into two labs.</li>
-<li>Labs without a spec still use an old engine until they are converted. <code>check-labs.mjs</code> prints how many.</li>
 <li>The lint that keeps specs pure is not a sandbox.</li>
 </ul>
 <h2 id="7-troubleshooting">7. Troubleshooting</h2>
@@ -329,7 +330,7 @@ the lab when the cited file changes.</li>
     <div class="foot-col"><p class="foot-brand"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../../roadmap/index.html#build">Build details</a>.</p></div>
-    <div class="foot-col"><p class="foot-h">Learn</p><a href="../../learn/index.html">Architecture guides</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Example apps</a><a href="../../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../../learn/index.html">Architecture guides</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Example apps</a><a href="../../lab/index.html">Visual Lab (54)</a></div>
     <div class="foot-col"><p class="foot-h">Reference</p><a href="../../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../../reference/index.html">Repository docs (231)</a><a href="../../reference/files/nxdb-partition-format.html">Partition format</a><a href="../../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory archive</a><a href="../../roadmap/index.html">Roadmap &amp; status</a><a href="../../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>

@@ -90,10 +90,10 @@ if (existsSync(labIdx)) {
 }
 
 // Visual Lab specs: shape, worked examples, live sliders and cases, generated scene files, and every cited
-// source file and name present in this repository (see labs.mjs). LAB_STRICT also refuses a lab that still
-// uses one of the two old generic engines, which showed made-up numbers.
+// source file and name present in this repository (see labs.mjs). LAB_STRICT also refuses a lab that has no
+// spec: until 2026-12-26 such labs were drawn by two generic engines, which showed made-up numbers.
 // SECURITY: a lab that cites code which does not exist, or whose model breaks, fails the build (SSDF PW.7).
-const LAB_STRICT = false;
+const LAB_STRICT = true;
 const labs = await checkLabs({ siteDir: SITE_DIR, repoDir: resolve(SITE_DIR, '..'), strict: LAB_STRICT });
 for (const p of labs.problems) {
   console.error(`Lab ${p.lab}: ${p.message}`);
