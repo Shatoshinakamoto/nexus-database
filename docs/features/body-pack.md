@@ -52,7 +52,9 @@ flowchart LR
 * **States:** the ones this body has seen itself (`seen > 0`), in id order.
 * **Edges:** the ones between those states whose counts are its own, in (from, action, to) order. Peer edges are left
   out.
-* **Skills:** the ones compiled here, never peer skills.
+* **Skills:** the ones compiled here, never peer skills. A skill that touches a screen of an app that is not exported stays here: the pack
+  would name that screen, and no import could use the skill without it. The command names these skills (`skills_left_out`, and a line
+  on stderr); name the other app with `--app` too, to share both.
 * **Steps between two apps** are in a pack only when both apps are exported: a pack holds both ends of every step, or no import takes
   it. An app that is named twice counts once.
 * **Labels:** only with `--labels`, and only those given on this machine. The command says how many it left out

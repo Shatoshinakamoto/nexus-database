@@ -555,10 +555,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A made-up index with right hashes: records that share bytes, and a key that stands twice. Loading refuses both,
-    /// so a small file cannot fill the memory (CWE-770).
-    /// Point 59 (CWE-345): whatever key of the index is damaged, a key that is in the table is never answered as "not
-    /// found", for no key of the table; and a table that is whole says "not found" without a complaint.
+    /// Whatever key of the index is damaged, a key that is in the table is never answered as "not found", and a table
+    /// that is whole says "not found" without a complaint (CWE-345).
     #[test]
     fn a_damaged_index_key_is_never_answered_as_not_found() {
         const N: u64 = 23;
@@ -600,6 +598,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A made-up index with right hashes: records that share bytes, and a key that stands twice. Loading refuses both,
+    /// so a small file cannot fill the memory (CWE-770).
     #[test]
     fn records_that_share_bytes_or_a_key_are_refused() {
         let dir = std::env::temp_dir().join(format!("nxdb_engram_overlap_{}", std::process::id()));

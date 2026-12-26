@@ -822,6 +822,65 @@ fn enw12_irreversible_vectors_match() {
     }
 }
 
+/// Point 66 (CWE-200): the person chooses which apps a pack shows. A skill that goes into another app would name a screen
+/// of it, and no import could use it without that screen: it stays here, and the command says which ones did.
+#[test]
+fn a_skill_that_touches_an_app_that_was_not_chosen_stays_here() {
+    let t = tmp("two-apps");
+    let da = t.0.join("a");
+    let mut a = Body::create(&da).unwrap();
+    let mut see = |app: &str, title: &str| a.observe_tree(app, &screen(title, &["Go"])).unwrap().id;
+    let (note, page, mail) = (see("notes", "Note"), see("notes", "Page"), see("mail", "Compose"));
+    let steps = [
+        (&note, act("click", "button:Next page"), &page),
+        (&page, act("open", "mail"), &mail),
+        (&mail, act("open", "notes"), &note),
+    ];
+    for (from, action, to) in &steps {
+        for _ in 0..3 {
+            a.record(from, action, to, true).unwrap();
+        }
+    }
+    a.skill_compile("turn", &note, &page, 3).unwrap();
+    a.skill_compile("write-mail", &note, &mail, 3).unwrap();
+    // The other app is only on the way: it begins and ends in the notes.
+    a.skill_compile("round", &page, &note, 3).unwrap();
+    drop(a);
+
+    let (key_dir, out) = (t.0.join("keys"), t.0.join("p.json"));
+    let export = |apps: &[&str]| {
+        let mut args = vec!["body", "pack", "export", da.to_str().unwrap(), "--key-dir", key_dir.to_str().unwrap()];
+        args.extend(["--out", out.to_str().unwrap(), "--no-pq"]);
+        for app in apps {
+            args.extend(["--app", app]);
+        }
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_nxdb")).args(args).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let said: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        let p = body_pack::read_file(&out).unwrap();
+        std::fs::remove_file(&out).unwrap();
+        (said, p, String::from_utf8(o.stderr).unwrap())
+    };
+    let into_new_body = |name: &str, p: &Pack| {
+        let mut b = Body::create(&t.0.join(name)).unwrap();
+        body_pack::import(&mut b, p, std::slice::from_ref(&p.public_key), None, None, OFF).unwrap()
+    };
+    let (said, p, err) = export(&["notes"]);
+    assert!(!p.segments["skills"].contains(&mail), "the pack names a screen of an app that was not chosen");
+    assert!(!p.segments["atlas"].contains(&mail));
+    assert_eq!(said["skills_left_out"], serde_json::json!(["round", "write-mail"]));
+    assert!(err.contains("write-mail") && err.contains("--app"), "{err}");
+    let rep = into_new_body("b", &p);
+    assert_eq!((rep.skills_added, rep.skills_skipped), (vec!["turn".to_string()], vec![]));
+
+    // With both apps, all three go.
+    let (said, p, err) = export(&["notes", "mail"]);
+    assert_eq!(said["skills_left_out"], serde_json::json!([]));
+    assert!(err.is_empty(), "{err}");
+    let rep = into_new_body("c", &p);
+    assert_eq!((rep.skills_added.len(), rep.skills_skipped.len()), (3, 0));
+}
+
 /// NXDB-58.W12: a pack whose skill sends something is signed and valid, but import skips that skill
 /// (`irreversible_step`) and keeps the rest; the atlas still imports.
 #[test]
