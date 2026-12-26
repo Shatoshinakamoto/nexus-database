@@ -133,7 +133,12 @@ fn is_sha(s: &str) -> bool {
 /// The folder is a fixed name inside the body folder, never a model path (CWE-22); a link there is refused
 /// (CWE-59); a new folder is 0700 / owner-only ACL (CWE-732).
 fn files_dir(body: &Body, create: bool) -> Result<PathBuf, String> {
-    let d = body.dir().join(FILES_DIR);
+    files_dir_in(body.dir(), create)
+}
+
+/// [`files_dir`] for the body folder `body_dir`.
+fn files_dir_in(body_dir: &Path, create: bool) -> Result<PathBuf, String> {
+    let d = body_dir.join(FILES_DIR);
     match std::fs::symlink_metadata(&d) {
         Ok(m) if m.file_type().is_symlink() || !m.is_dir() => Err("saga_files_refused".into()),
         Ok(_) => Ok(d),
@@ -152,7 +157,7 @@ fn files_dir(body: &Body, create: bool) -> Result<PathBuf, String> {
             b.create(&d).map_err(|_| "saga_files_io".to_string())?;
             #[cfg(windows)]
             crate::winacl::restrict_dir_to_owner(&d).map_err(|_| "saga_files_io".to_string())?;
-            sync_dir(body.dir())?;
+            sync_dir(body_dir)?;
             Ok(d)
         }
     }
@@ -256,9 +261,14 @@ pub fn keep(body: &Body, bytes: &[u8]) -> Result<Kept, String> {
     if !body.writable() {
         return Err("read_only".into());
     }
-    let d = files_dir(body, true)?;
-    if read_file_checked(&d, &sha, len).is_ok() {
-        return Ok(Kept { sha, len, hex: None });
+    write_file(&files_dir(body, true)?, &sha, bytes)?;
+    Ok(Kept { sha, len, hex: None })
+}
+
+/// Writes `bytes` as `<d>/<sha>` (their SHA-256), unless a good copy is there already: see [`keep`].
+fn write_file(d: &Path, sha: &str, bytes: &[u8]) -> Result<(), String> {
+    if read_file_checked(d, sha, bytes.len() as u64).is_ok() {
+        return Ok(());
     }
     // `.<sha>.tmp-<pid>`: the catalog treats it as an unfinished write; `files_gc` removes leftovers.
     let tmp = d.join(format!(".{sha}.tmp-{}", std::process::id()));
@@ -279,14 +289,13 @@ pub fn keep(body: &Body, bytes: &[u8]) -> Result<Kept, String> {
         drop(f);
         #[cfg(windows)]
         crate::winacl::restrict_to_owner(&tmp)?;
-        std::fs::rename(&tmp, d.join(&sha))
+        std::fs::rename(&tmp, d.join(sha))
     })();
     if wrote.is_err() {
         let _ = std::fs::remove_file(&tmp);
         return Err("saga_files_io".into());
     }
-    sync_dir(&d)?;
-    Ok(Kept { sha, len, hex: None })
+    sync_dir(d)
 }
 
 /// The bytes of `k`, checked against its SHA-256 and length.
@@ -309,16 +318,16 @@ pub fn kept_bytes(body: &Body, k: &Kept) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Every saga file a current record names (`sha` of each file-kept [`Kept`] in the saga kinds).
-fn live_files(r: &Records) -> std::collections::BTreeSet<String> {
-    fn walk(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+/// Every saga file a current record names (`sha` and length of each file-kept [`Kept`] in the saga kinds).
+fn live_files(r: &Records) -> BTreeMap<String, u64> {
+    fn walk(v: &serde_json::Value, out: &mut BTreeMap<String, u64>) {
         match v {
             serde_json::Value::Object(m) => {
                 // A Kept without inline bytes names a file.
                 if let (Some(serde_json::Value::String(s)), Some(l), None) = (m.get("sha"), m.get("len"), m.get("hex"))
                 {
-                    if l.is_u64() && is_sha(s) {
-                        out.insert(s.clone());
+                    if let Some(l) = l.as_u64().filter(|_| is_sha(s)) {
+                        out.insert(s.clone(), l);
                     }
                 }
                 m.values().for_each(|x| walk(x, out));
@@ -327,13 +336,38 @@ fn live_files(r: &Records) -> std::collections::BTreeSet<String> {
             _ => {}
         }
     }
-    let mut out = std::collections::BTreeSet::new();
+    let mut out = BTreeMap::new();
     for kind in SAGA_FILE_KINDS {
         for (_, v) in r.scan(kind, "", usize::MAX) {
             walk(&v, &mut out);
         }
     }
     out
+}
+
+/// Copies the kept files that the records of `from` name into the body folder `to` (NXDB-87, `Body::fork_at`). Returns
+/// how many were copied and how many `from` no longer has.
+///
+/// # Errors
+/// `damaged_saga_file`, `saga_files_refused`, `saga_files_io`.
+///
+/// # Security
+/// Each file is checked against its record's SHA-256 and length before it is copied (NIST SI-7), one at a time (at most
+/// [`MAX_FILE_BYTES`] in memory).
+pub(crate) fn copy_files(from: &Body, to: &Path) -> Result<(usize, usize), String> {
+    let (mut copied, mut missing) = (0, 0);
+    let src = files_dir(from, false)?;
+    for (sha, len) in live_files(from.stores()?) {
+        match read_file_checked(&src, &sha, len) {
+            Ok(b) => {
+                write_file(&files_dir_in(to, true)?, &sha, &b)?;
+                copied += 1;
+            }
+            Err(e) if e == "saga_file_missing" => missing += 1,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok((copied, missing))
 }
 
 /// Removes saga files no current record names (left by a refused or crashed write, or by steps whose copies are
@@ -364,7 +398,7 @@ pub fn files_gc(body: &Body) -> Result<usize, String> {
             .strip_prefix('.')
             .and_then(|r| r.split_once(".tmp-"))
             .is_some_and(|(s, p)| is_sha(s) && !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()));
-        let orphan = is_sha(&name) && !live.contains(&name);
+        let orphan = is_sha(&name) && !live.contains_key(&name);
         if (tmp || orphan) && e.file_type().is_ok_and(|t| t.is_file()) {
             std::fs::remove_file(e.path()).map_err(|_| "saga_files_io".to_string())?;
             n += 1;

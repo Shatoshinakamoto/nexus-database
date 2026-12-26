@@ -2935,10 +2935,11 @@ fn body_history_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8, Str
                 Some(v) => store::parse_moment(v)
                     .ok_or_else(|| usage("--at must be YYYY-MM-DDTHH:MM:SSZ (UTC) or milliseconds since 1970"))?,
             };
-            let b = Body::fork_at(d, new_dir, at).map_err(rt)?;
+            let (b, taken) = Body::fork_at(d, new_dir, at).map_err(rt)?;
             print(&serde_json::json!({
                 "forked_to": new_dir.display().to_string(),
                 "at": at,
+                "taken_over": taken,
                 "status": b.status().map_err(rt)?,
             }))
             .map_err(rt)
@@ -3242,9 +3243,20 @@ fn body_witness_pack_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8
                     }
                     body_pack::write_file(Path::new(out), &p).map_err(rt)?;
                     let segs: Vec<&String> = p.segments.keys().collect();
-                    print(&serde_json::json!({"written": out, "publisher": p.public_key,
-                        "post_quantum": p.pq_signature.is_some(), "segments": segs}))
-                    .map_err(rt)
+                    let mut rep = serde_json::json!({"written": out, "publisher": p.public_key,
+                        "post_quantum": p.pq_signature.is_some(), "segments": segs});
+                    if opt.atlas && opt.include_labels {
+                        // The person asked for the names: say how many are not theirs, so they are not looked for.
+                        let left = b.labels_left_out(&apps).map_err(rt)?;
+                        rep["names_left_out"] = left.into();
+                        if left > 0 {
+                            eprintln!(
+                                "nxdb: {left} screen name(s) stay here: they came from other machines, or it is not known \
+                                 who gave them. Name a screen again with `nxdb body label` to share your own name."
+                            );
+                        }
+                    }
+                    print(&rep).map_err(rt)
                 }
                 Some("pack verify") => {
                     let p = pack_file()?;

@@ -327,7 +327,8 @@ pub struct StateRec {
     /// `[controls, unlabeled, unreachable, reach_reported]`; absent for picture states and older records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub a11y: Option<[u32; 4]>,
-    /// NXDB-99: True when the state's label came from a peer pack; `export_peer --labels` omits it.
+    /// NXDB-99: true when the state's label came from a peer pack, or when it is not known who gave it (an nxdb
+    /// without this mark wrote the body, see [`Atlas::mark_labels`]); `export_peer` never shares such a label.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub peer_label: bool,
 }
@@ -1134,6 +1135,37 @@ impl Atlas {
         Ok(())
     }
 
+    /// The ids of the states whose label was given on this machine.
+    pub(crate) fn own_labels(&self) -> std::collections::BTreeSet<String> {
+        self.states
+            .iter()
+            .filter(|(_, s)| s.label.is_some() && !s.peer_label)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// Sets the mark of every label: given on this machine when its state is in `own`, else not.
+    ///
+    /// # Security
+    /// Used for a body that an nxdb without the mark wrote. A label of unknown origin counts as another machine's, so
+    /// no word of another person leaves under this machine's key (CWE-359, fail closed); its owner names the screen
+    /// again to share it.
+    pub(crate) fn mark_labels(&mut self, own: &std::collections::BTreeSet<String>) {
+        for (id, s) in &mut self.states {
+            s.peer_label = s.label.is_some() && !own.contains(id);
+        }
+    }
+
+    /// How many labels of the states that a pack for `apps` would hold are not this machine's own, so that the pack
+    /// leaves them out even when labels are shared. `own` as in [`Atlas::export_peer_with`].
+    pub(crate) fn labels_not_own(&self, apps: &[String], own: Option<&std::collections::BTreeSet<String>>) -> usize {
+        self.states
+            .iter()
+            .filter(|(_, s)| s.seen > 0 && s.label.is_some() && apps.contains(&s.app))
+            .filter(|(id, s)| own.map_or(s.peer_label, |o| !o.contains(*id)))
+            .count()
+    }
+
     pub(crate) fn apply_peer_label(&mut self, id: &str, label: &str) -> Result<(), String> {
         self.apply_label(id, label)?;
         if let Some(s) = self.states.get_mut(id) {
@@ -1537,11 +1569,23 @@ impl Atlas {
     /// # Security
     /// A node never re-publishes what it got from a peer under its own key (EMB-15): peer-only states have
     /// `seen = 0` and peer edges keep `peer = true` until this machine's own outcome replaces their counts.
-    /// Labels are the person's words: only with `include_labels` (CWE-359).
+    /// Labels are the person's words: only with `include_labels`, and never one that came from a peer (CWE-359). For a
+    /// body from an older nxdb use [`crate::body::Body::atlas_export_peer`], which asks the journal who gave them.
     ///
     /// # Errors
     /// `bad_app`, `too_large`.
     pub fn export_peer(&self, apps: &[String], include_labels: bool) -> Result<PeerSegment, String> {
+        self.export_peer_with(apps, include_labels, None)
+    }
+
+    /// [`Atlas::export_peer`]; with `own`, the labels of exactly these states count as this machine's own, whatever the
+    /// marks say (a body whose marks were never written).
+    pub(crate) fn export_peer_with(
+        &self,
+        apps: &[String],
+        include_labels: bool,
+        own: Option<&std::collections::BTreeSet<String>>,
+    ) -> Result<PeerSegment, String> {
         let mut seg = PeerSegment::default();
         for app in apps {
             check_app(app).map_err(|_| "bad_app".to_string())?;
@@ -1554,7 +1598,8 @@ impl Atlas {
                     // The same 64 bits nexus-embodb keeps as a signed SQLite integer.
                     dhash: st.dhash.map(|h| h as i64),
                     nodes: st.nodes as i64,
-                    label: if include_labels && !st.peer_label {
+                    // SECURITY: another person's word never leaves under this machine's key (NXDB-99, CWE-359).
+                    label: if include_labels && own.map_or(!st.peer_label, |o| o.contains(id)) {
                         st.label.clone()
                     } else {
                         None
