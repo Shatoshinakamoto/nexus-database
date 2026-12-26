@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { checkEcosystem, hidePrivate, loadEcosystem } from './ecosystem.mjs';
+import { checkEcosystem, hidePrivate, loadEcosystem, unlinkUnlisted } from './ecosystem.mjs';
 
 /** The names are put together here, so that this file itself does not add a full name to a public search. */
 const NAMES = ['P2P-AI', 'nexus-p2p', 'nexus'].map((n) => `${n}-${'private'}`);
@@ -91,4 +91,20 @@ test('the check refuses a link to a repository that is not on the public list, a
   const other = loadEcosystem().sites.find((s) => s.id === 'database');
   const problems = checkSite({ 'learn/x.html': '<a href="https://github.com/Shatoshinakamoto/not-listed">a</a>', 'learn/y.html': `<a href="${other.docs}made/up.html">b</a>` });
   assert.deepEqual(problems.map((p) => p.file).sort(), ['learn/x.html', 'learn/y.html']);
+});
+
+test('a repository document loses its links to repositories that are not on the public list, and keeps the text', () => {
+  const link = (repo, text) => `<a class="x" href="https://github.com/Shatoshinakamoto/${repo}">${text}</a>`;
+  assert.equal(unlinkUnlisted(`See ${link('not-listed', '<code>Some</code> tool')}, then ${link('nexus-engine/blob/main/README.md', 'NEXUS')}.`),
+    `See <code>Some</code> tool, then ${link('nexus-engine/blob/main/README.md', 'NEXUS')}.`);
+  const others = '<a href="https://github.com/someone/else">a</a> <a href="learn/x.html">b</a>';
+  assert.equal(unlinkUnlisted(others), others);
+  assert.deepEqual(checkSite({ 'reference/x.html': unlinkUnlisted(`<p>${link('not-listed/tree/main/docs#a', 'a')}</p>`) }), []);
+});
+
+test('taking links off stays fast on hostile input', () => {
+  const start = process.hrtime.bigint();
+  unlinkUnlisted('<a href="https://github.com/Shatoshinakamoto/'.repeat(20000));
+  unlinkUnlisted(`${'<a href="https://github.com/Shatoshinakamoto/x">'.repeat(5000)}${'y'.repeat(200000)}`);
+  assert.ok(Number(process.hrtime.bigint() - start) / 1e6 < 2000);
 });

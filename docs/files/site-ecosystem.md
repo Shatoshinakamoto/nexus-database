@@ -106,6 +106,11 @@ against the account's repository list on 2026-12-22: all seven were public.
 A link to any other repository of that account fails the check. This is how private repositories stay off the
 public sites without being named in public code (CWE-200; allow-list instead of deny-list, CWE-183).
 
+A document of a repository may still link to another repository of the account. When a builder turns such a document into
+a reference page, `unlinkUnlisted(html)` keeps the words and takes the link off, unless the repository is on the list. The
+builders of the NEXUS Engine and the P2P Network site use it, because they publish the documents of `docs/`. A page
+written by hand does not go through it, so a wrong link there still fails the check.
+
 ## Names of private repositories in page text
 
 The public repositories mention a private one in their own documents, and those documents are published as reference
