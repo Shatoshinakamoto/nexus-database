@@ -36,7 +36,7 @@
 // Dependencies: ring (Ed25519 verify, already a dependency), serde / serde_json; serve_packs.rs (ids, files).
 // =============================================================================
 
-use crate::serve_packs;
+use crate::{named_json, serve_packs};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -335,7 +335,8 @@ pub fn record(root: &Path, id: &str, body: &[u8], now_ms: i64) -> Result<Tally, 
     if body.len() > MAX_VOTE_BYTES {
         return Err("bad_vote");
     }
-    let v: Vote = serde_json::from_slice(body).map_err(|_| "bad_vote")?;
+    // SECURITY: named fields only, as the gateway reads them (NXDB-100, CWE-436).
+    let v: Vote = named_json::read(body).map_err(|_| "bad_vote")?;
     // SECURITY: shape allow-lists before any crypto or file work (CWE-20).
     if v.pack != id
         || !serve_packs::valid_id(&v.pack)

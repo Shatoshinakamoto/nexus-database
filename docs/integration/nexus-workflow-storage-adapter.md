@@ -1,6 +1,6 @@
 # Optional NEXUS Workflow Storage Adapter
 
-**Status:** evaluation proposal. NXDB is not currently linked into NEXUS Engine; this document does not claim integration.
+**Status:** evaluation proposal, not built. NEXUS Engine's runtime uses NXDB for chat context, model folders and embodied bodies, but no workflow storage uses it.
 
 ## Candidate use
 

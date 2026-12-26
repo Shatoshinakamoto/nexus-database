@@ -165,6 +165,8 @@ pub mod mcp_body;
 pub mod mcp_lessons;
 /// NXDB-60a: native model schema (model, layer, global and row-table records).
 pub mod model;
+/// NXDB-100: records of other computers are read from named fields only, never from bare lists.
+mod named_json;
 /// NXDB-54: notebook: answers from picked sources only, citations attached by the system (catdb NTI-107).
 pub mod notebook;
 /// NXDB-44: declared polyglot `.nxm` v2.1 composite (NXDB folders as components) and read-only `.nexus` extent view.

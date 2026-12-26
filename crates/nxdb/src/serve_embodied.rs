@@ -33,6 +33,7 @@ use crate::body::Body;
 use crate::body_directory::{open_or_create, Directory, Listed, Query, SignedAdvert, MAX_PAGE};
 use crate::body_reputation as rep;
 use crate::body_witness::Witnessed;
+use crate::named_json;
 use crate::serve_gaps::{Board, SignedGap};
 use crate::serve_witness as heads;
 
@@ -60,6 +61,13 @@ pub enum Event {
     Dispute { node: String, task: String, reason: String },
     /// A second machine's signed verdict (its statement names the task).
     Witness { node: String, verdict: Witnessed },
+}
+
+/// The structs inside an [`Event`]; every other field passes unread.
+#[derive(Deserialize)]
+struct EventStructs {
+    #[serde(rename = "verdict")]
+    _verdict: Option<Witnessed>,
 }
 
 /// What `serve_witness::revocations_stamp` answers: the list file's length and time, and the lists stored so far.
@@ -141,7 +149,7 @@ impl Embodied {
     /// `POST /v1/bodies`.
     pub fn advertise(&self, root: &Path, revocations_key: Option<&str>, body: &[u8], now: i64) -> (u16, Value) {
         answer((|| {
-            let s: SignedAdvert = serde_json::from_slice(body).map_err(|_| "bad_advert")?;
+            let s: SignedAdvert = named_json::read(body).map_err(|_| "bad_advert")?;
             let a = crate::body_directory::verify(&s)?;
             if self.with_revoked(root, revocations_key, |r| r.contains(&a.node_key))? {
                 return Err("revoked".into());
@@ -207,6 +215,9 @@ impl Embodied {
     pub fn event(&self, root: &Path, log_key: Option<&str>, body: &[u8], now: i64) -> (u16, Value) {
         answer((|| {
             let e: Event = serde_json::from_slice(body).map_err(|_| "bad_event")?;
+            // SECURITY: serde reads a tagged enum through a buffer that also takes lists, so the structs in it are read
+            // once more from named fields only (NXDB-100, CWE-436).
+            named_json::read::<EventStructs>(body).map_err(|_| "bad_event")?;
             // Read the witnessed head before taking the book's lock.
             let proven = match &e {
                 Event::Logged { size, proof, .. } => {
@@ -264,7 +275,7 @@ impl Embodied {
         now: i64,
     ) -> (u16, Value) {
         answer((|| {
-            let s: SignedGap = serde_json::from_slice(body).map_err(|_| "bad_gap")?;
+            let s: SignedGap = named_json::read(body).map_err(|_| "bad_gap")?;
             if self.with_revoked(root, revocations_key, |r| r.contains(&s.node_key))? {
                 return Err("revoked".into());
             }

@@ -178,8 +178,6 @@ audit status in [SECURITY-LOG](../SECURITY-LOG.md)).
   report with labels only. The board then has no reachability share for the app until k machines measured it.
 * **A signed report can still be wrong.** The signature says which key reported, not that the report is true, and the
   board cannot tell two machines from one machine with two keys.
-* **Order of the fields.** The outer object of a signed report may also be sent as a JSON list in field order (serde reads
-  both); the signed text itself must be the object.
 * Disk: every note is a journal record; `nxdb body trim` drops the history.
 
 ## 7. Troubleshooting

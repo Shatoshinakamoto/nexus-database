@@ -3775,3 +3775,195 @@ fn a_route_known_only_from_a_peer_is_not_this_machines_proof() {
     b.close().unwrap();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The bare-list form of a record: the values of the object `text` in the order of the text, which is the order in
+/// which serde reads a struct from a list.
+fn bare_list(text: &str) -> Value {
+    struct Values;
+    impl<'de> serde::de::Visitor<'de> for Values {
+        type Value = Vec<Value>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an object")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut a: A) -> Result<Vec<Value>, A::Error> {
+            let mut v = Vec::new();
+            while let Some((_, x)) = a.next_entry::<String, Value>()? {
+                v.push(x);
+            }
+            Ok(v)
+        }
+    }
+    let mut d = serde_json::Deserializer::from_str(text);
+    Value::Array(serde::Deserializer::deserialize_map(&mut d, Values).unwrap())
+}
+
+/// NXDB-100 (CWE-436): a record counts only with its field names. serde also reads a struct from a bare list in field
+/// order, which the Go and JavaScript readers refuse, so one signed record could count here and not there. Each list
+/// form below is signed over its own text and is one that serde_json takes; every reader has to refuse it.
+#[test]
+fn a_record_written_as_a_bare_list_is_refused_by_every_reader() {
+    fn takes<T: serde::de::DeserializeOwned>(v: &Value) {
+        assert!(
+            serde_json::from_value::<T>(v.clone()).is_ok(),
+            "the test's premise: {v}"
+        );
+    }
+    let d = tmp("bare-lists");
+    let book = se::Embodied::open(&d).unwrap();
+    let (master, k) = (key(9), key(71));
+    let (master_pk, pk) = (public(&master), public(&k));
+    let post = |v: &Value| v.to_string().into_bytes();
+
+    // Adverts: the signed text, and the envelope.
+    let advert = |v: &Value| {
+        let text = v.to_string();
+        let sig = sign_hex(&k, format!("{}{text}", bd::PREFIX).as_bytes());
+        json!({"advert": text, "sig": sig})
+    };
+    let good: Value = serde_json::from_slice(&minute_advert(&k, T)).unwrap();
+    let typed: bd::Advert = serde_json::from_str(good["advert"].as_str().unwrap()).unwrap();
+    let list = bare_list(&serde_json::to_string(&typed).unwrap());
+    takes::<bd::Advert>(&list);
+    let envelope = json!([good["advert"], good["sig"]]);
+    takes::<bd::SignedAdvert>(&envelope);
+    for bad in [advert(&list), envelope] {
+        let got = book.advertise(&d, Some(&master_pk), &post(&bad), T);
+        assert_eq!(got, (400, json!({"error": "bad_advert"})));
+    }
+    assert_eq!(book.advertise(&d, Some(&master_pk), &post(&good), T).0, 200);
+
+    // Reputation events: the event, and each struct inside a witness's verdict.
+    let task = "ht_00000000000000aa";
+    let outcome = json!({"op": "outcome", "node": pk, "task": task, "receipt": "a".repeat(64), "at_ms": T});
+    let list = json!(["outcome", pk, task, "a".repeat(64), T]);
+    takes::<se::Event>(&list);
+    assert_eq!(
+        book.event(&d, None, &post(&list), T),
+        (400, json!({"error": "bad_event"}))
+    );
+    assert_eq!(book.event(&d, None, &post(&outcome), T).0, 200);
+    let criterion = json!({"kind": "page_contains", "url": "https://example.org/", "value": "ok"});
+    let statement = json!({"task": task, "receipt": "a".repeat(64), "criterion": criterion, "verdict": "confirmed"});
+    let verdict = json!({"statement": statement, "node_key": pk, "sig": "b".repeat(128)});
+    let mut in_statement = verdict.clone();
+    in_statement["statement"] = json!([task, "a".repeat(64), criterion, "confirmed"]);
+    let mut in_criterion = verdict.clone();
+    in_criterion["statement"]["criterion"] = json!(["page_contains", "https://example.org/", "ok"]);
+    let witness = |v: &Value| json!({"op": "witness", "node": pk, "verdict": v});
+    for bad in [json!([statement, pk, "b".repeat(128)]), in_statement, in_criterion] {
+        takes::<se::Event>(&witness(&bad));
+        assert_eq!(
+            book.event(&d, None, &post(&witness(&bad)), T),
+            (400, json!({"error": "bad_event"})),
+            "{bad}"
+        );
+    }
+    let (_, got) = book.event(&d, None, &post(&witness(&verdict)), T);
+    assert_ne!(got, json!({"error": "bad_event"}), "the named form is read");
+
+    // Gap reports: the envelope (the report itself is read as a map everywhere).
+    let report = json!({"kind": "cannot_do", "app": "ed", "app_version": "1.0", "intent": "print"});
+    let gap = nxdb::serve_gaps::sign(&k, &report, T).unwrap();
+    let list = bare_list(&serde_json::to_string(&gap).unwrap());
+    takes::<nxdb::serve_gaps::SignedGap>(&list);
+    assert_eq!(
+        book.report_gap(&d, None, &post(&list), 5, T),
+        (400, json!({"error": "bad_gap"}))
+    );
+    assert_eq!(book.report_gap(&d, None, &post(&json!(gap)), 5, T).0, 200);
+
+    // Tree heads and revocation lists.
+    let head = signed_head(&master, 1, &[7; 32], T as u64);
+    let list = json!([bare_list(&serde_json::to_string(&head).unwrap()), []]);
+    takes::<sw::HeadPost>(&list);
+    let in_head = json!({"head": bare_list(&serde_json::to_string(&head).unwrap()), "consistency": []});
+    takes::<sw::HeadPost>(&in_head);
+    let mut in_sth = head_post(&head, &[]);
+    in_sth["head"]["sth"] = bare_list(&serde_json::to_string(&head.sth).unwrap());
+    takes::<sw::HeadPost>(&in_sth);
+    for bad in [list, in_head, in_sth] {
+        assert_eq!(sw::post_head(&d, &post(&bad), &master_pk).unwrap_err(), "bad_head");
+    }
+    assert!(sw::post_head(&d, &post(&head_post(&head, &[])), &master_pk).is_ok());
+    let revoked = |text: String| {
+        let sig = sign_hex(&master, format!("{}{text}", sw::REVOCATIONS_PREFIX).as_bytes());
+        json!({"list": text, "sig": sig})
+    };
+    let named = revoked(json!({"issued_at": T, "keys": [], "scopes": [], "v": 1}).to_string());
+    for bad in [
+        revoked(json!([T, [], [], 1]).to_string()),
+        json!([named["list"], named["sig"]]),
+    ] {
+        let got = sw::post_revocations(&d, &post(&bad), &master_pk, T);
+        assert_eq!(got.unwrap_err(), "bad_list");
+    }
+    assert!(sw::post_revocations(&d, &post(&named), &master_pk, T).is_ok());
+
+    // Packs: the pack, a skill, its body, a step and an action. Before the fix the check for steps that cannot be
+    // undone did not look into the last four, so the commons stored such a pack.
+    let apps = json!(["ed"]);
+    let skills_pack = |rows: Value| {
+        let segments = BTreeMap::from([("skills".to_string(), json!({ "skills": rows }).to_string())]);
+        sign_pack(&k, &head_of(bp::FORMAT_V1, T, &apps, &json!([]), &segments), segments)
+    };
+    let (row, _) = commons_skill("ed", "save-as", &["button:File".to_string()]);
+    let (sends, _) = commons_skill("ed", "mail", &["button:Send".to_string()]);
+    let named = skills_pack(json!([row]));
+    let whole = bare_list(&serde_json::to_string(&named).unwrap());
+    let mut in_body = sends.clone();
+    in_body["skill"] = json!(["ed", "mail", sends["skill"]["steps"]]);
+    let mut in_step = sends.clone();
+    in_step["skill"]["steps"][0] = json!([sends["skill"]["steps"][0]["action"], "s0", "s1", null]);
+    let mut in_action = sends.clone();
+    in_action["skill"]["steps"][0]["action"] = json!(["click", "button:Send"]);
+    let lists = [json!([sends["skill"], "0".repeat(64)]), in_body, in_step, in_action];
+    let publish = |b: &[u8]| serve_packs::publish(&d, b, OFF).map(|x| x.0.sha256);
+    assert_eq!(publish(&post(&whole)), Err("bad_pack"));
+    for bad in lists {
+        let p = skills_pack(json!([bad]));
+        assert_eq!(publish(&post(&json!(p))), Err("bad_pack"), "{bad}");
+        assert!(bp::irreversible_skills(&p.segments["skills"]).is_err());
+    }
+    assert_eq!(
+        publish(&post(&json!(skills_pack(json!([sends]))))),
+        Err("irreversible_step")
+    );
+    let id = publish(&post(&json!(named))).unwrap();
+    let recipe = commons_recipe("renew-card", &[("Open the form", &[], false)]).0;
+    let recipes = |r: Value| v2_pack(&k, &[("recipes", json!({ "recipes": r }))]);
+    let mut in_step = recipe.clone();
+    in_step["steps"][0] = json!(["Open the form", [], false]);
+    assert_eq!(publish(&recipes(json!([in_step]))), Err("bad_pack"));
+    assert!(publish(&recipes(json!([recipe]))).is_ok());
+
+    // Votes.
+    let v = sv::sign(&key(72), &id, "1.0", 1, 0, T);
+    let list = bare_list(&serde_json::to_string(&v).unwrap());
+    takes::<sv::Vote>(&list);
+    assert_eq!(sv::record(&d, &id, &post(&list), T).unwrap_err(), "bad_vote");
+    assert!(sv::record(&d, &id, &post(&json!(v)), T).is_ok());
+
+    // A reader's import: the atlas segment.
+    let mut b = Body::create(&d.join("body")).unwrap();
+    learn(&mut b, "ed", 1);
+    let opt = bp::ExportOptions {
+        atlas: true,
+        skills: false,
+        include_labels: false,
+        created_at: Some(T),
+    };
+    let p = bp::export(&b, &["ed".to_string()], opt, &k, None).unwrap();
+    b.close().unwrap();
+    let mut atlas: Value = serde_json::from_str(&p.segments["atlas"]).unwrap();
+    let state: nxdb::body_atlas::PeerState = serde_json::from_value(atlas["states"][0].clone()).unwrap();
+    atlas["states"][0] = bare_list(&serde_json::to_string(&state).unwrap());
+    takes::<nxdb::body_atlas::PeerSegment>(&atlas);
+    let segments = BTreeMap::from([("atlas".to_string(), atlas.to_string())]);
+    let bad = sign_pack(&k, &head_of(bp::FORMAT_V1, T, &apps, &json!([]), &segments), segments);
+    let mut reader = Body::create(&d.join("reader")).unwrap();
+    let take = |r: &mut Body, p: &Pack| bp::import(r, p, std::slice::from_ref(&pk), None, None, OFF).map(|_| ());
+    assert_eq!(take(&mut reader, &bad), Err("bad_pack".into()));
+    assert_eq!(take(&mut reader, &p), Ok(()));
+    drop((reader, book));
+    let _ = std::fs::remove_dir_all(&d);
+}

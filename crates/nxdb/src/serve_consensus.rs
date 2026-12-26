@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use crate::body_pack::{self, Head, Pack, RecipesSegment};
-use crate::{serve_packs, serve_votes};
+use crate::{named_json, serve_packs, serve_votes};
 
 /// Most entries in one answer.
 pub const MAX_ENTRIES: usize = 200;
@@ -245,7 +245,12 @@ impl Index {
                 .map_or(String::new(), |f| format!("{}:{}", f.kind, f.value))
         };
         let mut out = Vec::new();
-        if let Some(Ok(s)) = p.segments.get("skills").map(|t| serde_json::from_str::<SkillsIn>(t)) {
+        // SECURITY: named fields only (NXDB-100): a list form was not looked at by the check for irreversible steps.
+        if let Some(Ok(s)) = p
+            .segments
+            .get("skills")
+            .map(|t| named_json::read::<SkillsIn>(t.as_bytes()))
+        {
             for SkillRow { skill: s } in s.skills {
                 if !serve_votes::valid_app(&s.app)
                     || !serve_votes::valid_app(&s.name)
@@ -277,7 +282,7 @@ impl Index {
         if let Some(Ok(s)) = p
             .segments
             .get("recipes")
-            .map(|t| serde_json::from_str::<RecipesSegment>(t))
+            .map(|t| named_json::read::<RecipesSegment>(t.as_bytes()))
         {
             // SECURITY: recipes with values or malformed steps are never shown to others (CWE-359).
             if body_pack::check_recipes(&s, &h.apps).is_ok() {

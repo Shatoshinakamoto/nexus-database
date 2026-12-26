@@ -27,6 +27,10 @@ flowchart LR
 - Shown part of a long passage (NXDB-91, catdb NTI-146): a passage over 1,000 characters used to be cut at its
   start. Now the shown part is built around the sentence that best matches the question and grows to its
   neighbours while they fit; see [Which part of a long passage is shown](#which-part-of-a-long-passage-is-shown-nxdb-91).
+- Other word forms (NXDB-97): a passage that holds only another form of a question word (`importer` for `import`, `polls`
+  for `poll`) gets 60 % of the credit of the word itself, and never more than one hit on the word itself gives in a
+  passage of that length. The forms are the ones `store query --variants` uses. They count for the ranking and for the
+  shown part only.
 - `notebook check` reads the model's answer, re-derives the shown passages (the caller cannot supply its own) and
   cites a sentence only when a shown passage holds at least 60 % of its claim words or an exact span.
 - `roles import` parses each role file (front matter + persona), flags suspicious phrases, and builds a new store
@@ -55,6 +59,11 @@ Measured on four question sets of nexus-engine (88 questions, no model): the ask
 passages for 73 before and 86 after, and stood in the first shown passage for 32 before and 55 after. Details and
 limits: [research/nxdb91-notebook-retrieval.md](../research/nxdb91-notebook-retrieval.md).
 
+With word forms (NXDB-97, 2026-12-26): 58 of the 88 in the first passage, 85 readable. On 900 questions with two of four
+words in another form the right passage came first 697 times, 389 without; on the 900 without such words 839 times, 845
+without. A call takes 5.5 to 8.8 ms instead of 4.6 to 8.0
+([research/nxdb97-notebook-inflections.md](../research/nxdb97-notebook-inflections.md)).
+
 ## How it is secure
 | Threat | Control | Reference |
 |---|---|---|
@@ -65,7 +74,7 @@ limits: [research/nxdb91-notebook-retrieval.md](../research/nxdb91-notebook-retr
 | Hostile roster files | no YAML library, no symlinks, `.md` only, depth/count/byte caps, SHA-256 per file | CWE-22, CWE-59, CWE-400, CWE-502 |
 | Oversized inputs | question 2,000 chars, answer file 64 KiB, task 64 KiB, eval file 64 MiB | CWE-400 |
 | A huge or odd passage makes choosing the shown part slow, or breaks it | every sentence is scored once (linear cost), the result never passes 1,000 characters, and cuts happen only next to ASCII bytes, so multi-byte text cannot break a cut | CWE-400, CWE-135 |
-| Looser word matching becomes looser citations | parts of words are used only to rank and to choose the shown part; a citation still needs the strict words and exact spans in the shown text | OWASP LLM09 |
+| Looser word matching becomes looser citations | parts and other forms of words are used only to rank and to choose the shown part; a citation still needs the strict words and exact spans in the shown text | OWASP LLM09 |
 | Shown part changed between prompt and check | the shown part is in the digest, so `--expect` refuses a check made with another question or another build | NIST SI-7 |
 | Error leaks | fixed error codes | CWE-209 |
 
@@ -90,8 +99,8 @@ No new crates and no lockfile change (serde, serde_json and sha2 were already pi
 - `prompt` and `check` must come from the same build. The shown part of a long passage is in the digest, so a
   digest from a build before 2026-12-22 no longer matches for a store with passages over 1,000 characters
   (`sources_changed`): run `prompt` again.
-- The ranking finds a passage through whole words and parts of hyphen or underscore words, not through other word
-  forms: "importer" does not find "import" (1 of 88 measured questions was missed for this reason).
+- Word forms follow a few English rules (`-s`, `-ing`, `-ed`, `-er`): "written" does not find "write", and other languages
+  have no forms at all.
 - The three NXDB rules of the shown part rest on four development question sets and unit tests; no question set
   was written only for them, and no model was in the measurement.
 - A citation is checked against the shown part, not the whole passage. A true sentence about a part that was not
@@ -103,7 +112,7 @@ No new crates and no lockfile change (serde, serde_json and sha2 were already pi
 - `sources_changed`: the picked sources changed between prompt and check, the question differs, or the two
   commands come from different builds; run prompt again.
 - The answer is in the document but the shown passages miss it: open the passage with `nxdb notebook passage ID`
-  to see the whole text, and ask with the words the document uses (word forms are not matched).
+  to see the whole text, and ask with the words the document uses (synonyms are not matched).
 - `no_sources`: give at least one `--doc` or `--topic`.
 - `router_unreadable`: the word table failed its check; check the file with
   `nxdb verify <store>/router.nxdbp`, then rebuild the store from the corpus.
