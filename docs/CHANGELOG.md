@@ -42,6 +42,8 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   tried the changed commands with a program built from main.
 - The roadmap page shows plan rows that are a library without a caller as "Built, not used yet". It reads the code to check this,
   and does not count unit tests as callers ([features/site-home-and-roadmap.md](features/site-home-and-roadmap.md)).
+- The pages on sharing between agents, on skills and on the MCP server name the answers of the last repairs of the day: skills that a
+  pack leaves out (`skills_left_out`), typed text whose way back took several steps, and the option of a missing folder.
 
 ## 2026-12-26 — Data of any size is kept, damage is always named, and a body keeps to its own names, keys and approvals
 

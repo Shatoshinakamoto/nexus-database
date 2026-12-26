@@ -287,7 +287,8 @@ that were cut are checked for such steps, and only by English names.</li>
 <li>After a restart no run goes on until the agent asks for it.</li>
 <li><code>skill compile</code> asks only about typed text. Any other step that left the screen as it was, such as a ticked box, is not in
 the skill. <code>left_out</code> names it, without a warning.</li>
-<li>A text that opened another screen is noticed only if a single step led straight back.</li>
+<li>If a typed text opened another screen and the way back took more than one step, <code>skill compile</code> does not stop. It names the
+text in <code>left_out</code>, with a warning.</li>
 <li>An older <code>nxdb</code>, one without <code>--typing</code>, left typed text out without a word. Look at the skills it made with
 <code>nxdb body skill export</code>. If a text is missing, make a new skill.</li>
 <li>After an app update, screens can look new. Then the old skill does not start (<code>wrong_start</code>) and has to be learned
