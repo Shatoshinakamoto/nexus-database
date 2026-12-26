@@ -276,7 +276,7 @@ const USAGE: &str = "usage:
   nxdb engram put <store.nxengm> <key-hex-or-u64> <text-or-@file>
   nxdb engram get <store.nxengm> <key-hex-or-u64>
   nxdb engram inspect <store.nxengm>
-  nxdb catdb-bridge export <store-dir> <out-manifest.json> [--max-snippet 64..65536]
+  nxdb catdb-bridge export <store-dir> <out-manifest.json> [--max-snippet 64..65536 (bytes)]
   nxdb catdb-bridge query <manifest.json> [--prefix CAT] [--keyword KW] [--store DIR]   (--store: check every entry against that verified store)
   nxdb bandwidth-plan <required-gb> [--devices devices.json]
   nxdb tools route <tools.json> --request TEXT [--mode lean|recall|all] [--called a,b] [--max-tools N (64; 0 = no cap)]

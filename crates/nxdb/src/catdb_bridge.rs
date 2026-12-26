@@ -14,11 +14,12 @@
 //!   `PartitionReader` (Merkle root + per-chunk SHA-256 verified). A persisted
 //!   `.dbrt` manifest's `manifest_sha256` is an UNKEYED digest: it catches accidental
 //!   corruption only, since anyone who edits the file can recompute it (audit
-//!   2026-12-19). Authenticity comes from `verify_against_store` (`catdb-bridge query
+//!   2026-12-19). Since schema v2 (2026-12-26) it covers every field, each with its
+//!   length; that of v1 left the excerpts out. Both are read, v2 is written. Authenticity comes from `verify_against_store` (`catdb-bridge query
 //!   --store DIR`): every entry must name a verified partition root of that store and
 //!   carry a prefix of that partition's document text.
 //! - CWE-400 (Resource Bounds): snippet export enforces strict max-entry (`100,000`)
-//!   and byte caps (`64 MiB`).
+//!   and byte caps (`64 MiB`, for the writer as for the reader).
 
 use crate::partition::PartitionReader;
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,10 @@ use std::path::{Component, Path};
 
 pub const MAX_BRIDGE_DOCS: usize = 100_000;
 pub const MAX_BRIDGE_JSON_BYTES: u64 = 64 << 20;
+/// Schema that is written.
+pub const BRIDGE_SCHEMA: &str = "catdb-dbrt-bridge-v2";
+/// Schema of files from before 2026-12-26: still read, but its digest says nothing about the excerpts.
+const BRIDGE_SCHEMA_V1: &str = "catdb-dbrt-bridge-v1";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CatDbBridgeEntry {
@@ -84,10 +89,29 @@ fn sanitize_leaf_to_category(raw_leaf: &str) -> String {
     }
 }
 
-fn compute_manifest_digest(
-    source_nxdb_id: &str,
-    categories: &BTreeMap<String, Vec<CatDbBridgeEntry>>,
-) -> String {
+/// Digest of a v2 manifest: every field with its length before it, so no text can move from one field to the next.
+fn compute_manifest_digest(source_nxdb_id: &str, categories: &BTreeMap<String, Vec<CatDbBridgeEntry>>) -> String {
+    let mut hasher = Sha256::new();
+    let mut put = |b: &[u8]| {
+        hasher.update((b.len() as u64).to_le_bytes());
+        hasher.update(b);
+    };
+    put(BRIDGE_SCHEMA.as_bytes());
+    put(source_nxdb_id.as_bytes());
+    for (cat, entries) in categories {
+        put(cat.as_bytes());
+        put(&(entries.len() as u64).to_le_bytes());
+        for e in entries {
+            for field in [&e.doc_key, &e.category, &e.snippet, &e.nxdb_partition_sha256] {
+                put(field.as_bytes());
+            }
+        }
+    }
+    crate::partition::hex(&hasher.finalize())
+}
+
+/// Digest of a v1 manifest: without the excerpts and without lengths.
+fn compute_manifest_digest_v1(source_nxdb_id: &str, categories: &BTreeMap<String, Vec<CatDbBridgeEntry>>) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"catdb-dbrt-bridge-v1:");
     hasher.update(source_nxdb_id.as_bytes());
@@ -99,16 +123,23 @@ fn compute_manifest_digest(
             hasher.update(e.nxdb_partition_sha256.as_bytes());
         }
     }
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(64);
-    for b in digest {
-        use std::fmt::Write;
-        let _ = write!(&mut hex, "{:02x}", b);
+    crate::partition::hex(&hasher.finalize())
+}
+
+/// The longest start of `text` with at most `max` bytes that ends between two characters.
+fn cut(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
     }
-    hex
+    &text[..end]
 }
 
 /// Build a `.dbrt`/`catdb` read-only bridge view over NXDB records.
+///
+/// # Errors
+/// More than 100,000 records, excerpts that together are over 64 MiB (no reader would open the file), or a category name
+/// that is not allowed.
 pub fn build_catdb_bridge(
     source_nxdb_id: &str,
     records: &[(String, String, String, String)], // (doc_key, category, snippet, partition_sha)
@@ -119,14 +150,16 @@ pub fn build_catdb_bridge(
     }
     let cap = max_snippet_bytes.clamp(64, 65_536);
     let mut categories: BTreeMap<String, Vec<CatDbBridgeEntry>> = BTreeMap::new();
+    let mut total = 0u64;
 
     for (doc_key, category, snippet, part_sha) in records {
         validate_catdb_category(category)?;
-        let bounded: String = if snippet.len() > cap {
-            snippet.chars().take(cap).collect()
-        } else {
-            snippet.clone()
-        };
+        let bounded = cut(snippet, cap).to_string();
+        // SECURITY: counted before the file is put together in memory (CWE-400).
+        total += bounded.len() as u64;
+        if total > MAX_BRIDGE_JSON_BYTES {
+            return Err(too_large());
+        }
         categories
             .entry(category.clone())
             .or_default()
@@ -140,11 +173,16 @@ pub fn build_catdb_bridge(
 
     let hex = compute_manifest_digest(source_nxdb_id, &categories);
     Ok(DbrtBridgeManifest {
-        schema: "catdb-dbrt-bridge-v1".into(),
+        schema: BRIDGE_SCHEMA.into(),
         source_nxdb_id: source_nxdb_id.into(),
         categories,
         manifest_sha256: hex,
     })
+}
+
+/// The message for a manifest over the limit that every reader has.
+fn too_large() -> String {
+    "the excerpts are over the 64 MiB that a bridge file may have: use a smaller --max-snippet; nothing was written".into()
 }
 
 fn is_allowlisted_part_filename(name: &str) -> bool {
@@ -161,6 +199,20 @@ pub fn bridge_nxdb_store_dir(
     store_dir: &Path,
     max_snippet_bytes: usize,
 ) -> Result<DbrtBridgeManifest, String> {
+    let records = store_records(store_dir)?;
+    let source_id = store_dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("nxdb-store");
+    build_catdb_bridge(source_id, &records, max_snippet_bytes)
+}
+
+/// Every document of the store with its whole text: (key, category, text, Merkle root of its partition).
+///
+/// # Errors
+/// A partition that does not verify, or that is not in `parts/` because of its tier: an export without it would look
+/// complete.
+fn store_records(store_dir: &Path) -> Result<Vec<(String, String, String, String)>, String> {
     if store_dir.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err("refused store_dir containing '..' traversal (CWE-22)".into());
     }
@@ -168,6 +220,7 @@ pub fn bridge_nxdb_store_dir(
     if !parts_dir.is_dir() {
         return Err("store_dir has no parts/ folder".into());
     }
+    crate::store::tiers::refuse_if_tiered(store_dir)?;
 
     let mut part_files: Vec<String> = Vec::new();
     let rd = std::fs::read_dir(&parts_dir).map_err(|_| "cannot read parts/ folder".to_string())?;
@@ -225,15 +278,12 @@ pub fn bridge_nxdb_store_dir(
         }
     }
 
-    let source_id = store_dir
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("nxdb-store");
-    build_catdb_bridge(source_id, &records, max_snippet_bytes)
+    Ok(records)
 }
 
 impl DbrtBridgeManifest {
-    /// Atomically write the `.dbrt` JSON bridge manifest to disk (temp + fsync + rename, CWE-367).
+    /// Atomically write the `.dbrt` JSON bridge manifest to disk (temp + fsync + rename, CWE-367). One that
+    /// [`DbrtBridgeManifest::load_from_path`] would refuse for its size is not written.
     pub fn save_atomic(&self, out_path: &Path) -> Result<(), String> {
         if out_path.components().any(|c| matches!(c, Component::ParentDir)) {
             return Err("refused output path containing '..' (CWE-22)".into());
@@ -242,13 +292,16 @@ impl DbrtBridgeManifest {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
+        let payload = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        if payload.len() as u64 > MAX_BRIDGE_JSON_BYTES {
+            return Err(too_large());
+        }
         std::fs::create_dir_all(parent).map_err(|_| "cannot create output directory".to_string())?;
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let tmp = parent.join(format!(".dbrt_bridge.tmp.{}.{nanos}", std::process::id()));
-        let payload = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
 
         let mut f = OpenOptions::new()
             .write(true)
@@ -284,13 +337,15 @@ impl DbrtBridgeManifest {
             return Err("manifest exceeds 64 MiB cap (CWE-400)".into());
         }
         let parsed: Self = serde_json::from_str(&raw).map_err(|_| "invalid dbrt bridge JSON".to_string())?;
-        if parsed.schema != "catdb-dbrt-bridge-v1" {
-            return Err("unsupported dbrt bridge schema".into());
-        }
+        let digest = match parsed.schema.as_str() {
+            BRIDGE_SCHEMA => compute_manifest_digest,
+            BRIDGE_SCHEMA_V1 => compute_manifest_digest_v1,
+            _ => return Err("unsupported dbrt bridge schema".into()),
+        };
         for cat in parsed.categories.keys() {
             validate_catdb_category(cat)?;
         }
-        let expected = compute_manifest_digest(&parsed.source_nxdb_id, &parsed.categories);
+        let expected = digest(&parsed.source_nxdb_id, &parsed.categories);
         if expected != parsed.manifest_sha256 {
             return Err("dbrt bridge manifest SHA-256 integrity check failed (CWE-345)".into());
         }
@@ -309,11 +364,11 @@ impl DbrtBridgeManifest {
     /// # Security
     /// Replaces trust in the unkeyed `manifest_sha256` with the store's own verified bytes (NIST SI-7, CWE-345).
     pub fn verify_against_store(&self, store_dir: &Path) -> Result<usize, String> {
-        let truth = bridge_nxdb_store_dir(store_dir, 65_536)?;
-        let mut known: BTreeMap<(&str, &str), (&str, &str)> = BTreeMap::new();
-        for e in truth.categories.values().flatten() {
-            known.insert((e.nxdb_partition_sha256.as_str(), e.doc_key.as_str()), (e.category.as_str(), e.snippet.as_str()));
-        }
+        let truth = store_records(store_dir)?;
+        let known: BTreeMap<(&str, &str), (&str, &str)> = truth
+            .iter()
+            .map(|(key, category, text, root)| ((root.as_str(), key.as_str()), (category.as_str(), text.as_str())))
+            .collect();
         let mut n = 0usize;
         for (cat, entries) in &self.categories {
             for e in entries {
@@ -374,7 +429,7 @@ mod tests {
             ),
         ];
         let manifest = build_catdb_bridge("nxdb-main-01", &recs, 4096).unwrap();
-        assert_eq!(manifest.schema, "catdb-dbrt-bridge-v1");
+        assert_eq!(manifest.schema, BRIDGE_SCHEMA);
         assert_eq!(manifest.manifest_sha256.len(), 64);
 
         let hits = query_catdb_bridge(&manifest, "rust/", "ed25519");
@@ -426,6 +481,35 @@ mod tests {
         assert_eq!(hits[0].doc_key, "doc-102");
         assert_eq!(hits[0].nxdb_partition_sha256.len(), 64);
 
+        // A changed excerpt is noticed without the store, too; a file of the older schema can still be read.
+        let changed = |m: &DbrtBridgeManifest, out: &str| {
+            let mut m = m.clone();
+            m.categories.values_mut().next().unwrap()[0].snippet.push('!');
+            m.save_atomic(&base.join(out)).unwrap();
+            DbrtBridgeManifest::load_from_path(&base.join(out))
+        };
+        assert!(changed(&reloaded, "v2.json").unwrap_err().contains("integrity"));
+        let mut old = reloaded.clone();
+        old.schema = BRIDGE_SCHEMA_V1.into();
+        old.manifest_sha256 = compute_manifest_digest_v1(&old.source_nxdb_id, &old.categories);
+        assert!(changed(&old, "v1.json").unwrap().verify_against_store(&base).is_err());
+
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The writer keeps to the limits of the reader, and an excerpt has at most the bytes asked for.
+    #[test]
+    fn a_bridge_file_that_no_reader_would_open_is_not_written() {
+        let rec = |i: usize, text: String| (format!("doc-{i}"), "a".to_string(), text, "a".repeat(64));
+        let m = build_catdb_bridge("s", &[rec(0, "é".repeat(100))], 65).unwrap();
+        assert_eq!(m.categories["a"][0].snippet, "é".repeat(32));
+        let many: Vec<_> = (0..1100).map(|i| rec(i, "x".repeat(65_536))).collect();
+        assert!(build_catdb_bridge("s", &many, 65_536).unwrap_err().contains("--max-snippet"));
+        assert!(build_catdb_bridge("s", &many, 4096).is_ok());
+        // 40 MB of quotation marks take 80 MB in the file.
+        let quotes: Vec<_> = (0..640).map(|i| rec(i, "\"".repeat(65_536))).collect();
+        let m = build_catdb_bridge("s", &quotes, 65_536).unwrap();
+        let out = std::env::temp_dir().join(format!("nxdb_bridge_big_{}.json", std::process::id()));
+        assert!(m.save_atomic(&out).unwrap_err().contains("64 MiB") && !out.exists());
     }
 }
