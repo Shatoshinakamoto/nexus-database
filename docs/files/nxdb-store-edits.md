@@ -162,16 +162,18 @@ Binary, little-endian, at most 64 MiB (a fold keeps it far smaller):
 | generation | 8 | the edit's generation: strictly above the previous record's (and the base's) |
 | head SHA-256 | 32 | of the head bytes |
 | words SHA-256 | 32 | of the word bytes |
-| digest | 32 | SHA-256(previous digest || the record's first 84 bytes); the first record chains from SHA-256(`nxdb-journal-v1` || header) |
+| digest | 32 | SHA-256 over the previous digest and then the record's first 84 bytes; the first record chains from the SHA-256 over `nxdb-journal-v1` and then the header |
 | head | head length | JSON, keys refused when unknown: `generation`, `parts` (file name -> entry, or null = no longer edited), `leaf_docs` (topic -> count, or null), `ids_added` (id -> file name, or null), `text_keys` (NXDB-38g: id -> key, or null), `ids_removed` (id -> true: now forgotten / false: no longer forgotten), `next_id`, `ids_base` (optional), `words_topics`, `word_table` (NXDB-38h: true = the words blob is an edit word table; absent = `nxdb-words-v1`) |
 | words | words length | this edit's word count changes: an edit word table (`nxdb-ewt-v2` since NXDB-38j, `nxdb-ewt-v1` before) when the head has `word_table: true`, else `nxdb-words-v1`. The `parts` entries of records written since NXDB-38j carry `sketch` (see the checkpoint's `parts`) |
 
 Rules applied on every open (fail closed, NIST SI-7):
 
-* **Torn tail:** a last record that is cut short or whose hashes fail, with nothing after it, is an append that a
-  crash interrupted: it was never committed (its partition was never published), so it is ignored, and the next
-  writer cuts it off before appending.
-* **Damage:** a bad record with bytes after it is refused ("damaged"); the store does not open.
+* **Torn tail:** a last record that a crash interrupted was never committed (its partition was never published), so it is
+  ignored, and the next writer cuts it off before appending. It is recognised by what such a write leaves behind: the file
+  ends inside the record, or one of the record's 512-byte sectors was never written and reads as zeros.
+* **Damage:** every other record that does not check is refused ("damaged"); the store does not open. That includes a
+  changed mark (`magic`) or a changed length. Before 2026-12-26 both were read as "the file ends here", so that record and
+  all later edits were left out without a word.
 * **Wrong base:** a journal whose base is not the checkpoint (or router) in force is ignored when every record's
   generation is at or below the base generation (a fold that crashed before removing the journal: all of it is in
   the checkpoint already); otherwise it is refused ("does not extend the edits in force").
@@ -263,6 +265,7 @@ refused:
 | `entries` | object: key -> record | one record per import key, at most 10,000 (the oldest are dropped first) | keys 64 hex |
 | record `topic`, `source` | strings | the import's topic and citation name | topic allow-listed; both must equal the caller's |
 | record `parts`, `truncated` | int, bool | as in the import report | `parts` <= 1,024 |
+| record `cut` | bool | written only when it is true (since 2026-12-26): text was really left out. A record with `truncated` and without `cut` is from an older nxdb and is not used | absent = false |
 | record `doc_ids` | array of ids | the report's ids, in part order | <= 1,024 |
 | record `added` | array of ids | the ids the committed edits had added | subset size <= `doc_ids` |
 | record `unix_ms` | u64 | when the import finished (eviction order) | |

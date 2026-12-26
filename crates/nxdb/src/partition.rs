@@ -69,6 +69,14 @@ pub const MAX_ATTR_BYTES: usize = 1024;
 pub const MIN_CHUNK: u64 = 64 << 10;
 pub const MAX_CHUNK: u64 = 64 << 20;
 pub const DEFAULT_CHUNK: u64 = 1 << 20;
+
+/// Space to keep for the manifest of a partition with `bytes` of data in chunks of `chunk` bytes: `base` for names and
+/// attributes, and for every chunk its 64-digit hash with the punctuation. With a fixed space the writer finds only at the
+/// end that a larger file does not fit.
+pub fn manifest_room(base: u64, bytes: u64, chunk: u64) -> u64 {
+    let hashes = bytes.div_ceil(chunk.max(1)).saturating_mul(80);
+    base.saturating_add(hashes).min(MAX_MANIFEST_BYTES)
+}
 /// Fixed header: magic (8) + version (4) + flags (4) + manifest length (8).
 const HEADER_BYTES: u64 = 24;
 /// Ranges of at least this many chunks are checked on several threads (NXDB-36), with at most this many threads.
@@ -549,11 +557,15 @@ impl PartitionWriter {
             src.read_exact(&mut buf[..n])?;
             let raw = &buf[..n];
             match self.codec {
-                None => self.file.write_all(raw)?,
+                None => {
+                    crate::wear::count_sent(n);
+                    self.file.write_all(raw)?
+                }
                 Some(Codec::Zstd(level)) => {
                     let z = zstd::bulk::compress(raw, level).map_err(|_| invalid("zstd compression failed"))?;
                     // Keep the frame only when it saves at least an eighth of the chunk.
                     let (bytes, is_z): (&[u8], bool) = if z.len() * 8 < n * 7 { (&z, true) } else { (raw, false) };
+                    crate::wear::count_sent(bytes.len());
                     self.file.write_all(bytes)?;
                     stored += bytes.len() as u64;
                     frames.push(Frame {
@@ -619,6 +631,7 @@ impl PartitionWriter {
                 json.len()
             )));
         }
+        crate::wear::count_sent(HEADER_BYTES as usize + json.len());
         self.file.seek(SeekFrom::Start(0))?;
         self.file.write_all(&MAGIC)?;
         self.file.write_all(&VERSION.to_le_bytes())?;
@@ -1012,14 +1025,57 @@ impl PartitionReader {
         Ok(done)
     }
 
-    /// Reads every chunk of every segment and checks it. Returns (segments, bytes) verified.
+    /// Reads every chunk of every segment and checks it, and checks that the rest of the file is empty
+    /// ([`PartitionReader::check_gaps`]). Returns (segments, bytes of the segments) verified.
     pub fn verify_all(&mut self) -> Result<(usize, u64)> {
         let names: Vec<String> = self.manifest.segments.iter().map(|s| s.name.clone()).collect();
         let mut bytes = 0;
         for n in &names {
             bytes += self.copy_segment(n, &mut std::io::sink())?;
         }
+        self.check_gaps()?;
         Ok((names.len(), bytes))
+    }
+
+    /// Checks that every byte outside the header, the manifest and the segments is zero, as the writer leaves it: the
+    /// spare room after the manifest, the space before each aligned segment and anything after the last one.
+    ///
+    /// # Security
+    /// No hash covers these bytes and no reader uses them, so without this check somebody could hide data in a file, or
+    /// add to it, that `verify` calls whole and a signature seems to cover (CWE-345, CWE-354, NIST SI-7). Added zeros are
+    /// not told apart from the writer's own.
+    ///
+    /// # Errors
+    /// [`PartitionError::Integrity`] with the first such byte's position.
+    fn check_gaps(&self) -> Result<()> {
+        // The header names the manifest's length; `from_file` checked it against the file.
+        let mut f = &*self.file;
+        let mut head = [0u8; HEADER_BYTES as usize];
+        f.seek(SeekFrom::Start(0))?;
+        f.read_exact(&mut head)?;
+        let mut at = HEADER_BYTES + u64::from_le_bytes(head[16..24].try_into().expect("8 bytes"));
+        let mut buf = vec![0u8; 64 << 10];
+        let used = self.manifest.segments.iter().map(|s| {
+            let stored = if s.is_compressed() { s.frames.iter().map(|f| f.n).sum() } else { s.length };
+            (s.offset, s.offset + stored)
+        });
+        // In order and in bounds: `check_manifest`. The file's end is the end of the last gap.
+        for (from, to) in used.chain([(self.file_len, self.file_len)]) {
+            f.seek(SeekFrom::Start(at))?;
+            while at < from {
+                let n = (from - at).min(buf.len() as u64) as usize;
+                f.read_exact(&mut buf[..n])?;
+                if let Some(i) = buf[..n].iter().position(|b| *b != 0) {
+                    return Err(PartitionError::Integrity(format!(
+                        "byte {} of the file belongs to no segment and is not empty: something was added to the file",
+                        at + i as u64
+                    )));
+                }
+                at += n as u64;
+            }
+            at = to;
+        }
+        Ok(())
     }
 
     /// Total file length in bytes.
@@ -1501,6 +1557,41 @@ mod tests {
             Err(PartitionError::Integrity(_))
         ));
         assert!(r.verify_all().is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Findings of 2026-12-26, 40: bytes that no segment covers were not looked at, so a file could carry anything
+    /// after its last chunk, or in the room kept for the manifest, and still be called whole.
+    #[test]
+    fn bytes_outside_the_segments_are_found() {
+        let d = tmpdir("gaps");
+        let p = d.join("x.nxdbp");
+        sample(&p);
+        let good = std::fs::read(&p).unwrap();
+        let (gap, first) = {
+            let mut r = PartitionReader::open(&p).unwrap();
+            r.verify_all().unwrap();
+            let s = &r.manifest().segments;
+            (s[0].offset + s[0].length, s[0].offset)
+        };
+        assert!(gap < PartitionReader::open(&p).unwrap().manifest().segments[1].offset);
+        for at in [first as usize - 1, gap as usize, good.len()] {
+            let mut bad = good.clone();
+            if at == bad.len() {
+                bad.extend_from_slice(b"hidden");
+            } else {
+                bad[at] = b'h';
+            }
+            std::fs::write(&p, &bad).unwrap();
+            let mut r = PartitionReader::open(&p).unwrap();
+            let e = r.verify_all().unwrap_err().to_string();
+            assert!(e.contains(&format!("byte {at} ")), "{e}");
+        }
+        // Zeros at the end carry nothing.
+        let mut longer = good.clone();
+        longer.extend_from_slice(&[0; 100]);
+        std::fs::write(&p, &longer).unwrap();
+        PartitionReader::open(&p).unwrap().verify_all().unwrap();
         std::fs::remove_dir_all(&d).unwrap();
     }
 

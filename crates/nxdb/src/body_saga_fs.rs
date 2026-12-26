@@ -271,6 +271,31 @@ fn put_step(r: &dyn RecordsView, old: Option<&StepRec>, new: &StepRec) -> Result
     Ok(sets)
 }
 
+/// Turns every approval that was given and not yet used back into a request (NXDB-87: in a fork, `Body::fork_at`).
+/// Returns how many.
+///
+/// # Errors
+/// `store` (a damaged step), body write errors.
+///
+/// # Security
+/// One approval of the person stands for one action. The body the fork was taken from still holds it, so the copy must
+/// ask again (OWASP LLM06, CWE-862).
+pub(crate) fn withdraw_approvals(body: &mut Body) -> Result<usize, String> {
+    let given: Vec<StepRec> = body
+        .stores()?
+        .scan(KIND_STEP, "", usize::MAX)
+        .into_iter()
+        .map(|(_, v)| serde_json::from_value::<StepRec>(v).map_err(|_| "store".to_string()))
+        .filter(|s| s.as_ref().map_or(true, |s| s.status == "approved"))
+        .collect::<Result<_, _>>()?;
+    for old in &given {
+        let mut new = old.clone();
+        new.status = "pending_approval".into();
+        body.stores_change(|r| Ok(((), put_step(r, Some(old), &new)?)))?;
+    }
+    Ok(given.len())
+}
+
 impl FileSaga {
     /// A journal acting on files under `root` for `body`.
     ///

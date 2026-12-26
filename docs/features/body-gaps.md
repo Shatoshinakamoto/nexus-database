@@ -114,7 +114,7 @@ because one server token is held by many machines.
 A report body is `{"pack","app","app_version","intent","ok","fail","signed_at","voter","signature"}`, signed over
 `nxdb-intent-replay-v1\n<pack>\n<app>\n<app_version>\n<intent>\n<ok>\n<fail>\n<signed_at>`. A board row holds
 `app, app_version, intent, reporters, status` (`open` or `closed`) and at most five `answers`, the pack that closed it
-first in front. `closed_since` is the moment the k-th key called it working: repeating a report does not move it, and
+first in front. k is `--warn-k` here too, also in the answers of `/replays`. `closed_since` is the moment the k-th key called it working: repeating a report does not move it, and
 changing the answer resets it.
 
 Why a report must name the intent: a pack holds many skills, and its overall replay score (`/votes`) says nothing
@@ -130,7 +130,7 @@ again, which rewrites the summary.
 |---|---:|---|
 | `bad_report` | 400 | not a report this board takes, a signature that does not fit, a word off the intent menu, or a time more than 30 days back or 5 minutes ahead |
 | `no_such_pair` | 409 | the pack carries no signed skill for that app and intent |
-| `own_pack` | 409 | the pack's publisher key cannot close its own gap |
+| `own_pack` | 403 | the pack's publisher key cannot close its own gap |
 | `stale_report` | 409 | this machine already reported on that pair at that time or later |
 | `limit_reached` | 409 | 32 entries per machine and pack, 4,096 per pack, 200,000 in all |
 

@@ -13,7 +13,7 @@
 //   - NIST SI-7: all persisted payloads live in verified `.nxdbp` partitions.
 // =============================================================================
 
-use crate::partition::{hex, PartitionReader, PartitionWriter, SegmentKind, MAX_MANIFEST_BYTES};
+use crate::partition::{hex, manifest_room, PartitionReader, PartitionWriter, SegmentKind, DEFAULT_CHUNK, MIN_CHUNK};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -29,14 +29,28 @@ fn valid_id(id: &str) -> bool {
         && id != ".."
 }
 
-fn write_single_seg(path: &Path, seg: &str, kind: SegmentKind, attr_k: &str, attr_v: &str, data: &[u8]) -> Result<(), String> {
+/// Writes `data` as the only segment `seg` of a new partition at `path`, with one attribute of the partition; an older
+/// file of that name is replaced at the end, whole or not at all.
+///
+/// The chunks have the usual 1 MiB, whatever the size of `data`: a chunk may only be a power of two of at most 64 MiB, so
+/// one chunk "as large as the data" was refused for almost every size over 1 MiB (found 2026-12-26).
+///
+/// # Errors
+/// What the file system or the partition writer reports. Nothing is left at `path` then that was not there before.
+pub(crate) fn write_single_seg(
+    path: &Path,
+    seg: &str,
+    kind: SegmentKind,
+    attr_k: &str,
+    attr_v: &str,
+    data: &[u8],
+) -> Result<(), String> {
     if let Some(p) = path.parent() {
         fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
     let len = data.len() as u64;
-    let cb = (1u64 << 20).max(len);
-    let mut w = PartitionWriter::create_replacing(path, cb, 65_536u64.min(MAX_MANIFEST_BYTES))
-        .map_err(|e| e.to_string())?;
+    let room = manifest_room(65_536, len, DEFAULT_CHUNK);
+    let mut w = PartitionWriter::create_replacing(path, DEFAULT_CHUNK, room).map_err(|e| e.to_string())?;
     w.set_attr(attr_k, attr_v);
     let mut cur = Cursor::new(data);
     w.add_segment(seg, kind, BTreeMap::new(), &mut cur, len)
@@ -45,7 +59,8 @@ fn write_single_seg(path: &Path, seg: &str, kind: SegmentKind, attr_k: &str, att
     Ok(())
 }
 
-fn read_single_seg(path: &Path, seg: &str, max_len: u64) -> Result<Vec<u8>, String> {
+/// Reads the segment `seg` of the partition at `path`; one longer than `max_len` is refused (CWE-400).
+pub(crate) fn read_single_seg(path: &Path, seg: &str, max_len: u64) -> Result<Vec<u8>, String> {
     let mut r = PartitionReader::open(path).map_err(|e| e.to_string())?;
     let len = r.segment(seg).ok_or("missing segment")?.length;
     r.read_range(seg, 0, len, max_len).map_err(|e| e.to_string())
@@ -329,6 +344,76 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
+    /// Every store takes data of any size over one chunk and gives it back (found 2026-12-26: only exact powers of two
+    /// were taken, and the parts of an ONNX graph or of audio ended at about 3 MB).
+    #[test]
+    fn stores_take_data_of_any_size() {
+        let d = tmp("sizes");
+        let ssm = SsmStateStore::open(&d).unwrap();
+        let onnx = OnnxGraphExecutor::open(&d).unwrap();
+        let audio = AudioExecutor::open(&d).unwrap();
+        for (i, len) in [0usize, 1, 1 << 20, (1 << 20) + 1, 3_000_001, (9 << 20) + 7].into_iter().enumerate() {
+            let data: Vec<u8> = (0..len).map(|b| (b % 251) as u8).collect();
+            ssm.save_snapshot("s", i as u64, &data).unwrap();
+            assert!(ssm.load_snapshot("s", i as u64, 16 << 20).unwrap() == data, "{len}");
+            onnx.put_initializer(&format!("w{i}"), &data).unwrap();
+            assert!(onnx.get_initializer(&format!("w{i}"), 16 << 20).unwrap() == data, "{len}");
+            audio.put_frame("c", i as u64, &data).unwrap();
+            assert!(audio.get_frame("c", i as u64, 16 << 20).unwrap().unwrap() == data, "{len}");
+        }
+        // 5,000,001 values take 1.25 MB packed.
+        let trits: Vec<i8> = (0..5_000_001).map(|i| (i % 3) as i8 - 1).collect();
+        save_ternary_tensor(&d.join("t.nxdbp"), &trits).unwrap();
+        assert!(load_ternary_tensor(&d.join("t.nxdbp"), 16 << 20).unwrap() == trits);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// The other stores that keep a whole block of data in one segment had the same limit, or a fixed space for the hashes.
+    #[test]
+    fn the_sister_stores_take_data_of_any_size_too() {
+        let d = tmp("sisters");
+        let data: Vec<u8> = (0..3_000_001u32).map(|b| (b % 251) as u8).collect();
+        let mut shared = crate::sharing::SharedStore::open(&d.join("shared")).unwrap();
+        shared.register_model("m", &[("w", &data)]).unwrap();
+        assert!(shared.read_item("m", "w", 16 << 20).unwrap() == data);
+        let many: Vec<(String, &[u8])> = (0..1500).map(|i| (format!("t{i}"), &data[i..i + 9])).collect();
+        let mut tensors: Vec<(&str, &[u8])> = many.iter().map(|(n, b)| (n.as_str(), *b)).collect();
+        tensors.push(("big", &data));
+        let b = crate::bundle::BundleStore::open(&d.join("bundle")).unwrap();
+        let r = b.derive_linked("out", "merge", Vec::new(), true, &[], &tensors).unwrap();
+        assert_eq!(r.written_tensors, 1501);
+        let caps = crate::self_train::GrowthCaps {
+            max_param_growth: 1,
+            max_storage_bytes: 16 << 20,
+            wear_budget_bytes: 16 << 20,
+        };
+        let st = crate::self_train::SelfTrainStore::open(&d.join("train")).unwrap();
+        assert_eq!(st.commit_generation("a", "c", 1, &data, true, caps).unwrap().bytes, 3_000_001);
+        let text = "word ".repeat(300_000);
+        let nb = crate::notebook::NotebookStore::open(&d.join("nb")).unwrap();
+        nb.add_source("s", "title", "origin", &text).unwrap();
+        let le = crate::lessons::LessonStore::open(&d.join("lessons")).unwrap();
+        le.record_raw_error("e", "cargo", "sig", "raw", 1).unwrap();
+        le.distill_lesson("e", "l", "topic", &text, "fix", 2).unwrap();
+        // An image and a cached entry as large as the caps of their stores allow.
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.resize(9 << 20, 7);
+        let im = crate::vision::ImageStore::open(&d.join("img"), 32 << 20, 4).unwrap();
+        let id = im.put(&png, "camera").unwrap();
+        assert!(im.get(&id).unwrap() == png);
+        let limits = crate::imagegen::CacheLimits {
+            max_total_bytes: 256 << 20,
+            max_entry_bytes: 128 << 20,
+        };
+        let mut c = crate::imagegen::KeyedCache::open(&d.join("cache"), limits).unwrap();
+        let key = "a".repeat(64);
+        for len in [(4 << 20) - 1, 120 << 20] {
+            c.put(&key, &vec![5; len], BTreeMap::new()).unwrap();
+            assert_eq!(c.get(&key).unwrap().0.len(), len);
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn nxdb14_to_17_onnx_graph_audio_and_jepa_executors() {
         let d = tmp("exec14_17");
@@ -371,7 +456,8 @@ impl OnnxGraphExecutor {
     pub fn put_initializer(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         let key = hex(&Sha256::digest(name.as_bytes()));
         let p = self.root.join(format!("{key}.nxdbp"));
-        let mut w = PartitionWriter::create(&p, 65536, 4096).map_err(|e| e.to_string())?;
+        let room = manifest_room(4096, bytes.len() as u64, MIN_CHUNK);
+        let mut w = PartitionWriter::create(&p, MIN_CHUNK, room).map_err(|e| e.to_string())?;
         w.add_segment("onnx/init", SegmentKind::Extent, BTreeMap::new(), &mut &bytes[..], bytes.len() as u64)
             .map_err(|e| e.to_string())?;
         w.finish().map_err(|e| e.to_string())?;
@@ -426,7 +512,8 @@ impl AudioExecutor {
     pub fn put_frame(&self, codec: &str, frame_idx: u64, bytes: &[u8]) -> Result<(), String> {
         let key = hex(&Sha256::digest(format!("{codec}:{frame_idx}").as_bytes()));
         let p = self.root.join(format!("{key}.nxdbp"));
-        let mut w = PartitionWriter::create(&p, 65536, 4096).map_err(|e| e.to_string())?;
+        let room = manifest_room(4096, bytes.len() as u64, MIN_CHUNK);
+        let mut w = PartitionWriter::create(&p, MIN_CHUNK, room).map_err(|e| e.to_string())?;
         w.add_segment("audio/frame", SegmentKind::Extent, BTreeMap::new(), &mut &bytes[..], bytes.len() as u64)
             .map_err(|e| e.to_string())?;
         w.finish().map_err(|e| e.to_string())?;

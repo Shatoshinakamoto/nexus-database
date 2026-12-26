@@ -94,6 +94,7 @@ flowchart LR
 | Half-written files | temp file with a random name in the same folder, created exclusively, synced, renamed; original permissions kept | CWE-377 |
 | Unaudited changes | every edit and undo is a hash-chained body record; a refused record puts the file back | NIST AU-2, AU-10 |
 | Tampered undo bytes | size and SHA-256 checked against the journal before an undo writes them; `nxdb body verify` checks every kept file | NIST SI-7, CWE-345 |
+| A mistyped `--index FILE` destroys a file of the user | the store writes only to a path that is free, empty or already holds an index of this program; `FILE.log`, `FILE.delta` and `FILE.next` are checked as well, before anything is written (`not_a_code_index`) | CWE-73, CWE-20 |
 | Tampered, torn or swapped index | the partition manifest is verified on open and bound to its root id (a bad one, or one built for another root, is ignored and rebuilt by `index`); v2: each block index is used only if its SHA-256 matches the manifest attribute, each block only if its SHA-256 matches the index (a damaged block answers `index_damaged`; a write that meets one refuses with `index_damaged` and drops the damaged index from memory until `index` rebuilds it); a log line whose hash fails ends the log | NIST SI-7, CWE-345 |
 | Stale or swapped delta (NXDB-58.3c) | a delta is used only over the base whose random 128-bit generation it names, for the same root; a delta of another base (a crash after a new base) is ignored; a delta that fails to verify makes the store unusable (`index_damaged` until `index` rebuilds it and removes the delta); a link at the delta or log path is refused (`bad_store`) | NIST SI-7, CWE-345, CWE-59 |
 | Damage carried through a fold (NXDB-58.3c) | a fold checks every old delta block against its hash before copying or regrouping it; a block written back keeps its verified hash, so a damaged block can never be re-hashed as good; the delta is written atomically before the log is removed (a crash in between replays lines the delta already holds) | NIST SI-7, CWE-345 |
@@ -157,8 +158,9 @@ already pinned in `crates/nxdb/Cargo.toml` and checked with OSV on 2026-12-12 (n
 
 | Error | Meaning | Fix |
 |---|---|---|
-| `bad_root` | the root is not a folder | pass the project folder |
+| `DIR: there is no such folder, or it cannot be read` (`bad_root` from Rust) | the root is missing or is no folder | pass the project folder |
 | `bad_store` | the index path is a link or a special file | use a plain file path you own |
+| `FILE, or FILE.log, ... is there already and is no code index, so nothing was written` (`not_a_code_index`) | `--index` or `--code-index` names a file that another program made, or an index so damaged that it cannot be told from one. A list of checksums (`sha256sum`) as `FILE.log` counts as such a file too | give a new file name. If it is your damaged index, delete it yourself first |
 | `FILE is no usable code index of this folder` | the file given with `--index` is missing, damaged or was made for another folder | make it with `nxdb code index ROOT --index FILE`, or leave `--index` out |
 | `index_damaged` | a stored block or block index does not match its hash (v2), or the delta (`FILE.delta`) does not verify | run `nxdb code index` again (the root's files are never touched; it removes the delta and the log) |
 | `bad_name` | the name asked of `find` / `refs` / `callers` is empty, longer than 256 bytes or holds a NUL | ask a real symbol name |

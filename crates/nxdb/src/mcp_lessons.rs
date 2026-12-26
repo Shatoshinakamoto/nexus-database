@@ -144,8 +144,10 @@ impl LessonTools {
     /// # Errors
     /// Operator-facing text: the store's or the lessons' open errors.
     pub fn open(dir: &Path, allow_write: bool, sketch_ram_mb: u64) -> Result<LessonTools, String> {
+        // The store first: it says in words that there is none in this folder.
+        let store = Store::open(dir, sketch_ram_mb)?;
         let mut lessons = Lessons::open(dir).map_err(|e| format!("cannot open the lessons: {e}"))?;
-        lessons.attach_store(Store::open(dir, sketch_ram_mb)?);
+        lessons.attach_store(store);
         Ok(LessonTools {
             lessons,
             allow_write,

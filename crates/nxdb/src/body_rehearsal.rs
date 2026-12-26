@@ -274,6 +274,27 @@ pub fn approve(b: &mut Body, run_id: i64, expected_diff_sha256: &str) -> Result<
     })
 }
 
+/// Takes back every approval of a run that was not committed yet (NXDB-87: in a fork, `Body::fork_at`; the body it was
+/// taken from still holds the approval). Returns how many.
+///
+/// # Errors
+/// `store` (a damaged run), body write errors.
+pub(crate) fn withdraw_approvals(b: &mut Body) -> Result<usize, String> {
+    let given: Vec<(String, Stored)> = b
+        .stores()?
+        .scan(KIND_RUN, "", usize::MAX)
+        .into_iter()
+        .map(|(k, v)| Ok((k, serde_json::from_value::<Stored>(v).map_err(|_| "store".to_string())?)))
+        .filter(|x| x.as_ref().map_or(true, |(_, s): &(String, Stored)| s.approved && !s.committed))
+        .collect::<Result<_, String>>()?;
+    for (key, old) in &given {
+        let mut new = old.clone();
+        new.approved = false;
+        b.stores_change(|_| Ok(((), vec![RecSet::put(KIND_RUN, key, to_value(&new)?)])))?;
+    }
+    Ok(given.len())
+}
+
 fn diff_of(b: &Body, s: &Stored) -> Result<Vec<DiffEntry>, String> {
     let bytes = kept_bytes(b, &s.diff).map_err(|_| "store".to_string())?;
     serde_json::from_slice(&bytes).map_err(|_| "store".to_string())

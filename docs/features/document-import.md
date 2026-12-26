@@ -12,7 +12,7 @@ parts of about 4,000 characters, each taught as one document with the file name 
 This is catdb's document teach (nexus-engine NTI-71, `nexus-catdb teach --file`) on an NXDB store: same converter,
 same format list, same part rules and citations. Importing the same document again writes nothing (teach's
 duplicate rule, per part), and an unchanged file is answered from the import record without converting it again
-(NXDB-38b). All parts of one import are one committed edit. Measured against catdb:
+(NXDB-38b), also one that was cut at 1,024 parts. All parts of one import are one committed edit. Measured against catdb:
 [research/nxdb38-research-import.md](../research/nxdb38-research-import.md) and
 [research/nxdb38b-one-shot-writes.md](../research/nxdb38b-one-shot-writes.md).
 
@@ -38,12 +38,15 @@ flowchart LR
   and the edits file committed once. The result equals teaching the parts one by one.
 * **Re-import fast path** (`imports.nxdbp`, layout in
   [files/nxdb-store-edits.md](../files/nxdb-store-edits.md#importsnxdbp-nxdb-imports-v1-nxdb-38b)): after a committed import the record
-  `key -> (topic, name, ids, added ids, parts, truncated)` is saved, bound to the router root, at most 10,000
+  `key -> (topic, name, ids, added ids, parts, truncated, cut)` is saved, bound to the router root, at most 10,000
   records (oldest dropped). The key is SHA-256 over length-prefixed fields: topic, citation name, part size, format
   label, converter identity (`text` for files read directly; else the converter's path, size and modification
   time) and the SHA-256 of the file. A later import with the same key answers from the record, but only when every
   id the record added is still in the edits' added ids and no other id it names was forgotten. Anything else (a
-  forget, a compaction, a new router, a damaged record file) runs a normal import.
+  forget, a compaction, a new router, a damaged record file) runs a normal import. The answer from the record says
+  `truncated` as the first import did, so the command ends with exit 1 again. Only records that an nxdb before 2026-12-26
+  wrote for a cut document are not used, because they could say `truncated` for a document that was whole: the next
+  import converts it once more.
 
 * **Converter**: `nexus-docconv` (nexus-engine, NTI-45) parses the document inside its own isolated helper
   (seccomp CPU-parser profile, rlimits, no network) and writes Markdown. NXDB finds it at the absolute path in

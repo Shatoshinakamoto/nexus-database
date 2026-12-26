@@ -11,9 +11,13 @@
 //   - Privacy (CWE-359): no typed text in a position; the caller gives it again.
 //   - OWASP LLM06, ENW-12: a run is never started or resumed on a step that sends, pays or deletes and that this
 //     machine knows only from a peer. A run that was cut at such a step of its own is not handed that step again,
-//     because it may already have been carried out: a person looks.
+//     because it may already have been carried out: a person looks. The screen after it lets the run go on, or, when the
+//     step does not change the screen, the person's word (`Body::skill_step_done`; no tool for an agent does that).
 //   - CWE-345: a position counts only for the skill whose digest it names.
 //   - CWE-367: the screen is compared with the step again before the run goes on.
+//   - CWE-362: two programs may hold the same run (one began it, the other resumed it). The journaled position decides,
+//     and its time says who holds the run: a program whose copy is not the last one that was handed a step hands out
+//     nothing and lets go of its copy (`run_moved`).
 //   - Bounds (CWE-400): 256 open runs and 256 kept positions; the oldest position without an open run gives way.
 //   - Run ids come from the system's random generator, so that a model cannot guess another agent's run (CWE-330).
 // Dependencies: ring (random run ids), serde (both pinned, already used by body.rs).
@@ -67,10 +71,13 @@ struct Position {
     skill: String,
     /// SHA-256 of the skill's content, as in its export.
     digest: String,
-    /// The step that was handed out last.
+    /// The step that was handed out last, or, with `waiting`, the next one.
     step: usize,
-    /// When.
+    /// When. Later for every record of the same run, so it also says which copy of the run is the last one.
     ms: u64,
+    /// The step was not handed out yet: a person said that the one before it is done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    waiting: bool,
 }
 
 /// A run that was begun and did not end.
@@ -156,25 +163,52 @@ impl Body {
             digest,
             index: 0,
             args,
+            stamp: 0,
         };
         // SECURITY (CWE-400): positions of runs nobody ever resumed do not pile up.
         let kept = self.positions()?;
         let idle = kept.iter().filter(|(k, _)| !self.runs.0.contains_key(k));
         let oldest = idle.min_by_key(|(_, p)| p.ms).map(|(k, _)| RecSet::del(KIND, k));
-        let mut sets: Vec<RecSet> = oldest.filter(|_| kept.len() >= MAX_RUNS).into_iter().collect();
-        sets.push(self.position_of(&id, &run, 0)?);
-        self.stores_write(sets)?;
-        let next = step_of(&id, &run);
-        self.runs.0.insert(id, run);
-        Ok(next)
+        let sets: Vec<RecSet> = oldest.filter(|_| kept.len() >= MAX_RUNS).into_iter().collect();
+        self.hand_out(&id, run, 0, sets)
+    }
+
+    /// Checks that the open run `run` still stands where the journal says that it stands.
+    ///
+    /// Another program with the same body may have resumed the run, gone on with it or ended it since this one handed out
+    /// its last step. The copy in this memory is then out of date and is let go of; the journal is not changed.
+    ///
+    /// # Errors
+    /// `unknown_run` (no such open run, or it was ended meanwhile), `run_moved` (another program was handed a step of it
+    /// since, also when that is the same step, or it belongs to another content of the skill), as [`Body::stores`].
+    ///
+    /// # Security
+    /// Without this check, both programs would hand out steps of one run, and a step could be carried out twice or on
+    /// a screen that the other program has left (CWE-362, OWASP LLM06).
+    fn still_here(&mut self, run: &str) -> Result<(), String> {
+        let (step, digest, stamp) = {
+            let r = self.runs.0.get(run).ok_or("unknown_run")?;
+            (r.index, r.digest.clone(), r.stamp)
+        };
+        let gone = match self.position(run) {
+            Ok(p) if p.step == step && p.digest == digest && p.ms == stamp => return Ok(()),
+            Ok(_) => "run_moved",
+            Err(e) if e == "unknown_run" => "unknown_run",
+            // A record that cannot be read says nothing about the run: the copy stays.
+            Err(e) => return Err(e),
+        };
+        self.runs.0.remove(run);
+        Err(gone.into())
     }
 
     /// Reports the screen seen after the current step: the next step, done (counted ok), or diverged (counted as a
     /// failure, with a fresh route from `observed` to the goal when the atlas knows one).
     ///
     /// # Errors
-    /// `unknown_run`, journal errors.
+    /// `unknown_run`, `run_moved` (another program went on with this run: read the screen and use
+    /// [`Body::skill_resume`]), journal errors.
     pub fn skill_observe(&mut self, run: &str, observed: &str) -> Result<RunStatus, String> {
+        self.still_here(run)?;
         let r = self.runs.0.get(run).ok_or("unknown_run")?;
         let expected = r.skill.steps[r.index].expect_to.clone();
         if observed != expected {
@@ -199,11 +233,31 @@ impl Body {
                 skill: skill.name,
             });
         }
-        // Journaled before the step is handed out: a run that is cut never comes back at an earlier step.
-        self.stores_write(vec![self.position_of(run, r, next)?])?;
-        let r = self.runs.0.get_mut(run).ok_or("unknown_run")?;
-        r.index = next;
-        Ok(RunStatus::Next(step_of(run, r)))
+        let r = self.runs.0.remove(run).ok_or("unknown_run")?;
+        Ok(RunStatus::Next(self.hand_out(run, r, next, Vec::new())?))
+    }
+
+    /// Hands out step `step` of `r` and keeps the run open. `with`: records that are written along with its position.
+    ///
+    /// The position is journaled first: a run that is cut never comes back at an earlier step, and no other program goes
+    /// on with a copy of it from before (CWE-362).
+    ///
+    /// # Errors
+    /// Journal errors.
+    fn hand_out(&mut self, id: &str, mut r: Run, step: usize, mut with: Vec<RecSet>) -> Result<NextStep, String> {
+        let at = self.position_of(&r, step, false);
+        with.push(RecSet::put(KIND, id, to_value(&at)?));
+        if let Err(e) = self.stores_write(with) {
+            // Nothing was handed out: a run that was open stays open where it stood.
+            if r.stamp > 0 {
+                self.runs.0.insert(id.to_string(), r);
+            }
+            return Err(e);
+        }
+        (r.index, r.stamp) = (step, at.ms);
+        let next = step_of(id, &r);
+        self.runs.0.insert(id.to_string(), r);
+        Ok(next)
     }
 
     /// NXDB-70: goes on with a run that was cut (the program was restarted, or a person took over), on the screen
@@ -213,13 +267,16 @@ impl Body {
     /// step does not change the screen, so that nobody can tell whether it was carried out). On its target screen it was
     /// carried out, and the run goes on after it. Any other screen: diverged, as in [`Body::skill_observe`].
     ///
+    /// The program that resumes takes the run over: another one that still has it open is answered `run_moved`.
+    ///
     /// # Errors
     /// As [`Body::skill_begin`] without `wrong_start`; `unknown_run`; `skill_changed` (the position belongs to another
     /// content of the skill).
     ///
     /// # Security
     /// A step that sends, pays or deletes is not handed out a second time: the answer is `AskPerson`, and the run
-    /// stays unfinished until the screen after that step is reported (OWASP LLM06).
+    /// stays unfinished until the screen after that step is reported, or until the person says that it is done
+    /// ([`Body::skill_step_done`]) (OWASP LLM06).
     pub fn skill_resume(
         &mut self,
         run: &str,
@@ -247,19 +304,70 @@ impl Body {
             digest,
             index: at.step,
             args,
+            stamp: at.ms,
         };
         if observed != step.expect_from {
             self.runs.0.insert(run.to_string(), r);
             return self.skill_observe(run, observed);
         }
-        let mut next = step_of(run, &r);
-        if target_irreversible(&step.action.target) {
+        if !at.waiting && target_irreversible(&step.action.target) {
+            let mut next = step_of(run, &r);
             next.text = None;
             return Ok(RunStatus::AskPerson(next));
         }
-        next.maybe_done = step.expect_from == step.expect_to;
-        self.runs.0.insert(run.to_string(), r);
+        let mut next = self.hand_out(run, r, at.step, Vec::new())?;
+        next.maybe_done = !at.waiting && step.expect_from == step.expect_to;
         Ok(RunStatus::Next(next))
+    }
+
+    /// The person says that step `index` of the unfinished run `run` is done. Needed for a step that does not change the
+    /// screen: for one that sends, pays or deletes, [`Body::skill_resume`] answers `AskPerson` every time, because the
+    /// screen never tells. The run then waits at the step after it, which was not handed out yet, and is resumed as
+    /// always; after the last step it is done and counted. Answers the run, or none when it is done.
+    ///
+    /// # Errors
+    /// `read_only`, `unknown_run`, `run_moved` (the run stands at another step), `skill_changed`, `irreversible_step` as
+    /// [`Body::skill_begin`], `screen_shows_it` (the step leads to another screen: report that one with
+    /// [`Body::skill_resume`]), journal errors.
+    ///
+    /// # Security
+    /// For a person only: the command line has it, the tools for agents do not, so a model cannot confirm its own
+    /// payment (OWASP LLM06). `index` is asked for so that a command that is given twice does not pass over the next step.
+    pub fn skill_step_done(&mut self, run: &str, index: usize) -> Result<Option<UnfinishedRun>, String> {
+        let at = self.position(run)?;
+        let (skill, digest) = self.runnable(&at.skill)?;
+        if digest != at.digest {
+            return Err("skill_changed".into());
+        }
+        if at.step != index || at.waiting {
+            return Err("run_moved".into());
+        }
+        let (step, of) = (skill.steps.get(index).ok_or("skill_changed")?, skill.steps.len());
+        if step.expect_from != step.expect_to {
+            return Err("screen_shows_it".into());
+        }
+        // A copy in this memory still stands before the step.
+        self.runs.0.remove(run);
+        if index + 1 == of {
+            self.count_run(run, &at.skill, true)?;
+            return Ok(None);
+        }
+        let r = Run {
+            skill,
+            digest,
+            index,
+            args: BTreeMap::new(),
+            stamp: at.ms,
+        };
+        let next = self.position_of(&r, index + 1, true);
+        self.stores_write(vec![RecSet::put(KIND, run, to_value(&next)?)])?;
+        Ok(Some(UnfinishedRun {
+            run: run.to_string(),
+            skill: next.skill,
+            index: next.step,
+            of,
+            since_ms: next.ms,
+        }))
     }
 
     /// NXDB-70: runs that were begun and did not end, newest first, open ones included.
@@ -291,8 +399,9 @@ impl Body {
     /// updated step is returned with it. Irreversible steps or candidates answer `Stop` (a person decides).
     ///
     /// # Errors
-    /// `unknown_run`, `bad_control`, `too_many_controls`.
+    /// `unknown_run`, `run_moved` (as in [`Body::skill_observe`]), `bad_control`, `too_many_controls`.
     pub fn skill_resolve(&mut self, run: &str, visible: &[String]) -> Result<(Resolution, Option<NextStep>), String> {
+        self.still_here(run)?;
         let r = self.runs.0.get_mut(run).ok_or("unknown_run")?;
         let action = r.skill.steps[r.index].action.clone();
         let res = crate::body_resolve::resolve(&action.kind, &action.target, visible)?;
@@ -304,16 +413,24 @@ impl Body {
         Ok((res, None))
     }
 
-    /// Abandons a run, open or cut (counted as a failure).
+    /// Abandons a run, open or cut (counted as a failure), wherever another program may have brought it meanwhile.
     ///
     /// # Errors
-    /// `unknown_run`, `read_only`, journal errors.
+    /// `unknown_run` (also for a run that another program has ended: it is counted once), `read_only`, journal errors.
     pub fn skill_abort(&mut self, run: &str) -> Result<(), String> {
-        if !self.runs.0.contains_key(run) {
-            let name = self.position(run)?.skill;
-            return self.count_run(run, &name, false);
-        }
-        self.end_run(run, false).map(|_| ())
+        // The journal says whether the run is still unfinished, not the copy in this memory (CWE-362).
+        let name = match self.position(run) {
+            Ok(p) => p.skill,
+            Err(e) => {
+                if e == "unknown_run" {
+                    self.runs.0.remove(run);
+                }
+                return Err(e);
+            }
+        };
+        self.count_run(run, &name, false)?;
+        self.runs.0.remove(run);
+        Ok(())
     }
 
     /// Closes an open run and counts it; answers its skill.
@@ -343,15 +460,16 @@ impl Body {
         Ok(())
     }
 
-    /// The record that says `run` stands at `step`.
-    fn position_of(&self, id: &str, run: &Run, step: usize) -> Result<RecSet, String> {
-        let at = Position {
+    /// The position of `run` at `step`, with a later time than the one that it has now.
+    fn position_of(&self, run: &Run, step: usize, waiting: bool) -> Position {
+        Position {
             skill: run.skill.name.clone(),
             digest: run.digest.clone(),
             step,
-            ms: self.next_t(),
-        };
-        Ok(RecSet::put(KIND, id, to_value(&at)?))
+            // Two records within one millisecond must not look like the same one (CWE-362).
+            ms: self.next_t().max(run.stamp.saturating_add(1)),
+            waiting,
+        }
     }
 
     /// The position of one run.
