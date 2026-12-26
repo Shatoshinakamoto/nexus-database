@@ -558,11 +558,13 @@ fn tier_commands_fail_when_a_move_was_refused_and_never_drop_the_only_copy() {
 fn store_build_refuses_a_link_with_a_secret() {
     let t = tmp("buildsecret");
     let (corpus, dir) = (t.0.join("c.jsonl"), t.0.join("store"));
+    // Two topics, the smallest store that can be built.
     let line = |src: &str| {
-        serde_json::json!({"id": 7, "l1": "A", "l2": "X", "l3": "x", "shard": "A/X/x/s0", "text": "red apple",
-            "source": src})
-        .to_string()
-            + "\n"
+        let other =
+            serde_json::json!({"id": 6, "l1": "A", "l2": "Y", "l3": "y", "shard": "A/Y/y/s0", "text": "blue sky"});
+        let doc = serde_json::json!({"id": 7, "l1": "A", "l2": "X", "l3": "x", "shard": "A/X/x/s0", "text": "red apple",
+            "source": src});
+        format!("{other}\n{doc}\n")
     };
     std::fs::write(&corpus, line("https://example.org/a?access_token=HUSH-placeholder")).unwrap();
     let e = refused(1, &["store", "build", s(&corpus), s(&dir)]);

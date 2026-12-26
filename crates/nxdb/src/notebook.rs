@@ -282,10 +282,10 @@ pub fn split_sentences(answer: &str) -> Vec<String> {
             while k < chars.len() && chars[k].is_whitespace() {
                 k += 1;
             }
-            if chars
+            let next = chars
                 .get(k)
-                .is_some_and(|n| n.is_uppercase() || matches!(n, '`' | '"' | '(' | '\u{201c}'))
-            {
+                .is_some_and(|n| n.is_uppercase() || matches!(n, '`' | '"' | '(' | '\u{201c}'));
+            if next && !(c == '.' && short_form(&cur, &chars[k..])) {
                 out.push(cur.trim().to_string());
                 cur.clear();
                 i = k;
@@ -300,6 +300,15 @@ pub fn split_sentences(answer: &str) -> Vec<String> {
     // Marks alone (the line under the head of a table) say nothing.
     out.retain(|s| s.contains(char::is_alphanumeric));
     out
+}
+
+/// True when the full stop at the end of `cur` ends no sentence before `next`: "am 22. Dezember", "5 Mio. Euro".
+fn short_form(cur: &str, next: &[char]) -> bool {
+    let last = cur.trim_end_matches('.').rsplit(char::is_whitespace).next().unwrap_or("");
+    let day = (1..=2).contains(&last.len()) && last.bytes().all(|b| b.is_ascii_digit());
+    // SECURITY: a month has at most nine letters, so a long word costs ten characters (CWE-400).
+    let word: String = next.iter().take(10).take_while(|c| c.is_alphabetic()).collect();
+    (day && DAY_FIRST_MONTHS.contains(&word.as_str())) || matches!(last, "Mio" | "Mrd")
 }
 
 /// Removes the labels the model wrote ("[S1]", "[S1, S2]", "[s1 and s3]"); they are never trusted (OWASP LLM09).
@@ -1265,6 +1274,11 @@ mod tests {
         assert_eq!(
             split_sentences("One [S1]. Two `x` here [S2]. three."),
             vec!["One.", "Two `x` here. three."]
+        );
+        // A full stop behind a day or a short form ends no sentence.
+        assert_eq!(
+            split_sentences("Sie endet am 22. Dezember 2026. Es kostet 5 Mio. Euro. Das ist 5. Gut."),
+            vec!["Sie endet am 22. Dezember 2026.", "Es kostet 5 Mio. Euro.", "Das ist 5.", "Gut."]
         );
     }
 
