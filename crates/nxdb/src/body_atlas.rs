@@ -328,7 +328,8 @@ pub struct StateRec {
     /// `[controls, unlabeled, unreachable, reach_reported]`; absent for picture states and older records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub a11y: Option<[u32; 4]>,
-    /// NXDB-99: True when the state's label came from a peer pack; `export_peer --labels` omits it.
+    /// NXDB-99: true when the state's label came from a peer pack, or when it is not known who gave it (an nxdb
+    /// without this mark wrote the body, see [`Atlas::mark_labels`]); `export_peer` never shares such a label.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub peer_label: bool,
 }
@@ -1135,6 +1136,42 @@ impl Atlas {
         Ok(())
     }
 
+    /// The ids of the states whose label was given on this machine.
+    pub(crate) fn own_labels(&self) -> std::collections::BTreeSet<String> {
+        self.states
+            .iter()
+            .filter(|(_, s)| s.label.is_some() && !s.peer_label)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// Whether any screen has a label, of this or another machine.
+    pub(crate) fn has_labels(&self) -> bool {
+        self.states.values().any(|s| s.label.is_some())
+    }
+
+    /// Sets the mark of every label: given on this machine when its state is in `own`, else not.
+    ///
+    /// # Security
+    /// Used for a body that an nxdb without the mark wrote. A label of unknown origin counts as another machine's, so
+    /// no word of another person leaves under this machine's key (CWE-359, fail closed); its owner names the screen
+    /// again to share it.
+    pub(crate) fn mark_labels(&mut self, own: &std::collections::BTreeSet<String>) {
+        for (id, s) in &mut self.states {
+            s.peer_label = s.label.is_some() && !own.contains(id);
+        }
+    }
+
+    /// How many labels of the states that a pack for `apps` would hold are not this machine's own, so that the pack
+    /// leaves them out even when labels are shared. `own` as in [`Atlas::export_peer_with`].
+    pub(crate) fn labels_not_own(&self, apps: &[String], own: Option<&std::collections::BTreeSet<String>>) -> usize {
+        self.states
+            .iter()
+            .filter(|(_, s)| s.seen > 0 && s.label.is_some() && apps.contains(&s.app))
+            .filter(|(id, s)| own.map_or(s.peer_label, |o| !o.contains(*id)))
+            .count()
+    }
+
     pub(crate) fn apply_peer_label(&mut self, id: &str, label: &str) -> Result<(), String> {
         self.apply_label(id, label)?;
         if let Some(s) = self.states.get_mut(id) {
@@ -1219,6 +1256,61 @@ impl Atlas {
             .edge_at
             .get(&(f, t, key))
             .map_or((0, 0), |&i| (self.edges[i].ok, self.edges[i].fail)))
+    }
+
+    /// Steps that THIS machine has carried out on screen `from` with success and that left the screen as it was (text
+    /// typed into a field, a box that was ticked), each with its success and failure counts, in the order in which they
+    /// were first recorded; a step that a pack brought first keeps the place it got there. A route never holds such a step
+    /// ([`Atlas::plan`] looks for the shortest way between two screens), so whoever makes a skill of a route must ask for
+    /// them. Empty for an unknown screen.
+    ///
+    /// Security: what only a peer has shown is not listed (EMB-15, CWE-345).
+    pub fn local_loops(&self, from: &str) -> Vec<(Action, u64, u64)> {
+        let Some(&f) = self.num.get(from) else {
+            return Vec::new();
+        };
+        let mut at: Vec<u32> = self.out[f as usize].clone();
+        at.retain(|&i| self.meta[i as usize].to == f);
+        // An edge's number is its place in the journal: the order of the first record, a pack's records included.
+        at.sort_unstable();
+        let own = at
+            .iter()
+            .map(|&i| &self.edges[i as usize])
+            .filter(|e| !e.peer && e.ok > 0);
+        own.map(|e| (Action::from_key(&e.action), e.ok, e.fail)).collect()
+    }
+
+    /// Texts that THIS machine typed on screen `from` with success and that opened another screen, from which a step of
+    /// this machine led straight back (a list of suggestions under a field): the action and that other screen, each action
+    /// once, in the order of [`Self::local_loops`]. A route passes over them in the same way, because it reaches its goal
+    /// without them.
+    ///
+    /// Security: what only a peer has shown is not listed (EMB-15, CWE-345).
+    pub fn local_typing_detours(&self, from: &str) -> Vec<(Action, String)> {
+        let Some(&f) = self.num.get(from) else {
+            return Vec::new();
+        };
+        let own = |i: &&u32| {
+            let e = &self.edges[**i as usize];
+            !e.peer && e.ok > 0
+        };
+        let back = |s: u32| {
+            self.out[s as usize]
+                .iter()
+                .filter(own)
+                .any(|&i| self.meta[i as usize].to == f)
+        };
+        let mut at: Vec<u32> = self.out[f as usize].iter().filter(own).copied().collect();
+        at.sort_unstable();
+        let mut found: Vec<(Action, String)> = Vec::new();
+        for i in at {
+            let (to, e) = (self.meta[i as usize].to, &self.edges[i as usize]);
+            let action = Action::from_key(&e.action);
+            if action.kind == "type" && to != f && !found.iter().any(|(a, _)| *a == action) && back(to) {
+                found.push((action, e.to.clone()));
+            }
+        }
+        found
     }
 
     /// Success and failure counts of one edge that THIS machine measured: `(0, 0)` when the edge is unknown, and
@@ -1531,22 +1623,38 @@ impl Atlas {
 
     /// The atlas segment of a pack for `apps` (NXDB-58.14, nexus-embodb `Atlas::export_peer`): states this atlas
     /// has seen itself (`seen > 0`) in id order, and the edges between them whose counts are its own (peer edges
-    /// left out), in (from, action, to) order, app by app in the order given. Edges that name an irreversible step
-    /// ([`action_irreversible`]) are left out too; for a map without such edges the bytes equal nexus-embodb's, so a
-    /// pack reads the same from either writer.
+    /// left out), in (from, action, to) order, app by app in the order given (an app named twice counts once). Edges that
+    /// name an irreversible step ([`action_irreversible`]) are left out too, and so are edges into a screen of an app that is
+    /// not in `apps`: a pack holds both ends of every step, or no import takes it. For a map without such edges the bytes
+    /// equal nexus-embodb's, so a pack reads the same from either writer.
     ///
     /// # Security
     /// A node never re-publishes what it got from a peer under its own key (EMB-15): peer-only states have
     /// `seen = 0` and peer edges keep `peer = true` until this machine's own outcome replaces their counts.
-    /// Labels are the person's words: only with `include_labels` (CWE-359).
+    /// Labels are the person's words: only with `include_labels`, and never one that came from a peer (CWE-359). For a
+    /// body from an older nxdb use [`crate::body::Body::atlas_export_peer`], which asks the journal who gave them.
     ///
     /// # Errors
     /// `bad_app`, `too_large`.
     pub fn export_peer(&self, apps: &[String], include_labels: bool) -> Result<PeerSegment, String> {
+        self.export_peer_with(apps, include_labels, None)
+    }
+
+    /// [`Atlas::export_peer`]; with `own`, the labels of exactly these states count as this machine's own, whatever the
+    /// marks say (a body whose marks were never written).
+    pub(crate) fn export_peer_with(
+        &self,
+        apps: &[String],
+        include_labels: bool,
+        own: Option<&std::collections::BTreeSet<String>>,
+    ) -> Result<PeerSegment, String> {
         let mut seg = PeerSegment::default();
-        for app in apps {
+        for (at, app) in apps.iter().enumerate() {
             check_app(app).map_err(|_| "bad_app".to_string())?;
-            let seen = |id: &str| self.states.get(id).is_some_and(|s| s.seen > 0);
+            if apps[..at].contains(app) {
+                continue;
+            }
+            let packed = |id: &str| self.states.get(id).is_some_and(|s| s.seen > 0 && apps.contains(&s.app));
             for (id, st) in self.states.iter().filter(|(_, st)| st.app == *app && st.seen > 0) {
                 seg.states.push(PeerState {
                     id: id.clone(),
@@ -1555,7 +1663,8 @@ impl Atlas {
                     // The same 64 bits nexus-embodb keeps as a signed SQLite integer.
                     dhash: st.dhash.map(|h| h as i64),
                     nodes: st.nodes as i64,
-                    label: if include_labels && !st.peer_label {
+                    // SECURITY: another person's word never leaves under this machine's key (NXDB-99, CWE-359).
+                    label: if include_labels && own.map_or(!st.peer_label, |o| o.contains(id)) {
                         st.label.clone()
                     } else {
                         None
@@ -1567,7 +1676,7 @@ impl Atlas {
                 .iter()
                 // SECURITY: steps that send, pay or delete are not shared either (ENW-12). An importer refuses them, but
                 // one of another version or program may not (OWASP LLM06).
-                .filter(|e| !e.peer && !action_irreversible(&e.action) && seen(&e.from) && seen(&e.to))
+                .filter(|e| !e.peer && !action_irreversible(&e.action) && packed(&e.from) && packed(&e.to))
                 .filter(|e| self.states.get(&e.from).is_some_and(|s| s.app == *app))
                 .collect();
             es.sort_by(|a, b| (&a.from, &a.action, &a.to).cmp(&(&b.from, &b.action, &b.to)));

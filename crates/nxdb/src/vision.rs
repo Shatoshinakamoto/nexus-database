@@ -20,7 +20,7 @@
 // =============================================================================
 
 use crate::imagegen::{CacheLimits, KeyedCache};
-use crate::partition::{hex, PartitionReader, PartitionWriter, SegmentKind};
+use crate::partition::{hex, manifest_room, PartitionReader, PartitionWriter, SegmentKind, MIN_CHUNK};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -150,7 +150,9 @@ impl ImageStore {
             return Err(err("image store is full"));
         }
         std::fs::create_dir_all(path.parent().expect("has parent")).map_err(|_| err("cannot create folder"))?;
-        let mut w = PartitionWriter::create_replacing(&path, 64 << 10, 4096).map_err(|e| e.to_string())?;
+        // Room for the hash of every chunk: a fixed 4 KiB held an image of about 3 MB, whatever the cap allows.
+        let room = manifest_room(4096, bytes.len() as u64, MIN_CHUNK);
+        let mut w = PartitionWriter::create_replacing(&path, MIN_CHUNK, room).map_err(|e| e.to_string())?;
         w.set_attr("image_store", "nxdb-image-v1");
         let mut a = BTreeMap::new();
         a.insert("format".to_string(), kind.name().to_string());
@@ -379,7 +381,13 @@ impl EmbeddingIndex {
 
     /// Saves the index as one partition (`meta` attrs, `ids`, `vectors`). Refuses to overwrite.
     pub fn save(&self, dest: &Path) -> Result<(), String> {
-        let mut w = PartitionWriter::create(dest, 1 << 20, 4096).map_err(|e| e.to_string())?;
+        let ids = self.ids.concat();
+        let vb: Vec<u8> = match self.precision {
+            Precision::F32 => self.f.iter().flat_map(|x| x.to_le_bytes()).collect(),
+            Precision::Int8 => self.q.iter().map(|&x| x as u8).collect(),
+        };
+        let room = crate::partition::manifest_room(4096, (ids.len() + vb.len()) as u64 + (2 << 20), 1 << 20);
+        let mut w = PartitionWriter::create(dest, 1 << 20, room).map_err(|e| e.to_string())?;
         w.set_attr("index_format", "nxdb-imgindex-v1");
         w.set_attr("dim", &self.dim.to_string());
         w.set_attr(
@@ -390,7 +398,6 @@ impl EmbeddingIndex {
                 "int8"
             },
         );
-        let ids = self.ids.concat();
         w.add_segment(
             "ids",
             SegmentKind::Meta,
@@ -399,10 +406,6 @@ impl EmbeddingIndex {
             ids.len() as u64,
         )
         .map_err(|e| e.to_string())?;
-        let vb: Vec<u8> = match self.precision {
-            Precision::F32 => self.f.iter().flat_map(|x| x.to_le_bytes()).collect(),
-            Precision::Int8 => self.q.iter().map(|&x| x as u8).collect(),
-        };
         w.add_segment(
             "vectors",
             SegmentKind::Extent,

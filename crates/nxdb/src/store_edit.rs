@@ -197,7 +197,10 @@ fn lock_within(dir: &Path, wait: Duration) -> Result<EditLock, String> {
         .truncate(false)
         .write(true)
         .open(dir.join(LOCK_FILE))
-        .map_err(|_| "cannot open the store's edit lock (is the folder writable?)".to_string())?;
+        .map_err(|_| match dir.join("router.nxdbp").is_file() {
+            true => "cannot open the store's edit lock (is the folder writable?)".to_string(),
+            false => super::NO_STORE.to_string(),
+        })?;
     let t0 = Instant::now();
     loop {
         match f.try_lock() {
@@ -810,7 +813,8 @@ pub struct HistoryAt {
     /// Entries skipped because their edit did not commit (as in [`LogReport`]).
     pub uncommitted: u64,
     /// As in [`LogReport`]: edits the store has had, edits before the first entry, and edits and compactions without an
-    /// entry. With missing ones the counts above are too low.
+    /// entry. With missing ones the counts above are wrong: too low for a lost teach, `learned_live` too high for a lost
+    /// forget.
     pub store_generation: Option<u64>,
     pub edits_before_log: u64,
     pub missing_edits: Option<u64>,
@@ -2695,7 +2699,8 @@ impl Store {
             };
             if slots[k].jsonl.is_none() {
                 let p = slots[k].p.expect("only existing partitions start unread");
-                let rp = read_raw_sketch(&self.files[p], self.sketch_bits)?;
+                let rp = read_raw_sketch(&self.files[p], self.sketch_bits)
+                    .map_err(|e| super::tiers::unreadable_hint(&self.dir, &slots[k].name).unwrap_or(e))?;
 
                 // SECURITY: append only to the partition state the store committed (NIST SI-7, CWE-345).
                 if rp.root != self.metas[p].root {
@@ -2881,10 +2886,10 @@ impl Store {
         let key = text_key(text);
         let parts = &self.index.by_leaf[l];
         let failed = |p: usize| {
-            format!(
-                "partition {} of this topic failed its check; cannot look for a duplicate",
-                self.index.partitions[p].name
-            )
+            let name = &self.index.partitions[p].name;
+            self.tier_hint(p).unwrap_or_else(|| {
+                format!("partition {name} of this topic failed its check; cannot look for a duplicate")
+            })
         };
         let small = parts.len() <= OWN_SKETCH_TOPIC_PARTS;
         let cands: Vec<usize> = if small {
@@ -3387,7 +3392,7 @@ pub fn index_ids(dir: &Path) -> Result<IdsReport, String> {
     let _lock = lock(dir)?;
     // NXDB-56: index-ids reads every partition from parts/.
     super::tiers::refuse_if_tiered(dir)?;
-    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    let rr = super::open_router(dir)?;
     if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
         return Err("not an nxdb store".into());
     }
@@ -3541,7 +3546,7 @@ pub fn edit_bench(
 
 /// True when the store has edits not yet folded into its router (the sliced sketch cannot be rebuilt then).
 pub(crate) fn edits_in_force(dir: &Path) -> Result<bool, String> {
-    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    let rr = super::open_router(dir)?;
     let folded = rr
         .manifest()
         .attrs

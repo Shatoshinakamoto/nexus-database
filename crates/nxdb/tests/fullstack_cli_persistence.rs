@@ -97,7 +97,7 @@ fn fullstack_nxdb_cli_engram_catdb_bridge_bandwidth_and_topic_guards() {
         store_dir.to_str().unwrap(),
         manifest_file.to_str().unwrap(),
     ]);
-    assert_eq!(exp["schema"], "catdb-dbrt-bridge-v1");
+    assert_eq!(exp["schema"], "catdb-dbrt-bridge-v2");
     assert!(exp["categories"].as_u64().unwrap() >= 1);
 
     let hits = run_nxdb(&[

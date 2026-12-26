@@ -144,7 +144,8 @@ flowchart LR
   moment (byte for byte, so the hash chain is the same), the undo bytes of code edits still open at that moment and the
   file journal's kept payloads (`saga-files/`) are copied; the checkpoint is written last. What was written is read back
   and must end at the same record with the same head. It works on a trimmed body from its base on, and the two bodies then
-  go on independently. The new folder must be absent or empty, not a link and not inside the source; when anything
+  go on independently. An approval that the person gave and that was not used yet stays with the source: the copy asks for
+  it again (`approvals_withdrawn`; one record each after the shared ones), so one yes never serves two bodies. The new folder must be absent or empty, not a link and not inside the source; when anything
   fails, everything the copy wrote is removed again.
 * **What a reader must know** (NXDB-93): a checkpoint that uses a feature older programs cannot read names it in the
   attribute `body_needs`. A program without it answers `body_needs: this body uses <name>, ...` instead of calling the
@@ -152,6 +153,12 @@ flowchart LR
   with each checkpoint: between two checkpoints the journal can hold a newer record than the list says. Programs
   from before 2026-12-24 do not read the attribute (it landed with NXDB-93 in `dc8689b`). One name so far:
   `peer_labels` (NXDB-99).
+* **Who gave a label** (NXDB-99): each checkpoint has the attribute `label_marks` = `1`, which says that labels from other
+  machines are marked. Older programs pass over it. A checkpoint without it comes from an older nxdb: the journal then
+  tells which labels are this machine's own, and the next checkpoint writes the marks. `body verify` does the same, so it
+  no longer calls such a body damaged.
+* **Fractions** are read back as exactly the number that was written. An nxdb before 2026-12-26 could be off by the last
+  bit; when such a value went into a checkpoint, `body verify` says so in `values_rounded` and the body stays sound.
 * **Compact small checkpoints** (NXDB-58.33c): a checkpoint with under 1 MiB of segment data keeps a tight manifest
   reserve and puts its segments on 64-byte boundaries (partition attribute `segment_align`, covered by the root and
   checked by readers) instead of a 20 KiB header and 4 KiB per segment. A trimmed turn-taking store drops from 112 KB

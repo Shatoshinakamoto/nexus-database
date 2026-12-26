@@ -171,6 +171,7 @@
 | [research/nxdb46-sweep-slices.md](research/nxdb46-sweep-slices.md) | NXDB-46: partitions as sweep slices: how early the answering slice is shown |
 | [research/nxdb49-build-from-existing.md](research/nxdb49-build-from-existing.md) | NXDB-49: building a model from existing ones: what a store can add, and what it cannot |
 | [integration/nexus-workflow-storage-adapter.md](integration/nexus-workflow-storage-adapter.md) | Proposal, not built: NXDB as storage for NEXUS workflow artifacts |
+| [features/engram-table.md](features/engram-table.md) | Engram tables: small records under a number in one file (`nxdb engram`), the file format, limits and what does not use it (NXDB-103) |
 | [features/lookup-native.md](features/lookup-native.md) | Keyed row and expert reads: verified-chunk cache, batch, prefetch, placement (NXDB-61) |
 | [features/image-vision-stores.md](features/image-vision-stores.md) | safetensors converter, image-generation caches and adapters, vision inputs and encoder cache (NXDB-41/42) |
 | [features/tool-routing.md](features/tool-routing.md) | Tool cards routed per request and operator-flagged tool-result cache (NXDB-43) |

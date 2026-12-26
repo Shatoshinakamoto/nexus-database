@@ -127,14 +127,18 @@ impl TierStore {
         for d in ["hot", "warm", "archive"] {
             fs::create_dir_all(root.join(d)).map_err(|e| format!("create tier dir {d}: {e}"))?;
         }
+        Ok(Self::open_existing(root)?.unwrap_or(Self { root: root.to_path_buf(), state: TierState::default() }))
+    }
+
+    /// Opens the tiered partition store at `root`; `None` when there is none. Makes nothing.
+    pub fn open_existing(root: &Path) -> Result<Option<Self>, String> {
         let sp = root.join("tiers.json");
-        let state = if sp.is_file() {
-            let raw = fs::read(&sp).map_err(|e| format!("read tiers.json: {e}"))?;
-            serde_json::from_slice(&raw).map_err(|e| format!("parse tiers.json: {e}"))?
-        } else {
-            TierState::default()
-        };
-        Ok(Self { root: root.to_path_buf(), state })
+        if !sp.is_file() {
+            return Ok(None);
+        }
+        let raw = fs::read(&sp).map_err(|e| format!("read tiers.json: {e}"))?;
+        let state = serde_json::from_slice(&raw).map_err(|e| format!("parse tiers.json: {e}"))?;
+        Ok(Some(Self { root: root.to_path_buf(), state }))
     }
 
     fn path_for(&self, id: &str, tier: TierKind) -> PathBuf {

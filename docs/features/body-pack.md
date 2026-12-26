@@ -53,7 +53,10 @@ flowchart LR
 * **Edges:** the ones between those states whose counts are its own, in (from, action, to) order. Peer edges are left
   out.
 * **Skills:** the ones compiled here, never peer skills.
-* **Labels:** only with `--labels`.
+* **Steps between two apps** are in a pack only when both apps are exported: a pack holds both ends of every step, or no import takes
+  it. An app that is named twice counts once.
+* **Labels:** only with `--labels`, and only those given on this machine. The command says how many it left out
+  (`names_left_out`).
 * **Head:** each segment's length and SHA-256, plus the RFC 6962 Merkle root over them.
 * **Signature:** Ed25519 over the head bytes. With an ML-DSA-65 key, both signatures cover
   `NEXUS-HYBRID-SIG-V2\nnexus-embodb-pack\n<ed key>\nml-dsa-65\n<pq key>\n<head>`.
@@ -141,7 +144,7 @@ word or phrase of it is on `IRREVERSIBLE_WORDS` (send, pay, purchase, publish, p
 uninstall, password, credentials, 2fa, mfa, close account, deactivate, ...; harmless menu words such as "Format" only
 as phrases like "format disk"). `import` skips such a skill with `irreversible_step` (the atlas and other skills still
 import); `nxdb serve --packs` refuses the whole pack with HTTP 400 `irreversible_step`, as the P2P-AI gateway commons
-does. The list and matching are the same as P2P-AI `embodiedpack.IrreversibleSkills`, pinned by the shared vector
+does for skills. The list and matching are the same as P2P-AI `embodiedpack.IrreversibleSkills`, pinned by the shared vector
 `crates/nxdb/tests/data/enw12-irreversible-vectors.json` (61 targets incl. "Sender", "Postcode", names with `/`, Unicode case folds;
 regenerate with `NXDB_WRITE_ENW12_VECTORS=1 cargo test -p nxdb --test body_pack enw12`; P2P-AI copy in
 `P2P-AI-Nodes/Go/embodiedpack/testdata/`, Go test `TestNXDBIrreversibleVectors`). Limit: a label check only (icon-only
@@ -156,12 +159,13 @@ with an older version are not rewritten: the edges stay in the journal, but no p
 affordance list uses them, and `skill_begin` hands out neither a stored skill of a peer with such a step nor a skill
 compiled here over one. Once this body has recorded its own outcome of that action, the edge is its own experience and
 counts like any other. `nxdb body skill import --peer` refuses a skill with such a step (`irreversible_step`). A body
-does not export its own edges of this kind either: the reader would refuse them.
+does not export its own edges of this kind either: the reader would refuse them. `nxdb serve --packs` refuses a whole pack
+whose map holds such an edge, or whose map no import takes (since 2026-12-26; packs that were stored before stay, and
+readers leave the edge out).
 
 Limits: the check reads English labels. It does not know icon-only buttons, other languages, or key shortcuts that
-send (such as ctrl+enter). `nxdb serve --packs` refuses packs for their skills only; irreversible edges in a pack's
-map are left out by the reader, so a reader older than 2026-12-22 still takes them. Whoever performs a step has to
-judge it as well.
+send (such as ctrl+enter). The commons of the P2P-AI gateway checks the skills of a pack, not its map; the reader leaves
+such edges out, but a reader older than 2026-12-22 still takes them. Whoever performs a step has to judge it as well.
 
 ### What a pack can do, as one list (NXDB-69)
 
@@ -235,11 +239,18 @@ From Rust: `body_pack::export(&body, &apps, ExportOptions { .. }, &key, Some(&pq
   is safe: it adds what is missing and keeps what is there.
 * **Windows.** The Windows build of the ML-DSA path (aws-lc-sys) has not been checked from the cloud. It is PC check
   NXDB-PC-21.
-* **Labels taken from a pack before 2026-12-24** carry no mark that they are a peer's (NXDB-99), so `--labels` exports
-  them as this body's own when the screen has been seen here. Give such screens a label again, or export without
-  `--labels`.
+* **Labels taken from a pack before 2026-12-24** carried no mark that they are a peer's (NXDB-99). For a body whose last
+  checkpoint has no marks, the journal still says who gave which label, and the next checkpoint writes the marks. Labels from before
+  the last `body trim` have no origin any more: they count as another machine's and stay here. Give such a screen its
+  label again with `nxdb body label` to share it.
 * **A body that holds a peer's label needs a reader from 2026-12-24 on**; it says so itself (`body_needs: ... peer_labels`,
   [embodied body](embodied-body.md)).
+
+* **A body with names that an older nxdb trimmed.** Once this version has folded such a body, the nxdb versions that were released
+  before it cannot open it, because its checkpoint now needs the marks above; builds between 24 and 26 December open it, but their
+  `verify` calls it damaged. Keep a copy of the body folder if you may go back to an older program.
+* **Damaged old history.** A body with damage in records from before its last checkpoint can still be used, folded and trimmed. A name
+  that was given behind the damage counts as another machine's. `verify` names the damage until `body trim` removes that history.
 
 ## 7. Troubleshooting
 

@@ -23,12 +23,14 @@
 //     the folder goes too when the copy made it.
 //   - Bounded memory (CWE-400): the journal is copied 256 KiB at a time, kept files one at a time (16 MiB each at
 //     most).
+//   - An approval that the person gave and that was not used yet stays with the source; the copy asks again (OWASP
+//     LLM06, CWE-862).
 //   - Errors carry no paths (CWE-209).
 // Dependencies: std only, next to the parent module and body_saga.rs (kept files).
 // =============================================================================
 
 use super::*;
-use crate::body_saga;
+use crate::{body_rehearsal, body_saga, body_saga_fs};
 
 /// What [`Body::fork_at`] copied.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -43,6 +45,9 @@ pub struct ForkReport {
     /// Those the source no longer has (dropped under a budget or cleaned up since) or holds damaged. What needs one of
     /// them answers `undo_expired` or `saga_file_missing` in the copy.
     pub files_missing: u64,
+    /// Approvals of the person that were given and not yet used at that moment: the copy asks for them again. They are
+    /// written after the shared record, one record each.
+    pub approvals_withdrawn: u64,
 }
 
 impl Body {
@@ -70,7 +75,14 @@ impl Body {
         let journal = h.journal.try_clone().map_err(|_| "cannot read the body journal")?;
         let then = history_from(src, h, at)?;
         let made = make_dir(new_dir)?;
-        let r = write_copy(&then, base, &journal, new_dir).and_then(|rep| Ok((Body::open_rw(new_dir)?, rep)));
+        let r = write_copy(&then, base, &journal, new_dir).and_then(|mut rep| {
+            let mut b = Body::open_rw(new_dir)?;
+            // SECURITY: one approval stands for one action, and the source still holds it. Without this both bodies
+            // could do the same step that cannot be undone on one yes (OWASP LLM06, CWE-862).
+            let n = body_saga_fs::withdraw_approvals(&mut b)? + body_rehearsal::withdraw_approvals(&mut b)?;
+            rep.approvals_withdrawn = n as u64;
+            Ok((b, rep))
+        });
         if r.is_err() {
             discard(new_dir, made);
         }
@@ -148,6 +160,7 @@ fn write_copy(
         records: end.seq - end.base_seq,
         files_copied: undo.0 + kept.0,
         files_missing: undo.1 + kept.1,
+        approvals_withdrawn: 0,
     })
 }
 
@@ -475,6 +488,33 @@ mod tests {
         // The end of time: the whole body.
         let (c, rep) = Body::fork_at(&src, &t.at("all"), u64::MAX).unwrap();
         assert_eq!((rep.seq, rep.records, c.ledger().unwrap().list().len()), (2, 0, 2));
+    }
+
+    /// An approval that was given and not used yet counts in the source only: the copy asks the person again.
+    #[test]
+    fn a_copy_asks_again_for_an_unused_approval() {
+        use crate::body_saga_fs::{Class, FileSaga};
+        let t = Tmp::new("approval");
+        let (src, root) = (t.at("src"), t.at("root"));
+        std::fs::create_dir(&root).unwrap();
+        let mut b = Body::create(&src).unwrap();
+        let f = FileSaga::open(&b, &root).unwrap();
+        let s = f.begin(&mut b, "clean up").unwrap();
+        let send = |b: &mut Body, step: Option<i64>| f.external(b, s, Class::Irreversible, "send the mail", None, step);
+        assert_eq!(send(&mut b, None).unwrap_err(), "needs_approval");
+        let step = f.pending(&b).unwrap()[0].id;
+        f.approve(&mut b, step).unwrap();
+        let now = b.last_t;
+        drop(b);
+        let dst = t.at("dst");
+        let (mut c, rep) = Body::fork_at(&src, &dst, now).unwrap();
+        assert_eq!((rep.approvals_withdrawn, c.seq), (1, rep.seq + 1));
+        assert_eq!(f.pending(&c).unwrap().len(), 1);
+        assert_eq!(send(&mut c, Some(step)).unwrap_err(), "approval_mismatch");
+        drop(c);
+        assert!(Body::verify(&dst).unwrap().checkpoint_matches);
+        // The source keeps the approval and uses it once.
+        send(&mut Body::open_rw(&src).unwrap(), Some(step)).unwrap();
     }
 
     /// Kept files: a missing or damaged one is counted and left out, never copied, and the copy says so when asked.
