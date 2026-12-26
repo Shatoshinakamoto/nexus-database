@@ -275,6 +275,9 @@ flags:
 <li><code>CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1</code>, <code>CARGO_INCREMENTAL=0</code>;</li>
 </ul>
 </li>
+<li>on Linux, stops when the binary needs a glibc newer than 2.39. It is built on <code>ubuntu-24.04</code> for that reason: it
+starts on Ubuntu 24.04, Debian 13, Fedora 40 and newer. <code>ubuntu-latest</code> is Ubuntu 26.04 since autumn 2026 and
+would raise that to glibc 2.43. Raise the promise only together with the runner, and say so in the release notes;</li>
 <li>writes a CycloneDX 1.5 SBOM of that binary's dependency graph with <code>cargo-cyclonedx</code> 0.5.10
 (<code>--describe binaries --target &lt;triple&gt;</code>).</li>
 </ol>
