@@ -45,7 +45,7 @@ differs, the test fails and says where. Tests find mistakes that somebody though
 no others, so this page also says what is not tested.</p>
 </div></aside>
 <h2 id="the-tests-in-the-code">The tests in the code</h2>
-<p>The source code of this version holds 878 tests. You can count them yourself in the folder of the
+<p>The source code of this version holds 882 tests. You can count them yourself in the folder of the
 repository. The first line counts the tests that stand next to the code, the second those in the folder for whole
 parts. The third counts the tests among them that a normal run skips.</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">grep -rhE <span class="hljs-string">&#x27;^\s*#\[test\]&#x27;</span> crates/nxdb/src | <span class="hljs-built_in">wc</span> -l
@@ -134,8 +134,8 @@ when a change reaches the main version. The tools have fixed versions.</p>
 <td>A package is on the list, was given up by its makers or was withdrawn</td>
 </tr>
 <tr>
-<td>gitleaks, which looks for passwords and keys in the files and in the whole history of the repository</td>
-<td>It finds something that a person has not marked as harmless, with a reason</td>
+<td>gitleaks, which looks for passwords and keys in the files and in the whole history of the tested commit</td>
+<td>It finds something that a person has not marked as harmless, with a reason. A find on another branch is only a warning</td>
 </tr>
 </tbody>
 </table></div>

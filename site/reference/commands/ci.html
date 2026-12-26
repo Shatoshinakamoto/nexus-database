@@ -73,8 +73,8 @@ runs are a second check, not the first. No step needs root.</p>
 </tr>
 <tr>
 <td><code>secrets</code></td>
-<td><code>gitleaks detect --no-banner --redact --source .</code> and <code>... --no-git --source .</code> (gitleaks 8.30.1)</td>
-<td>a secret in git history or the working tree that <code>.gitleaksignore</code> does not list</td>
+<td><code>gitleaks detect --no-banner --redact --log-opts=&quot;--full-history --diff-filter=tuxdb HEAD&quot; --source .</code> and <code>... --no-git --source .</code> (gitleaks 8.30.1)</td>
+<td>a secret in the history of the tested commit or in the working tree that <code>.gitleaksignore</code> does not list. A finding on another branch gives a warning only (since 2026-12-26)</td>
 </tr>
 </tbody>
 </table></div>
@@ -142,6 +142,18 @@ runs are a second check, not the first. No step needs root.</p>
 <td>gitleaks</td>
 <td>never print a found secret in the log</td>
 <td>CWE-532 (secrets in logs)</td>
+</tr>
+<tr>
+<td><code>--log-opts</code></td>
+<td>gitleaks</td>
+<td>which commits git lists: <code>HEAD</code> is the tested commit with everything before it, <code>--all --not HEAD</code> the other branches</td>
+<td>without it a finding on any branch fails every pull request</td>
+</tr>
+<tr>
+<td><code>--verbose</code></td>
+<td>gitleaks</td>
+<td>names commit, file and line of a finding</td>
+<td>together with <code>--redact</code> only</td>
 </tr>
 <tr>
 <td><code>--no-git</code></td>

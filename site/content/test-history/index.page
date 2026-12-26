@@ -90,7 +90,7 @@ when a change reaches the main version. The tools have fixed versions.
 | All tests in the code, and every example program is built | One test fails or an example does not build |
 | Clippy, which reads the code and looks for typical mistakes | It has any remark at all |
 | `cargo audit`, which compares the packages `nxdb` uses with a public list of known security holes | A package is on the list, was given up by its makers or was withdrawn |
-| gitleaks, which looks for passwords and keys in the files and in the whole history of the repository | It finds something that a person has not marked as harmless, with a reason |
+| gitleaks, which looks for passwords and keys in the files and in the whole history of the tested commit | It finds something that a person has not marked as harmless, with a reason. A find on another branch is only a warning |
 
 The [newest results](https://github.com/Shatoshinakamoto/nexus-database/actions) are public.
 

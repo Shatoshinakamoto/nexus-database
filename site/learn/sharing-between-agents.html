@@ -125,7 +125,8 @@ nxdb body pack verify other-agent --file notes.pack.json</code></pre></div>
 </tr>
 </tbody>
 </table></div>
-<p>An import skips a skill that also uses another app (<code>unknown_state</code>), unless the pack holds both apps.
+<p>A skill that also uses another app stays here, unless you name that app with <code>--app</code> too. The answer lists such skills under
+<code>skills_left_out</code>. An older <code>nxdb</code> put them in, and the import then skipped them (<code>unknown_state</code>).
 Button names can tell something. If an agent clicked an entry with a person's name, that name is in the step.
 A pack is a readable text file, so read it before you give it away.</p>
 <h2 id="how-others-experience-is-treated">How others' experience is treated</h2>
