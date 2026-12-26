@@ -42,6 +42,7 @@ stateDiagram-v2
 |---|---|---|
 | Secrets in error text | scrubbed before storage; text caps | CWE-532, CWE-200 |
 | Storms of failures | per-lesson and global sample caps, lesson cap with eviction, 8 candidates per lesson | CWE-400, CWE-770 |
+| A fix that failed stays recommended in the store's own text | when the text of a lesson cannot be brought up to date, `record-failure` says so (`summary_not_updated`) and warns; the lesson itself is right | CWE-754 |
 | Bad labels or tampered files | allow-lists; journal hash chain; checkpoint chunks checked; changed byte refused | CWE-20, CWE-345, NIST SI-7 |
 | Two writers | edit lock and re-read before every write; torn last line cut | CWE-362, CWE-662 |
 | Model running a fix | fixes are reference text with a confidence; MCP write tools only with `--allow-write` | OWASP LLM01, LLM06 |
@@ -68,8 +69,12 @@ serde / serde_json, sha2 (already pinned in Cargo.lock; no new crate). OSV check
 - `not_a_store`: the folder has no NXDB store (`nxdb store build` first).
 - `damaged`: the journal or checkpoint failed its check; restore from backup; nothing is guessed.
 - `store_part_away`: a part of the store that this step needs is in an archive, or on a warm drive that is not connected.
-  Nothing is damaged. `nxdb store tiers STORE status` shows where it is, and `move --to hot` brings it back
-  ([tiers](tiers.md)).
+  Nothing is damaged. `nxdb store tiers STORE status` shows where it is. An archived part comes back with `move --to hot`; for a warm
+  drive, connect it ([tiers](tiers.md)).
+- `summary_not_updated` in the answer of `record-failure`, with a warning on stderr: the failure is recorded, but the store's text about
+  this lesson could not be changed, for the reason that the code names (often `store_part_away`). Questions to the store can get the old
+  text, which still calls the fix good. `lessons lookup` gives the right state. The next record of this lesson tries again.
+- `no nxdb store there: ...`: the folder is missing or holds no `router.nxdbp`. Check the path.
 - `store`: the store did not take the step (a damaged file, or a disk that is full or read-only).
 - `no_fix`: verify needs a recorded fix first.
 - `store_needs_two_topics`: the store has one topic. Such a store cannot route, and nothing can be taught to it. Build a

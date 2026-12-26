@@ -58,7 +58,8 @@ at once.
 | Races with teach / forget / compact | moves, seals, detach and attach hold the store's edit lock | CWE-362 |
 | A copied store deletes partitions the original still needs | the owner note: without it naming this store, nothing in a tier folder is written or removed; `claim` needs the person's word and is refused while the original is there | CWE-459, NIST AC-3 |
 | An archive is deleted that holds the only copy | `detach` and the forget's steps say how many partitions are only in it, `deleted` refuses then, and a `move` with a refused partition ends with exit 1 | CWE-754, NIST CP-9 |
-| Forgotten text living on in an older copy | `forget` removes the outdated warm copy at once and names every place that may still hold the text; an old copy that `apply` or `move` cannot remove is listed in `not_removed`. A store that was moved keeps its record of the older copies until `claim`, and `claim` and `verify` list files in the store's own warm folder that it does not use (`unlisted_warm`) | CWE-212, CWE-459 |
+| Forgotten text living on in an older copy | `forget` removes the outdated warm copy at once and names every place that may still hold the text; an old copy that `apply` or `move` cannot remove is listed in `not_removed`. A store that was moved keeps its record of the older copies until `claim`, and `apply`, `move`, `claim` and `verify` list files in the store's own warm folder that it does not use (`unlisted_warm`) | CWE-212, CWE-459 |
+| The only good copy of a partition is deleted | a warm copy goes only after the file in `parts/` passed a full check (`kept_copies` otherwise, exit 1). Files that the store does not use, for example after a backup of the store was put back, are never deleted or replaced without `apply --remove-unlisted` | CWE-354, CWE-459, NIST CP-9 |
 
 ## How to use it
 ```
@@ -129,21 +130,33 @@ serde / serde_json, sha2, ring (tag CSPRNG), libc (`O_NOFOLLOW`); all already pi
 - `the warm folder belongs to the store at ...`: this store is a copy, or it was moved. After you moved a store, run `claim`
   once, before any other command of the tiers: only the owner removes older copies, and they can hold text that was
   forgotten since. In a copy, bring the partitions back with `move --to hot --all`; the original keeps its files.
-- `unlisted_warm` in the report of `claim` or `verify`: older copies in the warm folder that this store does not use any more. An
-  nxdb before 2026-12-26 could leave them behind when a moved store brought its partitions back before `claim`. The next
-  `apply` deletes each one whose partition is in `parts/`. If you moved such a store and then forgot a text, run
-  `claim`, `apply` and `verify` once.
+- `unlisted_warm` in a report: partition files in the store's own warm folder that this store does not use. There are two ways to
+  get them, and only you know which one it was:
+  - Older copies. An nxdb before 2026-12-26 could leave them behind when a moved store brought its partitions back before `claim`.
+    They can hold text that was forgotten since.
+  - Files of another state of this store: you put back an older backup of the store folder, and the warm folder is newer. Then they
+    may be the only copy of what was moved after the backup.
+
+  So nothing deletes them on its own. In the first case run `nxdb store tiers STORE apply --dry-run --remove-unlisted`, read the list,
+  then run it with `--wear-ledger FILE` instead of `--dry-run`. It removes each file whose partition is whole in `parts/` and lists it in
+  `removed_unlisted`. In the second case keep them and restore the matching state of the store. If you moved a store with an older
+  nxdb and then forgot a text, run `claim`, these two commands and `verify` once.
+- `the warm folder holds another file of this name, which this store does not use`: the same files, met by a move to warm. The move is
+  refused until you decided as above.
+- `N partitions in parts/ are damaged, so their copies in the warm folder were kept` (exit 1 of `apply` and `move`): the paths are in
+  `kept_copies`. Check both files with `nxdb verify FILE` and put the good one into `parts/`.
 - `not_removed` in the report of `apply` or `move`: an outdated warm copy could not be deleted (drive not connected,
   or no permission). Connect the drive and run `apply` again, or delete the file named there. It may hold text that
   was forgotten since.
 - `outdated_warm` in the report of `verify`: the partition was edited after it was moved to warm. Not an error;
-  queries read the newer hot copy and the next `apply` removes the old one.
+  queries read the newer hot copy and the next `apply` removes the old one, once the hot copy passed its check.
 - `partition ... is in archive ...`: bring it back with the command in the message, then teach or forget again.
 - `store_part_away` from `nxdb lessons`, or the message above from `nxdb branch snapshot | apply`: the same cause and the same way
-  back. Before 2026-12-26 these commands called such a partition damaged.
+  back; when the partition is on a warm drive that is not connected, connect the drive. Before 2026-12-26 these commands called such a partition damaged.
 - attach refused: the archive changed, is from another store (tag) or breaks the seal chain; use the original copy.
 
 ## Evidence
-[research/nxdb56-tiers.md](../research/nxdb56-tiers.md); tests `store::tiers::tests` (13: three follow a forgotten text through the
+[research/nxdb56-tiers.md](../research/nxdb56-tiers.md); tests `store::tiers::tests` (17: three follow a forgotten text through the
 warm folder, an archive and a drive that was taken away, one checks that a copied store leaves the original's files
-alone, one that the printed steps never cost another partition) and two in `tests/fail_closed_cli.rs`.
+alone, one that the printed steps never cost another partition, two that files the store does not use and copies of a damaged
+partition are kept) and two in `tests/fail_closed_cli.rs`.

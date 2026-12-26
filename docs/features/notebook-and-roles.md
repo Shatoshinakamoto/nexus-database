@@ -152,7 +152,7 @@ No new crates and no lockfile change (serde, serde_json and sha2 were already pi
   digits: "2 500 mg" is 2,500 mg, while "300 000" are two numbers.
 - Numbers in words are read in English, and only when they are one word with at most one scale word ("twenty-five", "two
   hundred"). "Two hundred and fifty", "two thirds" and "three and a half" are not read as numbers. In the passage they are
-  read everywhere. In the answer they are read only behind "every" or "per": "every five hours" gets no source from "every 4
+  read everywhere. In the answer they are read only behind "every", "each" or "per": "every five hours" gets no source from "every 4
   hours", but "nine bar" is not compared with "8 bar" (see above). Digits in an answer are always compared.
 - "5 days" gets no source from "5 business days", because five business days are a week. "Pounds" are read as a weight and as
   money, whatever the passage means.

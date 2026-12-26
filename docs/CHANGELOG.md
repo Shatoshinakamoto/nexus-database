@@ -18,27 +18,34 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - **`nxdb store teach`** with a text that is one word of exactly 65,536 bytes no longer makes the store unreadable. A store that
   was, can be read again.
 - **`nxdb snapshot query | pull`** wait when the server is busy and ask again, at most 75 seconds for one request, instead of
-  failing the whole question ([features/snapshot-sharing.md](features/snapshot-sharing.md)).
+  failing the whole question ([features/snapshot-sharing.md](features/snapshot-sharing.md)). `nxdb snapshot create` refuses a store with
+  partitions on the warm or archive tier, because the snapshot would look complete and is not.
 - **`nxdb body vault`** and `mcp --vault-key-dir` refuse a key that opens none of the body's fields (`wrong_key`). Before, the key
   folder of another body was taken without a word, and the body then held values under two keys. `vault_check` names a
-  field that the key does not open.
+  field that the key does not open. `list` and `forget` open no value, so they also work when the key is lost.
 - **`nxdb body pack export --labels`** also leaves out names from other machines in a body that an older nxdb wrote, and
-  says how many (`names_left_out`). `nxdb body verify` no longer calls such a body damaged.
+  says how many (`names_left_out`). `nxdb body verify` no longer calls such a body damaged. A step into a screen of an app that is
+  not exported is left out, because no import takes a pack with one end of a step, and an app named twice counts once.
 - **`nxdb body fork`:** an approval that was given and not used yet stays with the source; the copy asks again
   (`approvals_withdrawn`).
 - **`nxdb serve --packs`** checks the screen map of a pack like its skills: a step that cannot be undone refuses the pack.
 - **`nxdb lineage kinship`** says `compatible` only for a pair that a merge takes. It names what needs `--soft-metadata`
   (`soft_metadata_keys`) and why a merge would refuse the pair (`refused_because`).
+- **`nxdb store research-lookup`** also finds pages on the warm tier.
 - **A part of a store in an archive**, or on a warm drive that is not connected, is no longer called damaged by `nxdb branch snapshot |
   apply`, `store teach`, `store research-remember` and `nxdb lessons` (`store_part_away`). They name the command that brings it back.
 - **`nxdb catdb-bridge export`** refuses a file over the 64 MiB that its reader takes, instead of writing one that nobody can
   open, and its digest covers the excerpts (format `catdb-dbrt-bridge-v2`; `v1` is still read).
 - **`nxdb serve`** refuses a folder that does not exist. Before, it started without a store or made the folder.
-- **Usage errors that a command finds late** show the help of that command instead of all 230 lines.
-- **`nxdb engram put`** refuses a table whose records overlap or whose keys do not rise.
-- **`nxdb store tiers`** in a store that was moved: older copies of its partitions on the warm drive stay known until `claim`, are
-  listed (`unlisted_warm`) and are deleted by the next `apply`. Before, a text that was forgotten could stay in such a copy
-  without a word ([features/tiers.md](features/tiers.md#troubleshooting)).
+- **Usage errors that a command finds late** show the help of that command instead of all 230 lines, also for a line that ends in the
+  middle of a command (`nxdb store tiers`, `nxdb body skill`). `explain` and `compose-batch` name themselves when their question is missing.
+- **`nxdb engram put`** refuses a table whose records overlap or whose keys do not rise, and **`engram get`** answers with an error
+  instead of "not found" when a record beside the place of the key is damaged.
+- **`nxdb store tiers`** in a store that was moved: older copies of its partitions on the warm drive stay known until `claim`. Files in
+  the warm folder that the store does not use are listed (`unlisted_warm`), and `apply --remove-unlisted` deletes them. Before, a text
+  that was forgotten could stay in such a copy without a word. A warm copy is deleted only after the file in `parts/` passed a full
+  check; if that one is damaged, the copy stays (`kept_copies`, exit 1)
+  ([features/tiers.md](features/tiers.md#troubleshooting)).
 - **`nxdb code index --index FILE`** and `mcp --code-index FILE` never write over a file that is no code index (`not_a_code_index`).
   Before, a mistyped name destroyed the file.
 - **`nxdb verify`** and every other check of a whole partition file find data that was added behind or between its segments.
@@ -52,24 +59,44 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - **`nxdb serve --count-uses`** writes the counts of the last minute without waiting for the next question, so a stopped server
   no longer loses them.
 - **`nxdb replica pull-packs`** ends with exit 1 when packs were refused or could not be fetched.
-- **A folder without a store** is named in words by every command that opens one, and `nxdb mcp` says which `--store` or `--lessons`
-  it is about. Before, the message was "entity not found".
+- **A folder without a store, database or body** is named in words by every command that opens one (`no nxdb store there: ...`), a project
+  folder that does not exist too, and `nxdb mcp` says which option it is about. Before, the message was "entity not found", or for
+  `store tiers` the advice to run `init`.
+- **Two programs with one body never carry out the same step of a skill twice.** Before, two MCP servers that had both opened a run could
+  each hand out its next step. The position in the journal now decides; the other program answers `run_moved`.
+- **A skill never leaves out typed text without a word.** Text that was typed without changing the screen, such as a filled field, was
+  not on the compiled route, so the skill pressed "Save" on an empty form. `body skill compile` and `skill_compile` now stop with
+  `typing_left_out` and ask for `--typing include` or `--typing skip`
+  ([features/body-skills.md](features/body-skills.md#2-how-it-works)).
+- **A lesson whose fix failed**: when the store's own text about it cannot be changed, `nxdb lessons record-failure` says so
+  (`summary_not_updated`) and warns. Before, the store went on recommending the fix without a word.
+- **Replay reports** (`POST /v1/packs/{id}/replays`): a malformed report is answered with 400, an old one and an unknown pair with 409.
+  Before, all three were 500. The tally in the answer uses `--warn-k` as the board does.
+- `nxdb notebook passage` says in words what `source_unreadable` means.
 
 ### Added
 - A page for engram tables, which had commands and no page ([features/engram-table.md](features/engram-table.md), plan row
   NXDB-103). `nxdb snapshot serve` sends the seconds to wait (`Retry-After`) with 429 and 503 `busy`.
 
 ### Changed
+- The pages say who writes the `escalation` field of a decision record (`nexus-runtime decide --escalate-below`), when a cut run answers
+  `unknown_run` and when `skill_changed`, and that number words in an answer are also read behind "each".
 - The pages say what the hash chain of the edit log cannot show: a log that someone with write access to the folder wrote anew
   ([features/store-edits.md](features/store-edits.md)). The pages on the notebook, wear budget, tiers, tool routing, document
   import and store history follow the program again.
-- Plan rows NXDB-28 (the key of a saved state), NXDB-46 (audit receipts) and NXDB-48 (self-training) say what is a library
-  function without a command.
+- Plan rows NXDB-28 (the key of a saved state), NXDB-46 (audit receipts), NXDB-48 (self-training) and NXDB-78 (distillation ids in the evidence of a model) say
+  what is a library function without a command.
 
 ### Upgrade notes
-- An older nxdb opens every store, body and replica that this version writes. Only a bridge file needs a reader for `v2`. The
+- An older nxdb opens every store and replica that this version writes, and every body with one exception: a body with names whose old
+  history was removed with `body trim`. Once this version has folded it, the released older versions cannot open it any more, and
+  builds of 24 to 26 December call it damaged in `verify`. Keep a copy if you may go back. A bridge file needs a reader for `v2`. The
   import record of a document that was cut is not read by an older nxdb: it converts the document again.
-- If you moved a store with tiers and forgot a text since, run `nxdb store tiers STORE claim`, `apply` and `verify` once.
+- A script that compiles skills can now get `typing_left_out` (exit 1). Decide once whether the texts belong into the skill and add
+  `--typing include` or `--typing skip`. Look at skills that you compiled before: one that fills in a form may lack the text.
+- If you moved a store with tiers and forgot a text since, run `nxdb store tiers STORE claim` once, then `apply --dry-run
+  --remove-unlisted` to see what is left over, the same with `--wear-ledger FILE` instead of `--dry-run` to delete it, and `verify`. Do
+  not delete these files if you put back an older backup of the store: then they may be the only copy of newer data.
 - A script that keeps a stricter replica (`NEXUS_REQUIRE_PQ=1`) with `pull-packs` gets exit 1 as long as the primary lists packs that
   the replica refuses.
 - `nxdb serve` no longer makes its folder: make it first (`mkdir`) for a new pack commons.
@@ -99,8 +126,8 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 
 ### Changed
 - `nxdb escalate fit` refuses a decision file in which a record carries a top-level `escalation` field, names the
-  file and the lines (at most 8), and writes nothing. Such a record is the output of `nxdb escalate decide`, where
-  the second model has already answered, so its probabilities say nothing about the first model's confidence:
+  file and the lines (at most 8), and writes nothing. Such a record comes from `nexus-runtime decide --escalate-below`, where
+  the second model may have answered already, so its probabilities say nothing about the first model's confidence:
   fitting a temperature on it measures the policy against its own output and stores a temperature that looks better
   than it is. Asked for by the benchmark thread for NXDB-74. `escalate eval` and `escalate decide` are unchanged.
   New: `decision::escalated_lines` and `decision::MAX_ESCALATED_REPORTED`.

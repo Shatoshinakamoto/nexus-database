@@ -160,7 +160,7 @@ already pinned in `crates/nxdb/Cargo.toml` and checked with OSV on 2026-12-12 (n
 |---|---|---|
 | `bad_root` | the root is not a folder | pass the project folder |
 | `bad_store` | the index path is a link or a special file | use a plain file path you own |
-| `FILE, or FILE.log, ... is there already and is no code index, so nothing was written` (`not_a_code_index`) | `--index` or `--code-index` names a file that another program made, or an index so damaged that it cannot be told from one | give a new file name. If it is your damaged index, delete it yourself first |
+| `FILE, or FILE.log, ... is there already and is no code index, so nothing was written` (`not_a_code_index`) | `--index` or `--code-index` names a file that another program made, or an index so damaged that it cannot be told from one. A list of checksums (`sha256sum`) as `FILE.log` counts as such a file too | give a new file name. If it is your damaged index, delete it yourself first |
 | `FILE is no usable code index of this folder` | the file given with `--index` is missing, damaged or was made for another folder | make it with `nxdb code index ROOT --index FILE`, or leave `--index` out |
 | `index_damaged` | a stored block or block index does not match its hash (v2), or the delta (`FILE.delta`) does not verify | run `nxdb code index` again (the root's files are never touched; it removes the delta and the log) |
 | `bad_name` | the name asked of `find` / `refs` / `callers` is empty, longer than 256 bytes or holds a NUL | ask a real symbol name |

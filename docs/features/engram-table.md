@@ -28,7 +28,8 @@ The file (format `NXENGM01`), all numbers little-endian:
 | Records | from 4,096 | the bytes of each record, each starting on a new page of 4,096 bytes, sorted by key |
 | Index | on a page of its own | 56 bytes a record, sorted by key: key, offset, length (u64 each), SHA-256 of the key's 8 bytes and the record |
 
-* `get` reads the header and about log2(records) index entries (20 at most for a million records), then the one record.
+* `get` reads the header and about log2(records) index entries (20 at most for a million records), then the one record. Before it says
+  "not found" it checks the two records beside the place of the key, because their hashes cover the keys that led there.
 * `put` reads the whole table, replaces or adds the record, and writes the table again under a temporary name beside it.
   After a sync the new file takes the old one's name, so a stop in the middle leaves the old table.
 * Every record takes at least one page: a million records need 4 GB, which is more than the file limit. In practice a table
@@ -44,12 +45,13 @@ The file (format `NXENGM01`), all numbers little-endian:
 
 | Threat | Control | Standard |
 |---|---|---|
-| Damaged header, index or record | The header hash is checked at every open, a record's hash before it is returned, every record before `put` writes the table again. A damaged record is an error, never a wrong answer | NIST SI-7, CWE-345 |
+| Damaged header, index or record | The header hash is checked at every open, a record's hash before it is returned, every record before `put` writes the table again. A damaged record is an error, never a wrong answer, and a damaged key in the index is an error, never "not found" | NIST SI-7, CWE-345 |
 | A file made to exhaust memory or to read outside its bounds | Sizes, counts and offsets are checked against the limits and the file length before memory is taken; loading a whole table refuses records that overlap and keys that do not rise, so it never takes more memory than the file is large | CWE-400, CWE-770, CWE-125, CWE-190 |
 | Leaving the intended folder | A path with `..` in it is refused, for reading and for writing | CWE-22 |
 | A half-written table after a stop | New file, sync, rename | CWE-459 |
 
-The hashes have no key: they find damage, not a person who changed the file on purpose and wrote new hashes. Nothing says
+`header_sha256_hex` in the answer of `inspect` covers the header only (the first 40 bytes: counts and places), not the records: two
+tables with the same value can hold different texts. The hashes have no key: they find damage, not a person who changed the file on purpose and wrote new hashes. Nothing says
 who made a table, so take one only from a place you trust. A table is written with the normal file rights of your
 account; it is not encrypted. The commands write only the file that you name, and the folder above it when it is
 missing. Following these standards is not a certification.
@@ -87,6 +89,7 @@ None new: the standard library, `sha2` 0.10.9 and `serde` (both pinned in the wo
 | Message | Meaning | What to do |
 |---|---|---|
 | `engram payload failed SHA-256 verification on disk` | this record is damaged | Take the table from a backup; other records can still be read |
+| `the key was not found beside a damaged record, so it may be there: ...` | a record or index entry beside the place of this key is damaged, so "not found" would be a guess | Take the table from a backup |
 | `engram record SHA-256 mismatch on load` | `put` found a damaged record and changed nothing | The same |
 | `bad engram magic`, `invalid engram file size ...` | not an engram table, or cut off | Check the file name |
 | `refused engram store path containing '..'` | the path leads upwards | Give the full path |

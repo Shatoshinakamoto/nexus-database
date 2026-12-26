@@ -53,6 +53,8 @@ flowchart LR
 * **Edges:** the ones between those states whose counts are its own, in (from, action, to) order. Peer edges are left
   out.
 * **Skills:** the ones compiled here, never peer skills.
+* **Steps between two apps** are in a pack only when both apps are exported: a pack holds both ends of every step, or no import takes
+  it. An app that is named twice counts once.
 * **Labels:** only with `--labels`, and only those given on this machine. The command says how many it left out
   (`names_left_out`).
 * **Head:** each segment's length and SHA-256, plus the RFC 6962 Merkle root over them.
@@ -243,6 +245,12 @@ From Rust: `body_pack::export(&body, &apps, ExportOptions { .. }, &key, Some(&pq
   label again with `nxdb body label` to share it.
 * **A body that holds a peer's label needs a reader from 2026-12-24 on**; it says so itself (`body_needs: ... peer_labels`,
   [embodied body](embodied-body.md)).
+
+* **A body with names that an older nxdb trimmed.** Once this version has folded such a body, the nxdb versions that were released
+  before it cannot open it, because its checkpoint now needs the marks above; builds between 24 and 26 December open it, but their
+  `verify` calls it damaged. Keep a copy of the body folder if you may go back to an older program.
+* **Damaged old history.** A body with damage in records from before its last checkpoint can still be used, folded and trimmed. A name
+  that was given behind the damage counts as another machine's. `verify` names the damage until `body trim` removes that history.
 
 ## 7. Troubleshooting
 
