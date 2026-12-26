@@ -780,6 +780,9 @@ pub(crate) fn write_schema_partition(dest: &Path, kvs: &[Kv], schema: &Schema, g
     Ok(m.root)
 }
 
+/// Writes a tensor's bytes and answers how many, or `None` when the model's own partition has them.
+pub(crate) type TensorSource<'a> = dyn Fn(&TensorRec, &mut dyn Write) -> Result<Option<u64>, String> + 'a;
+
 /// A model folder opened for reading: its schema, metadata and padding, every byte verified.
 pub struct Model {
     dir: PathBuf,
@@ -1060,7 +1063,7 @@ impl Model {
     /// Streams header, padding and every tensor (in source offset order) into `w`, hashing as it goes. Returns the
     /// byte count, the SHA-256 and the writer; fails unless both match the source recorded at import (NIST SI-7).
     fn rebuild<W: Write>(&self, w: W) -> Result<(u64, String, W), String> {
-        let (n, sha, inner) = self.rebuild_unchecked(w)?;
+        let (n, sha, inner) = self.rebuild_unchecked(w, None)?;
         if sha != self.schema.source.sha256 || n != self.schema.source.bytes {
             return Err(err("rebuilt bytes do not match the source SHA-256"));
         }
@@ -1068,13 +1071,18 @@ impl Model {
     }
 
     /// NXDB-47: the byte count and SHA-256 of the GGUF these records rebuild, without comparing them with the
-    /// recorded source hash (lineage.rs uses it once, to fill in the hash of a model it has just composed).
-    pub(crate) fn stream_hash(&self) -> Result<(u64, String), String> {
-        let (n, sha, _) = self.rebuild_unchecked(std::io::sink())?;
+    /// recorded source hash (lineage.rs uses it once, to fill in the hash of a model it has just composed). `other`
+    /// gives the tensors that are not stored (NXDB-83: a recipe is hashed without writing its tensors).
+    pub(crate) fn stream_hash(&self, other: Option<&TensorSource<'_>>) -> Result<(u64, String), String> {
+        let (n, sha, _) = self.rebuild_unchecked(std::io::sink(), other)?;
         Ok((n, sha))
     }
 
-    fn rebuild_unchecked<W: Write>(&self, w: W) -> Result<(u64, String, W), String> {
+    fn rebuild_unchecked<W: Write>(
+        &self,
+        w: W,
+        other: Option<&TensorSource<'_>>,
+    ) -> Result<(u64, String, W), String> {
         let mut out = HashOut {
             inner: w,
             h: Sha256::new(),
@@ -1099,15 +1107,19 @@ impl Model {
         gap(&mut out, 0)?;
         let mut open: Option<(String, PartitionReader)> = None;
         for (i, t) in s.tensors.iter().enumerate() {
-            if open.as_ref().is_none_or(|(p, _)| p != &t.part) {
-                open = Some((t.part.clone(), self.part(&t.part)?));
-            }
-            let (_, r) = open.as_mut().expect("opened above");
             let mut n = 0u64;
-            for name in segment_names(t) {
-                n += r
-                    .copy_segment(&name, &mut out)
-                    .map_err(|e| format!("{}: {e}", t.name))?;
+            if let Some(written) = other.map(|f| f(t, &mut out)).transpose()?.flatten() {
+                n = written;
+            } else {
+                if open.as_ref().is_none_or(|(p, _)| p != &t.part) {
+                    open = Some((t.part.clone(), self.part(&t.part)?));
+                }
+                let (_, r) = open.as_mut().expect("opened above");
+                for name in segment_names(t) {
+                    n += r
+                        .copy_segment(&name, &mut out)
+                        .map_err(|e| format!("{}: {e}", t.name))?;
+                }
             }
             if n != t.bytes {
                 return Err(format!("{}: stored size differs from the schema", t.name));

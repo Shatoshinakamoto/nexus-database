@@ -557,3 +557,42 @@ fn tier_apply_and_verify_end_with_an_error_when_they_must() {
     assert!(v["ok"] == false && !v["errors"].as_array().unwrap().is_empty(), "{v}");
     assert!(err_of(&out).contains("problems were found"), "{}", err_of(&out));
 }
+
+/// A decision file that already holds escalation output must not be fitted on: the temperature would be measured
+/// against the second model's answer and look better than it is (NXDB-74 ask of the benchmark thread, 2026-12-26).
+#[test]
+fn escalate_fit_refuses_a_file_that_was_already_escalated() {
+    let t = tmp("fit-escalated");
+    let rec = |id: &str, extra: Option<Value>| {
+        let mut v = json!({"id": id, "answer": 0, "result": {"probs": [0.9, 0.1], "logprobs": [-0.1, -2.0],
+               "chosen": 0, "total_ms": 1.0, "kind": "yes_no"}});
+        if let Some(e) = extra {
+            v.as_object_mut().unwrap().insert("escalation".into(), e);
+        }
+        v.to_string()
+    };
+    let (f, temps) = (t.0.join("d.jsonl"), t.0.join("temps.json"));
+    let lines = [
+        rec("plain", None),
+        String::new(),
+        rec("second-model", Some(json!({"model": "big", "steps": 1}))),
+    ];
+    std::fs::write(&f, lines.join("\n") + "\n").unwrap();
+
+    let out = nxdb(&["escalate", "fit", s(&f), "--model", "m", "--temps", s(&temps)]);
+    assert_eq!(out.status.code(), Some(1), "{}", err_of(&out));
+    let e = err_of(&out);
+    // The file and the line are named (the blank line does not count), and the reason is in plain words.
+    assert!(e.contains("line(s) 3") && e.contains("d.jsonl"), "{e}");
+    assert!(e.contains("escalation") && e.contains("not plain decisions"), "{e}");
+    // Fail closed: nothing was written, so a later fit cannot read a half-fitted file (CWE-754).
+    assert!(!temps.exists(), "temps file written anyway");
+
+    // The same records without that field fit (a fit needs 20 answered decisions of the kind), so the escalated
+    // line is the only reason the first call was refused.
+    let plain: Vec<String> = (0..20).map(|i| rec(&format!("p{i}"), None)).collect();
+    std::fs::write(&f, plain.join("\n") + "\n").unwrap();
+    let v = ok(&["escalate", "fit", s(&f), "--model", "m", "--temps", s(&temps)]);
+    assert_eq!(v["fitted"].as_array().map(|a| a.len()), Some(1), "{v}");
+    assert!(temps.exists());
+}

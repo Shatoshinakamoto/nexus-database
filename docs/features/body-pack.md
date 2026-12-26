@@ -76,7 +76,9 @@ v2 segments are counted, not stored, as in embodb: the gateway commons serves th
 **Peer rules** (the same as embodb):
 
 * A new state gets `seen = 0`. A known state is left as it is.
-* A label is added only where the state has none and the name is free in its app.
+* A label is added only where the state has none and the name is free in its app. It is marked as a peer's
+  (NXDB-99), also on a screen this body has seen itself: `--labels` never exports it. A label this body gives the
+  screen later takes the mark away.
 * A new edge is marked `peer`, with counts capped at 3 (three successes give reliability 0.8, which competence reads
   as "act with checks").
 * An edge this body already knows keeps its local counts.
@@ -180,6 +182,7 @@ skills answers an empty list.
 | Downgrade | Stripping the pq fields gives no valid v1 pack: the Ed25519 signature covers the hybrid message. A partial pq field set is malformed. `NEXUS_REQUIRE_PQ=1` refuses v1, and any value other than off-words counts as on. | CWE-757, CWE-636 |
 | Untrusted publisher | Deny by default: only listed keys, or this machine's own. | NIST AC-3 |
 | Poisoned evidence | Peer counts capped at 3 and local counts win. A peer's counts are a hint for planning only: a route this machine has not walked itself does not compile into a skill, is not suggested as one and seeds no competence (NXDB-92). Imported skills start at zero runs, and each step is still checked against the live screen. | OWASP LLM04, CWE-345 |
+| One pack that passes at one reader and is refused at another | The head has one canonical text and a time above 0; every struct in the head, the segments and the envelope is read from named fields only, never from a bare list (NXDB-100). Before 2026-12-26 the check for steps that cannot be undone did not look into a skill or step written as a list, so the commons stored such a pack. | CWE-436, CWE-20 |
 | Free text in the signed head | Every app id in the head is an allow-listed id (1 to 64 of `A-Z a-z 0-9 . _ : -`). Every reader, the pack commons and the export check it; before NXDB-92 only the number of apps was checked. | CWE-20, NIST SI-10 |
 | Map grafting | A state id this body holds for another app or source refuses the whole pack. Edges must stay in one app unless the action opens an app. | CWE-345 |
 | Re-publishing others' data | Peer states (`seen = 0`), peer edges and peer skills are never exported. | EMB-15 |
@@ -232,13 +235,11 @@ From Rust: `body_pack::export(&body, &apps, ExportOptions { .. }, &key, Some(&pq
   is safe: it adds what is missing and keeps what is there.
 * **Windows.** The Windows build of the ML-DSA path (aws-lc-sys) has not been checked from the cloud. It is PC check
   NXDB-PC-21.
-* **A peer's label on a screen this body walked itself.** When such a screen has no label yet, a label from a pack
-  is kept without a mark that it is a peer's, and `--labels` would export it as this body's own. Found by the
-  NXDB-92 fuzz tests (2 of 246 accepted imports); plan row NXDB-99. Until then, export with `--labels` only from
-  bodies that import no packs.
-* **Other accepted text forms.** The readers here take some texts the Go reader refuses (a head with
-  `created_at <= 0`, a head that is not in canonical form, a record written as a bare JSON list). None of them
-  changes what a signature covers. Plan row NXDB-100.
+* **Labels taken from a pack before 2026-12-24** carry no mark that they are a peer's (NXDB-99), so `--labels` exports
+  them as this body's own when the screen has been seen here. Give such screens a label again, or export without
+  `--labels`.
+* **A body that holds a peer's label needs a reader from 2026-12-24 on**; it says so itself (`body_needs: ... peer_labels`,
+  [embodied body](embodied-body.md)).
 
 ## 7. Troubleshooting
 

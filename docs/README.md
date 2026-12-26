@@ -23,7 +23,7 @@
 | [features/command-options.md](features/command-options.md) | How `nxdb` checks the options of every command before it starts, so that a mistyped one is never lost |
 | [features/network-server.md](features/network-server.md) | `nxdb serve` over HTTPS (TLS 1.3), tokens, limits, audit log, verified partition fetch, `NxdbClient`, signed body pack commons (NXDB-64 / 64b, NXDB-58.40), isolated tenants with quotas (`--tenants`) |
 | [research/nxdb-relevance-floor.md](research/nxdb-relevance-floor.md) | `compose --min-overlap`: 0.5 keeps every on-topic hit, off-topic context 974 -> 159 tokens (PC-20 finding); runtime chat default |
-| [research/nxdb-word-variants.md](research/nxdb-word-variants.md) | Opt-in query-time word variants (`store query --variants N`): inflected queries found 50 -> 185 / 46 -> 179 of 200, exact queries unchanged, ~40 ms more only on non-exact queries |
+| [research/nxdb-word-variants.md](research/nxdb-word-variants.md) | Opt-in query-time word variants (`store query --variants N`): plural swaps found 179 / 175 of 200, `loader` for `loading` 136 / 150 with 8 variants and 192 / 189 with 16, exact queries unchanged, 15 to 20 ms more only on non-exact queries |
 | [research/nxdb-chunk-compression.md](research/nxdb-chunk-compression.md) | Per-chunk zstd: document text 87 % smaller, f16 weights 24 %, Q8 weights ~1 %; real-docs store 43 % smaller, same 300/300 answers, same query time |
 | [research/nxdb-verified-map-bench.md](research/nxdb-verified-map-bench.md) | Zero-copy verified memory map: warm verified reads at unchecked-mmap speed, 9-210x the verified chunk cache, each chunk hashed once |
 | [research/nxdb64b-https-cost.md](research/nxdb64b-https-cost.md) | NXDB-64b: TLS 1.3 costs about 0.4 ms per request; query 3.3-3.6 ms over HTTPS vs 117.6 ms for the old server |
@@ -34,6 +34,10 @@
 | [research/nxdb91-notebook-retrieval.md](research/nxdb91-notebook-retrieval.md) | NXDB-91: notebook ranking and shown part after catdb's NTI-146/148: asked fact readable for 86 of 88 questions (73 before), same passages as catdb's newest build 263/263 |
 | [features/notebook-and-roles.md](features/notebook-and-roles.md) | Notebook answers with system citations; specialist roles import and pick (catdb NTI-107/12 parity) |
 | [commands/nxdb-notebook.md](commands/nxdb-notebook.md) | `nxdb notebook` prompt, check and passage |
+| [research/nxdb97-notebook-inflections.md](research/nxdb97-notebook-inflections.md) | NXDB-97: other forms of the question's words in the notebook ranking: with two of four words changed the right passage comes first for 697 of 900 questions (389 before), plain questions 839 (845 before) |
+| [commands/nxdb97-word-forms.md](commands/nxdb97-word-forms.md) | `scripts/bench/nxdb97_known_item.py` and `nxdb_word_variants.py`: do word forms find what the plain words find? Independent word families, known passages |
+| [research/nxdb77-paraphrase-hits.md](research/nxdb77-paraphrase-hits.md) | NXDB-77: stored teacher answers for reworded questions: 10 of 12 found, but a wrong page for close opposites, so not built |
+| [commands/nxdb77-paraphrase-study.md](commands/nxdb77-paraphrase-study.md) | `scripts/bench/nxdb77_paraphrase_study.py`: the measurement behind it |
 | [commands/nxdb91-notebook-retrieval.md](commands/nxdb91-notebook-retrieval.md) | `scripts/bench/nxdb91_notebook_retrieval.py`: model-free measure of whether the notebook shows the asked fact, for one or more builds |
 | [commands/nxdb54-notebook-vs-catdb.md](commands/nxdb54-notebook-vs-catdb.md) | `scripts/bench/nxdb54_notebook_vs_catdb.py`: `nxdb notebook` against `nexus-catdb notebook` on the same passages with a mock model |
 | [commands/nxdb-roles.md](commands/nxdb-roles.md) | `nxdb roles` import, pick and eval |
@@ -46,6 +50,7 @@
 | [commands/nxdb-snapshot.md](commands/nxdb-snapshot.md) | `nxdb snapshot` subcommands and flags |
 | [commands/nxdb-branch.md](commands/nxdb-branch.md) | `nxdb branch` subcommands and flags (UNXDB-1) |
 | [commands/ci.md](commands/ci.md) | CI gates (tests, clippy, RustSec audit, gitleaks) and how to run them locally (also the release: SBOM, signed provenance, reproducible build) |
+| [commands/win-cross-check.md](commands/win-cross-check.md) | `scripts/win_cross_check.py`: checks from Linux that the crate still builds for Windows (NXDB-94) |
 | [research/nxdb-physics-bounds.md](research/nxdb-physics-bounds.md) | Per-token lower bounds for 671B MoE and TwIL-8B on laptop, desktop and GPU |
 | [research/twil-8b.md](research/twil-8b.md) | TwIL-8B facts, licence, verified hash, conversion and parity results |
 | [research/nxdb27-decision-primitives.md](research/nxdb27-decision-primitives.md) | NXDB-27 decision primitives: accuracy, calibration and speed vs generation (ARC-Easy, BoolQ) |
@@ -156,6 +161,16 @@
 | [features/body-trails.md](features/body-trails.md) | Associative trails: links learned between items touched in one session, recall, named trails and forget, as embodb's EMB-11 with fixed-point strengths and sessions that survive a restart (`nxdb body trail`, MCP `trail_*`; NXDB-58.11) |
 | [features/body-skills.md](features/body-skills.md) | Skills: proven screen routes become named, parameterised skills run one checked step at a time, with embodb-compatible export / import (`nxdb body skill`, MCP `skill_*`; NXDB-58.5) |
 | [features/code-graph.md](features/code-graph.md) | Code graph: outline, find, read, refs and callers of symbols, symbol replace with a SHA-256 precondition and journaled undo (`nxdb code`; NXDB-58.3); stored index read lazily from checked keyed blocks (NXDB-58.3b); edits stay lazy, the log folds into a delta partition (NXDB-58.3c); the new base is built in the background (NXDB-58.3d) |
+| [features/convert.md](features/convert.md) | `nxdb convert`: any public model format into one partition and back, byte for byte |
+| [research/nxdb61-lookup-native.md](research/nxdb61-lookup-native.md) | NXDB-61: keyed verified row reads against the memory map |
+| [research/nxdb61-lookup-bench.md](research/nxdb61-lookup-bench.md) | NXDB-61: row and expert reads on a synthetic 32 MiB model (p50, p95, p99) |
+| [research/nxdb82-lowbit-lookup.md](research/nxdb82-lowbit-lookup.md) | NXDB-82: rows read straight from Q2_K and Q4_K blocks: partition 5.9x and 3.5x smaller than F16 |
+| [research/nxdb41-42-image-vision.md](research/nxdb41-42-image-vision.md) | NXDB-41 / 42: safetensors import and export speed, image caches (synthetic data) |
+| [research/nxdb43-tool-routing.md](research/nxdb43-tool-routing.md) | NXDB-43: tool cards chosen per request, on a made-up catalog of 120 tools |
+| [research/nxdb44-45-polyglot-hetero.md](research/nxdb44-45-polyglot-hetero.md) | NXDB-44 / 45: `.nxm` members and executor picking on tiny made-up models |
+| [research/nxdb46-sweep-slices.md](research/nxdb46-sweep-slices.md) | NXDB-46: partitions as sweep slices: how early the answering slice is shown |
+| [research/nxdb49-build-from-existing.md](research/nxdb49-build-from-existing.md) | NXDB-49: building a model from existing ones: what a store can add, and what it cannot |
+| [integration/nexus-workflow-storage-adapter.md](integration/nexus-workflow-storage-adapter.md) | Proposal, not built: NXDB as storage for NEXUS workflow artifacts |
 | [features/lookup-native.md](features/lookup-native.md) | Keyed row and expert reads: verified-chunk cache, batch, prefetch, placement (NXDB-61) |
 | [features/image-vision-stores.md](features/image-vision-stores.md) | safetensors converter, image-generation caches and adapters, vision inputs and encoder cache (NXDB-41/42) |
 | [features/tool-routing.md](features/tool-routing.md) | Tool cards routed per request and operator-flagged tool-result cache (NXDB-43) |

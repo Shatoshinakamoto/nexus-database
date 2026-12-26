@@ -136,7 +136,7 @@ even when nothing fits. The program only names a role.
 
 ```gen measured head="Test|Result"
 Can a model read the asked fact in the passages shown? 88 questions | yes for 86; before a change it was 73 || | **All** | **88** | **87** | **83** | **86** | **73** | **86** | || docs/research/nxdb91-notebook-retrieval.md
-The same 88 questions with and without word forms: the right passage stood first | 57 with, 55 without || `readable_first` rose from `55 -> 57` of 88 || docs/research/nxdb97-notebook-inflections.md
+The same 88 questions with and without word forms: the right passage stood first | 58 with, 55 without || the 88 questions written by people it came first 58 times instead of 55 || docs/research/nxdb97-notebook-inflections.md
 12 new questions, written before the change: the right passage stood first | 8 with, 8 without || | First passage | 8 / 12 | 8 / 12 | || docs/research/nxdb97-notebook-inflections.md
 Copied sentences that got their source, in 263 questions | 261 || true sentences cited (NXDB / catdb) | 261 / 261 | 261 / 261 || docs/research/nxdb91-notebook-retrieval.md
 The same made-up sentence added to each answer: times it got a source | 0 || made-up sentences cited (NXDB / catdb) | 0 / 0 | 0 / 0 || docs/research/nxdb91-notebook-retrieval.md

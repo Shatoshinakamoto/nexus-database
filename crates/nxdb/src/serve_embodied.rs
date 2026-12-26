@@ -1,27 +1,31 @@
 // =============================================================================
 // File: crates/nxdb/src/serve_embodied.rs
-// Purpose: NXDB-58.W2 / W13: the body directory (body_directory.rs) and the reputation book (body_reputation.rs) of
-//          `nxdb serve --embodied`, each on a body of its own under `<store>/embodied/`. Off by default. serve.rs owns
-//          HTTP, auth, rate limits and audit; this file turns a checked request into an answer.
+// Purpose: NXDB-58.W2 / W13 and NXDB-68: the body directory (body_directory.rs), the reputation book
+//          (body_reputation.rs) and the gap board (serve_gaps.rs) of `nxdb serve --embodied`, each on a body of its own
+//          under `<store>/embodied/`. Off by default. serve.rs owns HTTP, auth, rate limits and audit; this file turns a
+//          checked request into an answer.
 //            GET  /v1/bodies?capability=&app=&os=&sandbox=&device=&after=&limit=   who can do this? (any token)
 //            POST /v1/bodies                a machine's own signed advert or withdrawal (any token, hourly budget)
 //            GET  /v1/reputation/{node key} a machine's counts and score (any token)
 //            POST /v1/reputation            one [`Event`] from the reporter (admin token)
+//            GET  /v1/embodied/gaps?kind=&app=   what agents cannot do yet, from k machines on (any token)
+//            POST /v1/embodied/gaps         a machine's own signed report (any token, hourly budget)
 // Inputs:  request parts (UNTRUSTED), the witnessed receipt-log heads and revocation list of this store.
 // Outputs: (status, JSON).
 // Security controls:
-//   - NIST AC-3 / AC-6, CM-7: opt-in; only an admin reports outcomes; an advert needs its machine's own signature.
+//   - NIST AC-3 / AC-6, CM-7: opt-in; only an admin reports outcomes; an advert and a gap report need their machine's
+//     own signature.
 //   - CWE-345: `logged` is accepted only against a tree head this server witnessed itself (`--receipt-log-key`).
-//   - EMB-47: a machine whose key is on the held master-signed revocation list cannot be listed or advertise; a list that
-//     cannot be read stops the directory (CWE-636, fail closed).
+//   - EMB-47: a machine whose key is on the held master-signed revocation list cannot be listed, advertise or report; a
+//     list that cannot be read stops the directory and the reports (CWE-636, fail closed).
 //   - CWE-20 / CWE-400: strict event and advert shapes; directory answers of at most 200 entries.
 //   - CWE-209: fixed short codes; body and file errors are `io`.
-// Dependencies: serde, serde_json (pinned); body_directory.rs, body_reputation.rs, serve_witness.rs.
+// Dependencies: serde, serde_json (pinned); body_directory.rs, body_reputation.rs, serve_gaps.rs, serve_witness.rs.
 // =============================================================================
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
@@ -29,6 +33,8 @@ use crate::body::Body;
 use crate::body_directory::{open_or_create, Directory, Listed, Query, SignedAdvert, MAX_PAGE};
 use crate::body_reputation as rep;
 use crate::body_witness::Witnessed;
+use crate::named_json;
+use crate::serve_gaps::{Board, SignedGap};
 use crate::serve_witness as heads;
 
 /// One reputation event (`op` names it).
@@ -57,50 +63,22 @@ pub enum Event {
     Witness { node: String, verdict: Witnessed },
 }
 
+/// The structs inside an [`Event`]; every other field passes unread.
+#[derive(Deserialize)]
+struct EventStructs {
+    #[serde(rename = "verdict")]
+    _verdict: Option<Witnessed>,
+}
+
 /// What `serve_witness::revocations_stamp` answers: the list file's length and time, and the lists stored so far.
 type Stamp = (u64, Option<std::time::SystemTime>, u64);
 
-/// The two open books, the gap board book, and the revoked keys last read.
+/// The open directory, reputation book and gap board, and the revoked keys last read.
 pub struct Embodied {
     directory: Mutex<Directory>,
     book: Mutex<Body>,
-    gaps: Mutex<Body>,
+    gaps: Mutex<Board>,
     revoked: Mutex<Option<(Stamp, BTreeSet<String>)>>,
-}
-
-/// Minimum distinct reporters before a gap row is listed (NXDB-68).
-pub const MIN_GAP_REPORTERS: usize = 3;
-/// Daily cap on gap reports per reporter key (NXDB-68, CWE-400).
-pub const MAX_DAILY_GAP_REPORTS: u64 = 50;
-const KIND_GAP_BOARD: &str = "embodied_gap";
-const KIND_GAP_DAILY: &str = "embodied_gap_daily";
-
-/// Inbound gap report payload for `POST /v1/embodied/gaps` (NXDB-68).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GapReportInput {
-    pub kind: String,         // "cannot_do" | "a11y"
-    pub app: String,          // atlas allow-listed app id
-    pub intent: String,       // intent menu word (or "a11y" for accessibility)
-    pub reporter_key: String, // distinct reporter key
-    pub count: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct StoredGapBoardRow {
-    kind: String,
-    app: String,
-    intent: String,
-    entries: BTreeMap<String, u64>, // one entry per reporter_key per row
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ListedGapRow {
-    pub kind: String,
-    pub app: String,
-    pub intent: String,
-    pub reporters: usize,
-    pub median_count: u64,
 }
 
 /// Fixed code of a module error: known short codes pass, anything else (paths, damage texts) is `io` (CWE-209).
@@ -121,6 +99,7 @@ fn status(code: &str) -> u16 {
         "unknown_task" => 404,
         "revoked" => 403,
         "directory_full" | "too_many_records" => 503,
+        "daily_limit" => 429,
         c if c.starts_with("bad_") || c == "not_independent" || c == "receipt_mismatch" => 400,
         _ => 409,
     }
@@ -134,7 +113,7 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Embodied {
-    /// Opens (or creates) both books under `<root>/embodied/`.
+    /// Opens (or creates) the three books under `<root>/embodied/`.
     ///
     /// # Errors
     /// Body errors: a damaged or locked book stops the server instead of starting empty (CWE-636).
@@ -144,7 +123,7 @@ impl Embodied {
         Ok(Embodied {
             directory: Mutex::new(Directory::open(&d.join("directory"))?),
             book: Mutex::new(open_or_create(&d.join("reputation"))?),
-            gaps: Mutex::new(open_or_create(&d.join("gaps"))?),
+            gaps: Mutex::new(Board::open(&d.join("gaps"), crate::body_receipts::now_ms())?),
             revoked: Mutex::new(None),
         })
     }
@@ -170,7 +149,7 @@ impl Embodied {
     /// `POST /v1/bodies`.
     pub fn advertise(&self, root: &Path, revocations_key: Option<&str>, body: &[u8], now: i64) -> (u16, Value) {
         answer((|| {
-            let s: SignedAdvert = serde_json::from_slice(body).map_err(|_| "bad_advert")?;
+            let s: SignedAdvert = named_json::read(body).map_err(|_| "bad_advert")?;
             let a = crate::body_directory::verify(&s)?;
             if self.with_revoked(root, revocations_key, |r| r.contains(&a.node_key))? {
                 return Err("revoked".into());
@@ -236,6 +215,9 @@ impl Embodied {
     pub fn event(&self, root: &Path, log_key: Option<&str>, body: &[u8], now: i64) -> (u16, Value) {
         answer((|| {
             let e: Event = serde_json::from_slice(body).map_err(|_| "bad_event")?;
+            // SECURITY: serde reads a tagged enum through a buffer that also takes lists, so the structs in it are read
+            // once more from named fields only (NXDB-100, CWE-436).
+            named_json::read::<EventStructs>(body).map_err(|_| "bad_event")?;
             // Read the witnessed head before taking the book's lock.
             let proven = match &e {
                 Event::Logged { size, proof, .. } => {
@@ -282,81 +264,52 @@ impl Embodied {
         })())
     }
 
-    /// `POST /v1/embodied/gaps` (NXDB-68): one entry per reporter key per row, daily cap per key.
-    pub fn report_gap(&self, body: &[u8], now: i64) -> (u16, Value) {
+    /// `POST /v1/embodied/gaps` (NXDB-68): a machine's own signed report. The answer is the gateway's: how many machines
+    /// a row needs, never how many it has (CWE-359).
+    pub fn report_gap(
+        &self,
+        root: &Path,
+        revocations_key: Option<&str>,
+        body: &[u8],
+        k: usize,
+        now: i64,
+    ) -> (u16, Value) {
         answer((|| {
-            let input: GapReportInput = serde_json::from_slice(body).map_err(|_| "bad_gap")?;
-            if input.kind != "cannot_do" && input.kind != "a11y" {
-                return Err("bad_gap_kind".into());
+            let s: SignedGap = named_json::read(body).map_err(|_| "bad_gap")?;
+            if self.with_revoked(root, revocations_key, |r| r.contains(&s.node_key))? {
+                return Err("revoked".into());
             }
-            crate::body_atlas::check_app(&input.app).map_err(|_| "bad_app".to_string())?;
-            if input.kind == "cannot_do" {
-                crate::body_skills::check_intent(Some(&input.intent)).map_err(|_| "bad_intent".to_string())?;
-            } else if input.intent != "a11y" {
-                return Err("bad_intent".into());
-            }
-            if !crate::serve_witness::valid_key(&input.reporter_key) {
-                return Err("bad_reporter".into());
-            }
-            if input.count == 0 || input.count > crate::body_gaps::MAX_REPORT_CONTROLS {
-                return Err("bad_count".into());
-            }
-            let day = now.div_euclid(86_400_000);
-            let daily_key = format!("{}|{day}", input.reporter_key);
-            let row_key = format!("{}|{}|{}", input.kind, input.app, input.intent);
-            let mut g = locked(&self.gaps);
-            let daily_used = crate::body_records::get_as::<u64>(g.stores()?, KIND_GAP_DAILY, &daily_key)?.unwrap_or(0);
-            if daily_used >= MAX_DAILY_GAP_REPORTS {
-                return Err("daily_cap_exceeded".into());
-            }
-            let mut row = crate::body_records::get_as::<StoredGapBoardRow>(g.stores()?, KIND_GAP_BOARD, &row_key)?
-                .unwrap_or(StoredGapBoardRow {
-                    kind: input.kind.clone(),
-                    app: input.app.clone(),
-                    intent: input.intent.clone(),
-                    entries: BTreeMap::new(),
-                });
-            row.entries.insert(input.reporter_key.clone(), input.count);
-            let row_val = crate::body_records::to_value(&row).map_err(|e| e.to_string())?;
-            let daily_val = serde_json::json!(daily_used + 1);
-            g.stores_change(|_| {
-                Ok((
-                    (),
-                    vec![
-                        crate::body_records::RecSet::put(KIND_GAP_BOARD, &row_key, row_val),
-                        crate::body_records::RecSet::put(KIND_GAP_DAILY, &daily_key, daily_val),
-                    ],
-                ))
-            })?;
-            Ok(json!({"accepted": true, "reporters": row.entries.len()}))
+            locked(&self.gaps).put(&s, now)?;
+            Ok(json!({"recorded": true, "reporters_needed": k}))
         })())
     }
 
-    /// `GET /v1/embodied/gaps` (NXDB-68): listed only at `k` distinct reporters, using medians.
-    pub fn list_gaps(&self, min_reporters: usize) -> (u16, Value) {
-        answer((|| {
-            let k = min_reporters.max(1);
-            let g = locked(&self.gaps);
-            let view = g.stores()?;
-            let mut rows = Vec::new();
-            for (_key, text) in view.scan_text(KIND_GAP_BOARD, "") {
-                let row: StoredGapBoardRow = serde_json::from_str(text).map_err(|_| "bad_gap_row")?;
-                if row.entries.len() < k {
-                    continue;
-                }
-                let mut counts: Vec<u64> = row.entries.values().copied().collect();
-                counts.sort_unstable();
-                let median_count = counts[counts.len() / 2];
-                rows.push(ListedGapRow {
-                    kind: row.kind,
-                    app: row.app,
-                    intent: row.intent,
-                    reporters: row.entries.len(),
-                    median_count,
-                });
-            }
-            Ok(json!({"gaps": rows}))
-        })())
+    /// `GET /v1/embodied/gaps` (NXDB-68): the rows that at least `k` machines reported.
+    pub fn gaps(&self, kind: Option<&str>, app: Option<&str>, k: usize, now: i64) -> (u16, Value) {
+        answer(locked(&self.gaps).list(kind, app, k, now))
+    }
+
+    /// `GET /v1/embodied/gaps/board` (NXDB-104): the asked "cannot do yet" rows with the packs that answered them.
+    /// Counts and pack ids only; a row is here only when the gap board itself lists it, so its k-anonymity holds
+    /// (CWE-359).
+    pub fn gap_board(
+        &self,
+        root: &Path,
+        app: Option<&str>,
+        intent: Option<&str>,
+        status: Option<&str>,
+        k: usize,
+        now: i64,
+    ) -> (u16, Value) {
+        answer(crate::serve_intents::board(
+            root,
+            &locked(&self.gaps),
+            app,
+            intent,
+            status,
+            k,
+            now,
+        ))
     }
 }
 
@@ -367,59 +320,5 @@ fn answer(r: Answer) -> (u16, Value) {
             let c = code(e);
             (status(&c), json!({ "error": c }))
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn nxdb68_gap_rows_require_k_reporters_use_median_and_enforce_daily_cap() {
-        let dir = std::env::temp_dir().join(format!("nxdb68_gaps_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let emb = Embodied::open(&dir).expect("open");
-        let now = 1_796_000_000_000i64;
-
-        let post = |reporter: &str, count: u64| {
-            let payload = serde_json::to_vec(&GapReportInput {
-                kind: "cannot_do".into(),
-                app: "notepad".into(),
-                intent: "print".into(),
-                reporter_key: reporter.into(),
-                count,
-            })
-            .unwrap();
-            emb.report_gap(&payload, now)
-        };
-
-        // 2 distinct reporters < k=3: not listed yet; duplicate from same reporter overwrites its 1 entry.
-        let r1 = "aa".repeat(32);
-        let r2 = "bb".repeat(32);
-        let r3 = "cc".repeat(32);
-        let r4 = "dd".repeat(32);
-        assert_eq!(post(&r1, 10).0, 200);
-        assert_eq!(post(&r1, 12).0, 200);
-        assert_eq!(post(&r2, 100).0, 200);
-        let (_, listed_before) = emb.list_gaps(MIN_GAP_REPORTERS);
-        assert_eq!(listed_before["gaps"].as_array().unwrap().len(), 0);
-
-        // 3rd distinct reporter crosses k=3; sorted [12, 20, 100] -> median 20.
-        assert_eq!(post(&r3, 20).0, 200);
-        let (st, listed) = emb.list_gaps(MIN_GAP_REPORTERS);
-        assert_eq!(st, 200);
-        let gaps = listed["gaps"].as_array().unwrap();
-        assert_eq!(gaps.len(), 1);
-        assert_eq!(gaps[0]["reporters"], 3);
-        assert_eq!(gaps[0]["median_count"], 20);
-
-        // Daily cap enforced per reporter key (MAX_DAILY_GAP_REPORTS = 50).
-        for _ in 0..50 {
-            let _ = post(&r4, 1);
-        }
-        let (cap_status, cap_body) = post(&r4, 1);
-        assert_ne!(cap_status, 200);
-        assert_eq!(cap_body["error"], "daily_cap_exceeded");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -79,7 +79,7 @@ may change files only inside the store folder (nexus-engine `isolation::pre_exec
 
 ### Body tools (NXDB-58.4)
 
-37 tools since 2026-12-22 (35 since NXDB-58.34, `skill_resolve` with ENW-34, `atlas_a11y` with NXDB-58.W7), plus 44 store tools since NXDB-58.4b below (35; 6 more with wave 2 rows 58.7 / 58.28 / 58.29 / 58.33; 3 gap tools with NXDB-67) (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30, `done_check` in
+38 tools since 2026-12-26 (35 since NXDB-58.34, `skill_resolve` with ENW-34, `atlas_a11y` with NXDB-58.W7, `skill_resume` with NXDB-70), plus 44 store tools since NXDB-58.4b below (35; 6 more with wave 2 rows 58.7 / 58.28 / 58.29 / 58.33; 3 gap tools with NXDB-67) (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30, `done_check` in
 58.32, `explain_task` in 58.34). With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
 nexus-embodb's MCP server (EMB-4) under the **same names, descriptions, arguments and answer shapes**, so an agent
 that knows embodb's tools uses them unchanged ([embodied body](embodied-body.md), [code graph](code-graph.md)). Code
@@ -106,12 +106,13 @@ lives in `crates/nxdb/src/mcp_body.rs`.
 | `task_finish` | body | yes | `id`, `token` (32 hex), `ok`, `result` (<= 8,192); NXDB-58.32 (NXDB only): `proof` (object) with `ok: true` and no `result`, `task_type` (only with `proof`, required for an untyped task) | `{task, next}`; with `proof`: `{task, check, next}`, `check` = the done report. A task with a done type answers `proof_required` without a proof |
 | `code_replace` | code root + body | yes, destructive | `handle`, `sha256` (64 hex), `text` (<= 1 MiB) | `{edit, path, symbol}`; journaled in the body |
 | `code_undo` | code root + body | yes, destructive | `edit` | `{restored: path}`; journaled |
-| `skill_list` | body | | `app`, `intent` (one menu word, NXDB-69) | `{skills: [{name, app, steps (count), params, reliability, ok, fail, intent (when tagged)}]}` (NXDB-58.5); `intent` narrows the list to skills tagged so |
+| `skill_list` | body | | `app`, `intent` (one menu word, NXDB-69) | `{skills: [{name, app, steps (count), params, reliability, ok, fail, intent (when tagged)}]}` (NXDB-58.5); `intent` narrows the list to skills tagged so. `unfinished: [{run, skill, index, of, since_ms}]` is added when runs were cut and can be resumed (NXDB-70) |
 | `skill_suggest` | body | | `app`, `min_successes` 1..1,000 (3) | `{candidates: [{from_label, to_label, steps}]}`; nothing stored |
 | `skill_compile` | body | yes | `name` (1..64 of `A-Z a-z 0-9 . _ -`), `from`, `goal` (32 hex), `min_successes` 1..1,000 (3) | `{name, steps (count), params}`; journaled |
 | `skill_begin` | body | yes | `name` (<= 64), `current` (32 hex), `args` (object of strings, each <= 4,096) | `{run, index, of, action{kind, target}, text, expect}`; the run and its typed text stay in memory. `irreversible_step`: the skill sends, pays or deletes and comes from someone else ([rule](body-pack.md#irreversible-steps-are-never-imported-or-served-nxdb-58w12-enw-12)) |
 | `skill_observe` | body | yes | `run` (32 hex), `observed` (32 hex) | `{status: next, ...step}`, `{status: done, run, skill}` or `{status: diverged, run, expected, observed, replan}`; the end of a run is journaled as a count |
 | `skill_resolve` | body | yes | `run` (32 hex), `visible` (<= 512 selectors of <= 256 bytes) | `{resolution: matched, target, ratio, runner_up, next}`, `{resolution: ask_model, reason, candidates}` or `{resolution: stop, reason}` (ENW-34; never picks an irreversible control; nothing journaled) |
+| `skill_resume` | body | yes | `run`, `observed` (32 hex: the screen as it is now), `args` (object of strings, each <= 4,096: the texts that the remaining steps type) | as `skill_observe`; `maybe_done: true` when the screen cannot tell whether the step was carried out; `{status: ask_person, run, index, of, action}` when the run was cut at a step that sends, pays or deletes ([rules](body-skills.md#2-how-it-works), NXDB-70) |
 | `skill_abort` | body | yes | `run` (32 hex) | `{aborted: true}`; counted as a failure |
 | `competence_assess` | body | | `domain` (<= 128) | `{domain, successes, total, rate, lower, advice}` (NXDB-58.10); advice `act`, `act_with_checks` or `ask_person` |
 | `competence_report` | body | | none | `{domains: [assessment]}`, weakest first |

@@ -46,7 +46,21 @@ flowchart LR
   The run id is 128 bits from the OS random source. At most 256 runs at once.
 * **Observe** (`skill_observe`): the expected screen -> the next step (or `done` at the goal, counted as a success);
   another screen -> `diverged` with `expected`, `observed` and `replan` (a fresh route to the goal, or `null`),
-  counted as a failure. **Abort** (`skill_abort`) ends a run as a failure.
+  counted as a failure. **Abort** (`skill_abort`) ends a run as a failure, also one that was cut.
+* **Resume** (`skill_resume`, NXDB-70, 2026-12-26): a run that was cut (the program was restarted, or the person took
+  over) goes on. The body journals the position of every open run before it hands out a step: the skill, the digest of
+  its content, the number of the step and the time. Typed text is never in it. `skill_list` lists `unfinished` runs when
+  there are any. The agent reads the screen again and reports it with the run id:
+
+  | Screen now | Answer |
+  |---|---|
+  | the one the last step starts on | the same step again. `maybe_done: true` when the step does not change the screen (typing, for example), so nobody can tell from the screen whether it was carried out |
+  | the same, and the step sends, pays or deletes | `ask_person` with the step and without its text. A person looks whether it was done; the run goes on when the screen after it is reported |
+  | the one the last step leads to | the step was carried out: the next step, or `done` |
+  | any other | `diverged` with a fresh route, as in observe |
+
+  Texts that the remaining steps type have to be given again in `args`. A run whose skill was forgotten and compiled anew
+  is refused (`skill_changed`).
 * **Intent tag** (ENW-29, 2026-12-22): `skill_compile` (MCP `intent`, CLI `--intent`, Rust
   `Body::skill_compile_tagged`) can tag a skill with what it does, one word of the P2P-AI remote-hands intent menu
   (`navigate, read, click, type_handle, select, scroll, edit_document, create_file, move_file, rename_file, print,
@@ -82,14 +96,17 @@ flowchart LR
   touches passwords (`irreversible_step`). `skill_begin` refuses such a step too when it is known only from others
   ([rule](body-pack.md#irreversible-steps-are-never-imported-or-served-nxdb-58w12-enw-12)).
 * **Journal**: `skill_add {name, app, start_state, goal_state, steps, params, peer}`, `skill_count {name, ok}`,
-  `skill_forget {name}`; checkpoint segment `skills/json` (format `nxdb-embodied-v3`;
+  `skill_forget {name}`, and one store record of the kind `skill_run` per open run (its position, removed when the run
+  ends); checkpoint segment `skills/json` (format `nxdb-embodied-v3`;
   [format page](../files/nxdb-embodied.md)). Replays re-run every check against the atlas as it was at that record.
 
 ## 3. How it is secure
 
 | Threat | Control | Reference |
 |---|---|---|
-| Typed text (names, addresses, secrets) leaking into files | Skills store parameter slots; the text comes in with `begin`, lives only in the in-memory run and leaves only in the step that types it; never journaled, checkpointed or logged; `Debug` of the runs prints only their count | CWE-359, CWE-532, CWE-312 |
+| Typed text (names, addresses, secrets) leaking into files | Skills store parameter slots; the text comes in with `begin` or `resume`, lives only in the in-memory run and leaves only in the step that types it; never journaled, checkpointed or logged, also not in the position of an open run; `Debug` of the runs prints only their count | CWE-359, CWE-532, CWE-312 |
+| Something sent, paid or deleted twice after an interruption | Such a step is not handed out a second time: `ask_person`, and the run waits until the screen after it is reported | OWASP LLM06 |
+| A position used for another skill than it was made for | it names the digest of the skill's content (`skill_changed` when it differs), and the irreversible-step rule is applied again at every resume | CWE-345 |
 | A tampered or forged export | SHA-256 over canonical content must match; strict fields (unknown keys refused); every state must already be known to this atlas; steps must chain from start to goal | CWE-345, CWE-20 |
 | A skill that clicks on in the wrong place | Steps are handed out one at a time and the screen is checked after each; a different screen ends the run | CWE-841 |
 | An unproven or flaky route replayed blindly | Compile needs `min_successes` successes and reliability >= 0.5 on every edge; whole-run counts lower a skill that stops working | NIST SI-10 |
@@ -97,8 +114,8 @@ flowchart LR
 | A guessed control pressing something irreversible (ENW-34) | `skill_resolve` never picks when the step or the candidate names an irreversible action, below similarity 0.6 or without a 0.15 lead; only the same role; at most 512 controls of <= 256 bytes, no control characters | OWASP LLM06, CWE-20, CWE-400 |
 | Guessing or taking over another run | Run ids are 128 bits from the OS CSPRNG (ring `SystemRandom`) | CWE-330 |
 | A forged journal record (a skill over unknown states, a slot on a click) | Every `skill_*` record is re-checked on open, `verify` and `history --at`; the body refuses to open | CWE-20, NIST SI-7 |
-| Hostile sizes | <= 64 steps, <= 16 parameters, argument <= 4 KiB, <= 10,000 skills, <= 256 open runs, record <= 32 KiB, export file <= 1 MiB (CLI) | CWE-400, CWE-770 |
-| A model approving its own writes | Over MCP, compile / begin / observe / abort need `--allow-write`; a read-only server offers only `skill_list` and `skill_suggest` | NIST AC-6 |
+| Hostile sizes | <= 64 steps, <= 16 parameters, argument <= 4 KiB, <= 10,000 skills, <= 256 open runs and 256 kept positions (the oldest one without an open run gives way), record <= 32 KiB, export file <= 1 MiB (CLI) | CWE-400, CWE-770 |
+| A model approving its own writes | Over MCP, compile / begin / observe / resolve / resume / abort need `--allow-write`; a read-only server offers only `skill_list` and `skill_suggest` | NIST AC-6 |
 | Leaking internals in errors | Allow-listed short codes only (`not_proven`, `wrong_start`, `digest_mismatch`, ...) | CWE-209 |
 
 The library never acts on the computer: it hands out steps; executors and their approvals stay outside NXDB.
@@ -122,9 +139,11 @@ Runs are agent work and go through the MCP tools (`nxdb mcp --body ~/agent-body 
 `skill_begin {name, current, args: {text_1: "report.pdf"}}` -> first step; after each action
 `skill_observe {run, observed}` -> next step, `done` or `diverged` (+ `replan`); when the step's control is missing,
 `skill_resolve {run, visible: ["button:Export...", ...]}` -> `{resolution: matched, target, ratio, runner_up, next}`,
-`{resolution: ask_model, reason, candidates}` or `{resolution: stop, reason}`; `skill_abort {run}`. From Rust:
-`Body::{skill_compile, skill_import, skill_forget, skill_suggest, skill_begin, skill_observe, skill_resolve, skill_abort}` and
-`body.skills().{list, get, export}`.
+`{resolution: ask_model, reason, candidates}` or `{resolution: stop, reason}`; `skill_abort {run}`. After a restart:
+`skill_list {}` -> `unfinished: [{run, skill, index, of, since_ms}]`, then
+`skill_resume {run, observed, args: {text_2: "again"}}` -> as `skill_observe`, or `ask_person`. From Rust:
+`Body::{skill_compile, skill_import, skill_forget, skill_suggest, skill_begin, skill_observe, skill_resolve, skill_resume,
+skill_unfinished, skill_abort}` and `body.skills().{list, get, export}`.
 
 ## 5. Dependencies
 
@@ -133,7 +152,10 @@ No new dependency: `serde` / `serde_json` (=1.0.157), `sha2` (=0.10.9), `ring` (
 
 ## 6. Limitations and known risks
 
-* **Runs are memory only**: a server restart ends open runs (uncounted); the agent begins again.
+* **Texts are memory only**: after a restart the caller has to give the texts of the remaining steps again. A control
+  that `skill_resolve` renamed for the open run is forgotten too; ask it again.
+* **A position is a journal record per step.** Measured with 32 steps (debug build, cloud): 279 bytes per step, `skill_observe`
+  158 microseconds (median) and 460 (99th percentile), where an atlas record takes 200 bytes and 156 microseconds.
 * **Open cost**: a body parses every faculty at open; with 200 skills over a 1,800-screen atlas a folded body opens
   in 6.3 ms against embodb's 2.9 ms (fix row NXDB-58.5b, [research](../research/nxdb58-skills.md)).
 * **Same atlas needed for imports**: an import is refused (`unknown_state`) until this machine has seen the skill's
@@ -154,10 +176,17 @@ No new dependency: `serde` / `serde_json` (=1.0.157), `sha2` (=0.10.9), `ring` (
 | `digest_mismatch` / `bad_export` | the export was changed or is not a skill export | Export it again from the source |
 | `too_many_runs` | 256 runs open | Finish or `skill_abort` old runs |
 | `irreversible_step` | a skill of someone else holds a step that sends, pays or deletes, or your own skill uses such a step that only others have shown | do the task on this machine yourself, then compile your own skill |
-| `unknown_run` | the run ended (done / diverged / aborted) or the server restarted | `skill_begin` again |
+| `unknown_run` | the run ended (done / diverged / aborted), or the server restarted and the run was not resumed yet | `skill_list` shows unfinished runs: `skill_resume`; otherwise `skill_begin` again |
+| `skill_changed` | the skill was forgotten and made again since the run was cut | `skill_abort` the old run, then `skill_begin` |
+| `ask_person` (a status) | the run was cut at a step that sends, pays or deletes | A person looks whether it was done and does it if not; then report the screen after it with `skill_resume` |
+| `damaged_skill_run` | a stored position does not decode | `nxdb body verify`; restore the body |
 
 ## 8. Test evidence
 
+* 2026-12-26 NXDB-70: `tests/body_skills.rs` 15 / 15, five of them about cut runs (goes on at the right step after a
+  restart, typed text in no body file, no second time for a step that cannot be undone, a changed or forgotten skill, the
+  limit of kept positions); `tests/mcp_body.rs` 4 / 4 (38 tools); `tests/fuzz_network_records.rs` cuts and resumes runs
+  at random.
 * 2026-12-22 NXDB-69: `tests/body_pack.rs` `enw29_intent_tag_in_packs` (`list_by` by app and intent, `bad_intent`
   for an off-menu word, `skill_intents` of a pack) 11 / 11; `tests/mcp_body.rs` 4 / 4 (`skill_list {intent}`);
   full CI command `cargo test --locked -p nxdb --tests --examples`: lib 505 pass, every suite passes.
