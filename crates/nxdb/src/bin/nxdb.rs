@@ -2760,10 +2760,11 @@ fn body_history_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8, Str
                 Some(v) => store::parse_moment(v)
                     .ok_or_else(|| usage("--at must be YYYY-MM-DDTHH:MM:SSZ (UTC) or milliseconds since 1970"))?,
             };
-            let b = Body::fork_at(d, new_dir, at).map_err(rt)?;
+            let (b, copy) = Body::fork_at(d, new_dir, at).map_err(rt)?;
             print(&serde_json::json!({
                 "forked_to": new_dir.display().to_string(),
                 "at": at,
+                "copy": copy,
                 "status": b.status().map_err(rt)?,
             }))
             .map_err(rt)

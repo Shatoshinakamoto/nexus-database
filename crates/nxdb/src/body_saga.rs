@@ -124,7 +124,7 @@ fn is_sha(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
-/// The saga files folder of `body`; created owner-only when `create` and missing.
+/// The saga files folder of the body in folder `body`; created owner-only when `create` and missing.
 ///
 /// # Errors
 /// `saga_files_refused` (a link or a file at the folder's name), `saga_files_io`.
@@ -132,8 +132,8 @@ fn is_sha(s: &str) -> bool {
 /// # Security
 /// The folder is a fixed name inside the body folder, never a model path (CWE-22); a link there is refused
 /// (CWE-59); a new folder is 0700 / owner-only ACL (CWE-732).
-fn files_dir(body: &Body, create: bool) -> Result<PathBuf, String> {
-    let d = body.dir().join(FILES_DIR);
+fn files_dir(body: &Path, create: bool) -> Result<PathBuf, String> {
+    let d = body.join(FILES_DIR);
     match std::fs::symlink_metadata(&d) {
         Ok(m) if m.file_type().is_symlink() || !m.is_dir() => Err("saga_files_refused".into()),
         Ok(_) => Ok(d),
@@ -152,7 +152,7 @@ fn files_dir(body: &Body, create: bool) -> Result<PathBuf, String> {
             b.create(&d).map_err(|_| "saga_files_io".to_string())?;
             #[cfg(windows)]
             crate::winacl::restrict_dir_to_owner(&d).map_err(|_| "saga_files_io".to_string())?;
-            sync_dir(body.dir())?;
+            sync_dir(body)?;
             Ok(d)
         }
     }
@@ -256,10 +256,15 @@ pub fn keep(body: &Body, bytes: &[u8]) -> Result<Kept, String> {
     if !body.writable() {
         return Err("read_only".into());
     }
-    let d = files_dir(body, true)?;
-    if read_file_checked(&d, &sha, len).is_ok() {
-        return Ok(Kept { sha, len, hex: None });
+    let d = files_dir(body.dir(), true)?;
+    if read_file_checked(&d, &sha, len).is_err() {
+        write_file(&d, &sha, bytes)?;
     }
+    Ok(Kept { sha, len, hex: None })
+}
+
+/// Writes `bytes`, whose SHA-256 is `sha`, into the saga files folder `d` (synced, owner-only, whole or not at all).
+fn write_file(d: &Path, sha: &str, bytes: &[u8]) -> Result<(), String> {
     // `.<sha>.tmp-<pid>`: the catalog treats it as an unfinished write; `files_gc` removes leftovers.
     let tmp = d.join(format!(".{sha}.tmp-{}", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
@@ -279,14 +284,13 @@ pub fn keep(body: &Body, bytes: &[u8]) -> Result<Kept, String> {
         drop(f);
         #[cfg(windows)]
         crate::winacl::restrict_to_owner(&tmp)?;
-        std::fs::rename(&tmp, d.join(&sha))
+        std::fs::rename(&tmp, d.join(sha))
     })();
     if wrote.is_err() {
         let _ = std::fs::remove_file(&tmp);
         return Err("saga_files_io".into());
     }
-    sync_dir(&d)?;
-    Ok(Kept { sha, len, hex: None })
+    sync_dir(d)
 }
 
 /// The bytes of `k`, checked against its SHA-256 and length.
@@ -303,22 +307,22 @@ pub fn kept_bytes(body: &Body, k: &Kept) -> Result<Vec<u8>, String> {
             Ok(b)
         }
         None => {
-            let d = files_dir(body, false)?;
+            let d = files_dir(body.dir(), false)?;
             read_file_checked(&d, &k.sha, k.len)
         }
     }
 }
 
-/// Every saga file a current record names (`sha` of each file-kept [`Kept`] in the saga kinds).
-fn live_files(r: &Records) -> std::collections::BTreeSet<String> {
-    fn walk(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+/// Every saga file a current record names (`sha` and `len` of each file-kept [`Kept`] in the saga kinds).
+fn live_files(r: &Records) -> BTreeMap<String, u64> {
+    fn walk(v: &serde_json::Value, out: &mut BTreeMap<String, u64>) {
         match v {
             serde_json::Value::Object(m) => {
                 // A Kept without inline bytes names a file.
                 if let (Some(serde_json::Value::String(s)), Some(l), None) = (m.get("sha"), m.get("len"), m.get("hex"))
                 {
-                    if l.is_u64() && is_sha(s) {
-                        out.insert(s.clone());
+                    if let (Some(n), true) = (l.as_u64(), is_sha(s)) {
+                        out.insert(s.clone(), n);
                     }
                 }
                 m.values().for_each(|x| walk(x, out));
@@ -327,13 +331,44 @@ fn live_files(r: &Records) -> std::collections::BTreeSet<String> {
             _ => {}
         }
     }
-    let mut out = std::collections::BTreeSet::new();
+    let mut out = BTreeMap::new();
     for kind in SAGA_FILE_KINDS {
         for (_, v) in r.scan(kind, "", usize::MAX) {
             walk(&v, &mut out);
         }
     }
     out
+}
+
+/// True for the name of a saga file (64 hex) or of an unfinished write of one (`.<64 hex>.tmp-<digits>`).
+pub(crate) fn is_file_name(name: &str) -> bool {
+    is_sha(name)
+        || name
+            .strip_prefix('.')
+            .and_then(|r| r.split_once(".tmp-"))
+            .is_some_and(|(s, p)| is_sha(s) && !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// Copies the saga files the records `r` name from the body folder `from` into the new body folder `to`
+/// (NXDB-87, `body_fork.rs`). Returns (copied, missing): a file that is gone or does not match its record is counted
+/// and left out, so what needs it answers `saga_file_missing` in the copy.
+///
+/// # Errors
+/// `saga_files_refused` (a link or a file at the folder's name), `saga_files_io` (a write that failed).
+pub(crate) fn copy_files(r: &Records, from: &Path, to: &Path) -> Result<(u64, u64), String> {
+    let (mut copied, mut missing) = (0, 0);
+    let src = files_dir(from, false)?;
+    for (sha, len) in live_files(r) {
+        // SECURITY: only bytes that hash to the record's SHA-256 are written (NIST SI-7).
+        match read_file_checked(&src, &sha, len) {
+            Ok(b) => {
+                write_file(&files_dir(to, true)?, &sha, &b)?;
+                copied += 1;
+            }
+            Err(_) => missing += 1,
+        }
+    }
+    Ok((copied, missing))
 }
 
 /// Removes saga files no current record names (left by a refused or crashed write, or by steps whose copies are
@@ -349,7 +384,7 @@ pub fn files_gc(body: &Body) -> Result<usize, String> {
     if !body.writable() {
         return Err("read_only".into());
     }
-    let d = files_dir(body, false)?;
+    let d = files_dir(body.dir(), false)?;
     if std::fs::symlink_metadata(&d).is_err() {
         return Ok(0);
     }
@@ -360,12 +395,7 @@ pub fn files_gc(body: &Body) -> Result<usize, String> {
         .flatten()
     {
         let name = e.file_name().to_string_lossy().into_owned();
-        let tmp = name
-            .strip_prefix('.')
-            .and_then(|r| r.split_once(".tmp-"))
-            .is_some_and(|(s, p)| is_sha(s) && !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()));
-        let orphan = is_sha(&name) && !live.contains(&name);
-        if (tmp || orphan) && e.file_type().is_ok_and(|t| t.is_file()) {
+        if is_file_name(&name) && !live.contains_key(&name) && e.file_type().is_ok_and(|t| t.is_file()) {
             std::fs::remove_file(e.path()).map_err(|_| "saga_files_io".to_string())?;
             n += 1;
         }
