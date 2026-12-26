@@ -721,17 +721,145 @@ fn model_vote(
         Some((_, t)) if *t >= v.signed_at => return Err("stale_vote"),
         Some(_) => {}
         None => {
-            let versions: BTreeSet<&str> = votes.keys().map(|k| k.1.as_str()).collect();
-            if votes.len() >= sv::MAX_VOTES_PACK
-                || total >= sv::MAX_VOTES_TOTAL
-                || (versions.len() >= sv::MAX_VERSIONS && !versions.contains(v.app_version.as_str()))
-            {
+            let own: Vec<(i64, String)> = votes
+                .iter()
+                .filter(|((voter, _), _)| *voter == v.voter)
+                .map(|((_, version), (_, t))| (*t, version.clone()))
+                .collect();
+            if own.len() == sv::MAX_VERSIONS {
+                // One more version than a voter may hold: its own oldest vote goes, for a newer one only.
+                let (oldest, version) = own.into_iter().min().unwrap();
+                if v.signed_at <= oldest {
+                    return Err("stale_vote");
+                }
+                votes.remove(&(v.voter.clone(), version));
+            } else if votes.len() >= sv::MAX_VOTES_PACK || total >= sv::MAX_VOTES_TOTAL {
                 return Err("limit_reached");
             }
         }
     }
     votes.insert(at, (v.ok > v.fail, v.signed_at));
     Ok(())
+}
+
+/// A sort key for app versions, written from the documented rule of `serve_votes::cmp_versions` without looking at
+/// its code: before every step the two labels are told apart by how they go on (0 = a pre-release tag `-` plus a
+/// letter, 1 = the label ends here, 2 = anything else), so a pre-release is older than its release and a label is
+/// older than any longer one that starts with it. Then a run of digits compares by its length without leading zeros
+/// and by its digits, and anything else by its first byte. Every digit run carries the same stand-in byte `b'5'`,
+/// which answers like the real digit against any other byte, because no other byte lies between `0` and `9`. Labels
+/// that are equal by all of this ("1.0" and "1.00") are decided by the label itself.
+fn version_key(label: &str) -> (Vec<(u8, usize, String)>, String) {
+    let mut parts: Vec<(u8, usize, String)> = Vec::new();
+    let mut rest = label.as_bytes();
+    loop {
+        parts.push((
+            match rest {
+                [] => 1,
+                [b'-', c, ..] if c.is_ascii_alphabetic() => 0,
+                _ => 2,
+            },
+            0,
+            String::new(),
+        ));
+        let Some(&first) = rest.first() else { break };
+        if first.is_ascii_digit() {
+            let end = rest.iter().position(|c| !c.is_ascii_digit()).unwrap_or(rest.len());
+            let (run, tail) = rest.split_at(end);
+            let n = &run[run.iter().take_while(|c| **c == b'0').count()..];
+            parts.push((b'5', n.len(), String::from_utf8_lossy(n).into_owned()));
+            rest = tail;
+        } else {
+            parts.push((first, 0, String::new()));
+            rest = &rest[1..];
+        }
+    }
+    (parts, label.to_string())
+}
+
+/// What a tally and a warning must say about the votes of one pack, computed voter by voter in whole numbers.
+struct ModelCount {
+    /// Version, to (worked, failed, weight in parts of one voice).
+    versions: BTreeMap<String, (usize, usize, u128)>,
+    reporters: usize,
+    score: f64,
+}
+
+/// Counts `votes`. One voter is one voice, split evenly over the versions it holds votes on.
+fn model_count(votes: &BTreeMap<(String, String), (bool, i64)>) -> ModelCount {
+    // A voice in parts that every count of 1 to 32 versions divides.
+    let voice = (1..=sv::MAX_VERSIONS as u128).fold(1u128, |l, n| {
+        let (mut a, mut b) = (l, n);
+        while b > 0 {
+            (a, b) = (b, a % b);
+        }
+        l / a * n
+    });
+    let mut versions: BTreeMap<String, (usize, usize, u128)> = BTreeMap::new();
+    let (mut voices, mut reporters) = (0.0f64, 0);
+    let voters: BTreeSet<&String> = votes.keys().map(|k| &k.0).collect();
+    for voter in voters {
+        let own: Vec<(&String, bool)> = votes
+            .iter()
+            .filter(|((k, _), _)| k == voter)
+            .map(|((_, version), (good, _))| (version, *good))
+            .collect();
+        for (version, good) in &own {
+            let e = versions.entry((*version).clone()).or_default();
+            e.0 += usize::from(*good);
+            e.1 += usize::from(!*good);
+            e.2 += voice / own.len() as u128;
+        }
+        voices += own.iter().filter(|x| x.1).count() as f64 / own.len() as f64;
+        reporters += 1;
+    }
+    // The Wilson lower bound at 95 % over the voters.
+    let score = if reporters == 0 {
+        0.0
+    } else {
+        let (n, z) = (reporters as f64, 1.96f64);
+        let p = voices / n;
+        ((p + z * z / (2.0 * n) - z * (p * (1.0 - p) / n + z * z / (4.0 * n * n)).sqrt()) / (1.0 + z * z / n)).max(0.0)
+    };
+    ModelCount {
+        versions,
+        reporters,
+        score,
+    }
+}
+
+/// At most 32 of `versions`: the ones with the most weight, the newer of two with the same; oldest first.
+fn model_listed(versions: Vec<(&String, u128)>) -> Vec<String> {
+    let mut l: Vec<_> = versions.into_iter().map(|(v, w)| (w, version_key(v))).collect();
+    l.sort();
+    let mut l: Vec<_> = l.into_iter().rev().take(sv::MAX_VERSIONS).map(|x| x.1).collect();
+    l.sort();
+    l.into_iter().map(|k| k.1).collect()
+}
+
+/// The warnings for a vote book at `k`: per pack the newest version that at least `k` voters reported on, at least
+/// half of them failing, while the pack worked for somebody on another version.
+fn model_warnings(book: &ModelVotes, k: usize) -> Vec<(String, String, usize, f64, Vec<String>)> {
+    let mut out = Vec::new();
+    for (id, votes) in book {
+        let versions = model_count(votes).versions;
+        let worked = |besides: &str| -> Vec<(&String, u128)> {
+            versions
+                .iter()
+                .filter(|(v, c)| v.as_str() != besides && c.0 > 0)
+                .map(|(v, c)| (v, c.2))
+                .collect()
+        };
+        let newest = versions
+            .iter()
+            .filter(|(v, c)| c.0 + c.1 >= k && c.1 >= c.0 && !worked(v).is_empty())
+            .max_by_key(|(v, _)| version_key(v));
+        if let Some((v, c)) = newest {
+            let share = c.1 as f64 / (c.0 + c.1) as f64;
+            out.push((id.clone(), v.clone(), c.0 + c.1, share, model_listed(worked(v))));
+        }
+    }
+    out
 }
 
 #[test]
@@ -747,11 +875,13 @@ fn fuzz_votes_match_an_independent_model() {
     let unknown_id = hex(&leaf("no-such-pack", 0));
     let voters: Vec<Ed25519KeyPair> = [1u8, 2, 11, 12, 13, 14, 15, 16].iter().map(|s| key(*s)).collect();
     let voter_keys: Vec<String> = voters.iter().map(public).collect();
-    // More valid versions than one pack may hold (32), plus some that are not versions.
+    // Versions, plus some labels that are none.
     let mut versions: Vec<String> = (0..36).map(|i| format!("1.{i}")).collect();
+    versions.extend(["1.00", "10.0", "9.4", "v2", "2.0-beta"].map(String::from));
     versions.extend(["", "-1", "1 0", "v/1", &"9".repeat(41)].map(String::from));
     let mut book = ModelVotes::new();
     let (mut accepted, mut by_code): (usize, BTreeMap<&str, usize>) = (0, BTreeMap::new());
+    let (mut warned, mut gave_way, mut unlisted) = (0, 0, 0);
     let mut clock = T - 3_600_000;
     run("votes", iters(1500), |r| {
         let id = r.pick(&ids).clone();
@@ -766,9 +896,13 @@ fn fuzz_votes_match_an_independent_model() {
         } else {
             id.clone()
         };
-        // Half of the votes are about three versions, so that versions gather several voters (warnings need 3).
-        let version = if r.chance(50) {
-            format!("2.{}", r.below(3))
+        // SECURITY: two of the voters are loud: they name more made-up versions than one voter may hold (32).
+        let loud = r.chance(25);
+        // Half of the other votes are about three versions, so that versions gather several voters (warnings need 3).
+        let version = if loud {
+            format!("7.{}", r.below(70))
+        } else if r.chance(50) {
+            format!("2.{}", 8 + r.below(3))
         } else {
             r.pick(&versions).clone()
         };
@@ -785,11 +919,12 @@ fn fuzz_votes_match_an_independent_model() {
             0 => T - 31 * 24 * 3600 * 1000,
             1 => T + 6 * 60 * 1000,
             2 => T - 29 * 24 * 3600 * 1000,
-            // An old vote sent again later.
-            3 | 4 => clock - 1000,
+            // An old vote sent again later: seconds old, or older than everything this voter still has.
+            3 => clock - 1000,
+            4 => T - 3_600_000 - 1000,
             _ => clock,
         };
-        let voter = r.pick(&voters);
+        let voter = if loud { &voters[2 + r.below(2)] } else { r.pick(&voters) };
         let mut vote = serde_json::to_value(sv::sign(voter, &pack, &version, ok, fail, signed_at)).unwrap();
         let bytes = match r.below(10) {
             0 => {
@@ -799,6 +934,9 @@ fn fuzz_votes_match_an_independent_model() {
             1 => mutate(r, vote.to_string().as_bytes()),
             _ => vote.to_string().into_bytes(),
         };
+        let held = book.get(&post_to).map_or(0, BTreeMap::len);
+        let known = |b: &ModelVotes| b.get(&post_to).map(|v| v.keys().cloned().collect::<BTreeSet<_>>());
+        let before = known(&book);
         let expected = model_vote(&mut book, &publishers, &post_to, &bytes);
         let got = sv::record(&d, &post_to, &bytes, T);
         assert_eq!(
@@ -810,31 +948,53 @@ fn fuzz_votes_match_an_independent_model() {
         *by_code.entry(expected.err().unwrap_or("ok")).or_default() += 1;
         if let Ok(tally) = got {
             accepted += 1;
-            // The tally is the model's: one vote per (voter, version), the newest.
-            let mut per: BTreeMap<String, (usize, usize)> = BTreeMap::new();
-            for ((_, ver), (good, _)) in &book[&post_to] {
-                let e = per.entry(ver.clone()).or_default();
-                if *good {
-                    e.0 += 1;
-                } else {
-                    e.1 += 1;
-                }
-            }
-            let want: Vec<(String, usize, usize)> = per.into_iter().map(|(v, (o, f))| (v, o, f)).collect();
-            let (o, f) = want.iter().fold((0, 0), |a, v| (a.0 + v.1, a.1 + v.2));
-            let mut by_text = tally.versions.clone();
-            by_text.sort();
-            assert_eq!((tally.ok_votes, tally.fail_votes, by_text), (o, f, want));
-            // The oldest version comes first: 1.9 before 1.10. Versions that are not plain numbers have no order here.
+            // A vote that replaced another version's: the count stays, and one of this voter's own votes is gone.
+            gave_way += usize::from(book[&post_to].len() == held && known(&book) != before);
+            // The tally is the model's: one vote per (voter, version), the newest, and one voice per voter.
+            let m = model_count(&book[&post_to]);
+            let listed = model_listed(m.versions.iter().map(|(v, c)| (v, c.2)).collect());
+            let want: Vec<(String, usize, usize)> = listed
+                .into_iter()
+                .map(|v| (v.clone(), m.versions[&v].0, m.versions[&v].1))
+                .collect();
+            let (o, f) = m.versions.values().fold((0, 0), |a, c| (a.0 + c.0, a.1 + c.1));
+            assert_eq!((tally.ok_votes, tally.fail_votes, tally.reporters), (o, f, m.reporters));
+            assert_eq!(tally.versions, want);
+            assert_eq!(tally.more_versions, m.versions.len() - want.len());
+            assert!(tally.versions.len() <= sv::MAX_VERSIONS && m.reporters <= voters.len());
+            unlisted += usize::from(tally.more_versions > 0);
+            // Rounded to three places: a sum that lands on the edge may round either way.
+            assert!(
+                (tally.score - m.score).abs() <= 0.000_501,
+                "score {} instead of {}",
+                tally.score,
+                m.score
+            );
+            // Also as `main` checked it before this merge: the labels that are plain numbers come in rising
+            // order, whatever else is listed between them.
             let plain = |v: &str| -> Option<Vec<u64>> {
                 let digits = |p: &&str| p.bytes().all(|b| b.is_ascii_digit());
                 v.split('.').map(|p| Some(p).filter(digits)?.parse().ok()).collect()
             };
             let numbers: Vec<Vec<u64>> = tally.versions.iter().filter_map(|v| plain(&v.0)).collect();
             assert!(numbers.is_sorted(), "{:?}", tally.versions);
-            assert_eq!(tally.score, sv::wilson(o, o + f));
-            assert!(tally.versions.len() <= sv::MAX_VERSIONS);
             assert_eq!(sv::tally(&d, &post_to), Ok(tally));
+            // The warnings are the model's too, at the smallest k and at one that few versions reach.
+            let sizes: &[usize] = if r.chance(25) { &[3, 5] } else { &[] };
+            for k in sizes.iter().copied() {
+                let got: Vec<_> = sv::warnings(&d, None, k)
+                    .unwrap()
+                    .into_iter()
+                    .map(|w| (w.pack, w.app_version, w.reporters, w.fail_share, w.worked_on))
+                    .collect();
+                let want = model_warnings(&book, k);
+                assert_eq!(got.len(), want.len());
+                for (g, w) in got.iter().zip(&want) {
+                    assert_eq!((&g.0, &g.1, g.2, &g.4), (&w.0, &w.1, w.2, &w.4));
+                    assert!((g.3 - w.3).abs() <= 0.000_501, "share {} instead of {}", g.3, w.3);
+                }
+                warned += got.len();
+            }
         }
     });
     // SECURITY: answers hold counts, never who voted (CWE-359), and no warning below 3 reporters (k-anonymity).
@@ -852,16 +1012,21 @@ fn fuzz_votes_match_an_independent_model() {
         assert!(ids.contains(&w.pack));
     }
     // The harness reached every answer of the route.
-    for code in ["ok", "bad_vote", "not_found", "own_pack", "stale_vote", "limit_reached"] {
+    for code in ["ok", "bad_vote", "not_found", "own_pack", "stale_vote"] {
         reach(
             1500,
             by_code.get(code).copied().unwrap_or(0) > 0,
             &format!("no vote answered {code}: {by_code:?}"),
         );
     }
+    reach(
+        1500,
+        warned > 20 && gave_way > 20 && unlisted > 20,
+        &format!("{warned} warnings, {gave_way} votes gave way, {unlisted} tallies with unlisted versions"),
+    );
     eprintln!(
-        "vote fuzz: {accepted} accepted, {} warnings, answers {by_code:?}",
-        warnings.len()
+        "vote fuzz: {accepted} accepted ({gave_way} in place of the voter's oldest), {warned} warnings compared, \
+         {unlisted} tallies with more versions than they list, answers {by_code:?}"
     );
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -2040,6 +2205,7 @@ fn fuzz_skill_exports_are_stored_as_written_and_run_to_an_end() {
     let mut kept: BTreeMap<String, (bool, u64, u64)> = BTreeMap::new();
     let mut answers: BTreeMap<String, usize> = BTreeMap::new();
     let (mut case, mut done, mut diverged, mut aborted, mut matched, mut typed) = (0usize, 0, 0, 0, 0, 0);
+    let mut resumed = 0;
     run("skill-exports", iters(600), |r| {
         case += 1;
         let v = match r.below(10) {
@@ -2162,6 +2328,24 @@ fn fuzz_skill_exports_are_stored_as_written_and_run_to_an_end() {
         // SECURITY: bounded (CWE-835): a run has exactly the skill's steps; one pass more would be a bug.
         for i in 0..s.steps.len() {
             let want = &s.steps[i];
+            if r.chance(15) {
+                // The agent starts over in the middle of the run (NXDB-70) and gets the same step again, unless the
+                // step cannot be undone.
+                match b.skill_resume(&step.run, &want.expect_from, args.clone()).unwrap() {
+                    bs::RunStatus::Next(again) => {
+                        assert_eq!(again.maybe_done, want.expect_from == want.expect_to);
+                        step = bs::NextStep {
+                            maybe_done: false,
+                            ..again
+                        };
+                    }
+                    bs::RunStatus::AskPerson(ask) => {
+                        assert!(bp::target_irreversible(&want.action.target) && ask.index == i && ask.text.is_none());
+                    }
+                    other => panic!("{other:?}"),
+                }
+                resumed += 1;
+            }
             assert_eq!(
                 (step.index, step.of, &step.expect, &step.action),
                 (i, s.steps.len(), &want.expect_to, &want.action)
@@ -2204,7 +2388,14 @@ fn fuzz_skill_exports_are_stored_as_written_and_run_to_an_end() {
             } else {
                 want.expect_to.clone()
             };
-            match b.skill_observe(&step.run, &seen).unwrap() {
+            // Both ways of reporting it give the same answer.
+            let answer = if seen != want.expect_from && r.chance(20) {
+                b.skill_resume(&step.run, &seen, args.clone())
+            } else {
+                b.skill_observe(&step.run, &seen)
+            };
+            match answer.unwrap() {
+                bs::RunStatus::AskPerson(ask) => panic!("{ask:?}"),
                 bs::RunStatus::Next(next) => {
                     assert!(seen == want.expect_to && i + 1 < s.steps.len() && next.run == step.run);
                     step = next;
@@ -2235,6 +2426,7 @@ fn fuzz_skill_exports_are_stored_as_written_and_run_to_an_end() {
         let ok = ended.expect("the run ended within the skill's own steps");
         // The run is over and was counted once.
         assert_eq!(b.skill_observe(&step.run, &s.goal_state).unwrap_err(), "unknown_run");
+        assert_eq!(b.skill_unfinished().unwrap(), []);
         let after = b.skills().unwrap().get(&name).unwrap();
         assert_eq!((after.ok, after.fail), (u64::from(ok), u64::from(!ok)));
         if r.chance(85) {
@@ -2285,14 +2477,14 @@ fn fuzz_skill_exports_are_stored_as_written_and_run_to_an_end() {
         );
     }
     let counts = format!(
-        "answers {answers:?}; runs: {done} done, {diverged} diverged, {aborted} aborted, {matched} missing controls \
-         matched, {typed} typed steps; {} skills kept, {} files scanned for typed text",
+        "answers {answers:?}; runs: {done} done, {diverged} diverged, {aborted} aborted, {resumed} resumed, {matched} \
+         missing controls matched, {typed} typed steps; {} skills kept, {} files scanned for typed text",
         kept.len(),
         files.len()
     );
     reach(
         600,
-        done > 100 && diverged > 5 && aborted > 0 && matched > 3 && typed > 40 && files.len() > 2,
+        done > 100 && diverged > 5 && aborted > 0 && resumed > 20 && matched > 3 && typed > 40 && files.len() > 2,
         &counts,
     );
     eprintln!("skill export fuzz: {counts}");
@@ -3632,4 +3824,196 @@ fn a_route_known_only_from_a_peer_is_not_this_machines_proof() {
     assert!(out.segments["skills"].contains("save-as") && !out.segments["atlas"].contains("\"edges\":[]"));
     b.close().unwrap();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The bare-list form of a record: the values of the object `text` in the order of the text, which is the order in
+/// which serde reads a struct from a list.
+fn bare_list(text: &str) -> Value {
+    struct Values;
+    impl<'de> serde::de::Visitor<'de> for Values {
+        type Value = Vec<Value>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an object")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut a: A) -> Result<Vec<Value>, A::Error> {
+            let mut v = Vec::new();
+            while let Some((_, x)) = a.next_entry::<String, Value>()? {
+                v.push(x);
+            }
+            Ok(v)
+        }
+    }
+    let mut d = serde_json::Deserializer::from_str(text);
+    Value::Array(serde::Deserializer::deserialize_map(&mut d, Values).unwrap())
+}
+
+/// NXDB-100 (CWE-436): a record counts only with its field names. serde also reads a struct from a bare list in field
+/// order, which the Go and JavaScript readers refuse, so one signed record could count here and not there. Each list
+/// form below is signed over its own text and is one that serde_json takes; every reader has to refuse it.
+#[test]
+fn a_record_written_as_a_bare_list_is_refused_by_every_reader() {
+    fn takes<T: serde::de::DeserializeOwned>(v: &Value) {
+        assert!(
+            serde_json::from_value::<T>(v.clone()).is_ok(),
+            "the test's premise: {v}"
+        );
+    }
+    let d = tmp("bare-lists");
+    let book = se::Embodied::open(&d).unwrap();
+    let (master, k) = (key(9), key(71));
+    let (master_pk, pk) = (public(&master), public(&k));
+    let post = |v: &Value| v.to_string().into_bytes();
+
+    // Adverts: the signed text, and the envelope.
+    let advert = |v: &Value| {
+        let text = v.to_string();
+        let sig = sign_hex(&k, format!("{}{text}", bd::PREFIX).as_bytes());
+        json!({"advert": text, "sig": sig})
+    };
+    let good: Value = serde_json::from_slice(&minute_advert(&k, T)).unwrap();
+    let typed: bd::Advert = serde_json::from_str(good["advert"].as_str().unwrap()).unwrap();
+    let list = bare_list(&serde_json::to_string(&typed).unwrap());
+    takes::<bd::Advert>(&list);
+    let envelope = json!([good["advert"], good["sig"]]);
+    takes::<bd::SignedAdvert>(&envelope);
+    for bad in [advert(&list), envelope] {
+        let got = book.advertise(&d, Some(&master_pk), &post(&bad), T);
+        assert_eq!(got, (400, json!({"error": "bad_advert"})));
+    }
+    assert_eq!(book.advertise(&d, Some(&master_pk), &post(&good), T).0, 200);
+
+    // Reputation events: the event, and each struct inside a witness's verdict.
+    let task = "ht_00000000000000aa";
+    let outcome = json!({"op": "outcome", "node": pk, "task": task, "receipt": "a".repeat(64), "at_ms": T});
+    let list = json!(["outcome", pk, task, "a".repeat(64), T]);
+    takes::<se::Event>(&list);
+    assert_eq!(
+        book.event(&d, None, &post(&list), T),
+        (400, json!({"error": "bad_event"}))
+    );
+    assert_eq!(book.event(&d, None, &post(&outcome), T).0, 200);
+    let criterion = json!({"kind": "page_contains", "url": "https://example.org/", "value": "ok"});
+    let statement = json!({"task": task, "receipt": "a".repeat(64), "criterion": criterion, "verdict": "confirmed"});
+    let verdict = json!({"statement": statement, "node_key": pk, "sig": "b".repeat(128)});
+    let mut in_statement = verdict.clone();
+    in_statement["statement"] = json!([task, "a".repeat(64), criterion, "confirmed"]);
+    let mut in_criterion = verdict.clone();
+    in_criterion["statement"]["criterion"] = json!(["page_contains", "https://example.org/", "ok"]);
+    let witness = |v: &Value| json!({"op": "witness", "node": pk, "verdict": v});
+    for bad in [json!([statement, pk, "b".repeat(128)]), in_statement, in_criterion] {
+        takes::<se::Event>(&witness(&bad));
+        assert_eq!(
+            book.event(&d, None, &post(&witness(&bad)), T),
+            (400, json!({"error": "bad_event"})),
+            "{bad}"
+        );
+    }
+    let (_, got) = book.event(&d, None, &post(&witness(&verdict)), T);
+    assert_ne!(got, json!({"error": "bad_event"}), "the named form is read");
+
+    // Gap reports: the envelope (the report itself is read as a map everywhere).
+    let report = json!({"kind": "cannot_do", "app": "ed", "app_version": "1.0", "intent": "print"});
+    let gap = nxdb::serve_gaps::sign(&k, &report, T).unwrap();
+    let list = bare_list(&serde_json::to_string(&gap).unwrap());
+    takes::<nxdb::serve_gaps::SignedGap>(&list);
+    assert_eq!(
+        book.report_gap(&d, None, &post(&list), 5, T),
+        (400, json!({"error": "bad_gap"}))
+    );
+    assert_eq!(book.report_gap(&d, None, &post(&json!(gap)), 5, T).0, 200);
+
+    // Tree heads and revocation lists.
+    let head = signed_head(&master, 1, &[7; 32], T as u64);
+    let list = json!([bare_list(&serde_json::to_string(&head).unwrap()), []]);
+    takes::<sw::HeadPost>(&list);
+    let in_head = json!({"head": bare_list(&serde_json::to_string(&head).unwrap()), "consistency": []});
+    takes::<sw::HeadPost>(&in_head);
+    let mut in_sth = head_post(&head, &[]);
+    in_sth["head"]["sth"] = bare_list(&serde_json::to_string(&head.sth).unwrap());
+    takes::<sw::HeadPost>(&in_sth);
+    for bad in [list, in_head, in_sth] {
+        assert_eq!(sw::post_head(&d, &post(&bad), &master_pk).unwrap_err(), "bad_head");
+    }
+    assert!(sw::post_head(&d, &post(&head_post(&head, &[])), &master_pk).is_ok());
+    let revoked = |text: String| {
+        let sig = sign_hex(&master, format!("{}{text}", sw::REVOCATIONS_PREFIX).as_bytes());
+        json!({"list": text, "sig": sig})
+    };
+    let named = revoked(json!({"issued_at": T, "keys": [], "scopes": [], "v": 1}).to_string());
+    for bad in [
+        revoked(json!([T, [], [], 1]).to_string()),
+        json!([named["list"], named["sig"]]),
+    ] {
+        let got = sw::post_revocations(&d, &post(&bad), &master_pk, T);
+        assert_eq!(got.unwrap_err(), "bad_list");
+    }
+    assert!(sw::post_revocations(&d, &post(&named), &master_pk, T).is_ok());
+
+    // Packs: the pack, a skill, its body, a step and an action. Before the fix the check for steps that cannot be
+    // undone did not look into the last four, so the commons stored such a pack.
+    let apps = json!(["ed"]);
+    let skills_pack = |rows: Value| {
+        let segments = BTreeMap::from([("skills".to_string(), json!({ "skills": rows }).to_string())]);
+        sign_pack(&k, &head_of(bp::FORMAT_V1, T, &apps, &json!([]), &segments), segments)
+    };
+    let (row, _) = commons_skill("ed", "save-as", &["button:File".to_string()]);
+    let (sends, _) = commons_skill("ed", "mail", &["button:Send".to_string()]);
+    let named = skills_pack(json!([row]));
+    let whole = bare_list(&serde_json::to_string(&named).unwrap());
+    let mut in_body = sends.clone();
+    in_body["skill"] = json!(["ed", "mail", sends["skill"]["steps"]]);
+    let mut in_step = sends.clone();
+    in_step["skill"]["steps"][0] = json!([sends["skill"]["steps"][0]["action"], "s0", "s1", null]);
+    let mut in_action = sends.clone();
+    in_action["skill"]["steps"][0]["action"] = json!(["click", "button:Send"]);
+    let lists = [json!([sends["skill"], "0".repeat(64)]), in_body, in_step, in_action];
+    let publish = |b: &[u8]| serve_packs::publish(&d, b, OFF).map(|x| x.0.sha256);
+    assert_eq!(publish(&post(&whole)), Err("bad_pack"));
+    for bad in lists {
+        let p = skills_pack(json!([bad]));
+        assert_eq!(publish(&post(&json!(p))), Err("bad_pack"), "{bad}");
+        assert!(bp::irreversible_skills(&p.segments["skills"]).is_err());
+    }
+    assert_eq!(
+        publish(&post(&json!(skills_pack(json!([sends]))))),
+        Err("irreversible_step")
+    );
+    let id = publish(&post(&json!(named))).unwrap();
+    let recipe = commons_recipe("renew-card", &[("Open the form", &[], false)]).0;
+    let recipes = |r: Value| v2_pack(&k, &[("recipes", json!({ "recipes": r }))]);
+    let mut in_step = recipe.clone();
+    in_step["steps"][0] = json!(["Open the form", [], false]);
+    assert_eq!(publish(&recipes(json!([in_step]))), Err("bad_pack"));
+    assert!(publish(&recipes(json!([recipe]))).is_ok());
+
+    // Votes.
+    let v = sv::sign(&key(72), &id, "1.0", 1, 0, T);
+    let list = bare_list(&serde_json::to_string(&v).unwrap());
+    takes::<sv::Vote>(&list);
+    assert_eq!(sv::record(&d, &id, &post(&list), T).unwrap_err(), "bad_vote");
+    assert!(sv::record(&d, &id, &post(&json!(v)), T).is_ok());
+
+    // A reader's import: the atlas segment.
+    let mut b = Body::create(&d.join("body")).unwrap();
+    learn(&mut b, "ed", 1);
+    let opt = bp::ExportOptions {
+        atlas: true,
+        skills: false,
+        include_labels: false,
+        created_at: Some(T),
+    };
+    let p = bp::export(&b, &["ed".to_string()], opt, &k, None).unwrap();
+    b.close().unwrap();
+    let mut atlas: Value = serde_json::from_str(&p.segments["atlas"]).unwrap();
+    let state: nxdb::body_atlas::PeerState = serde_json::from_value(atlas["states"][0].clone()).unwrap();
+    atlas["states"][0] = bare_list(&serde_json::to_string(&state).unwrap());
+    takes::<nxdb::body_atlas::PeerSegment>(&atlas);
+    let segments = BTreeMap::from([("atlas".to_string(), atlas.to_string())]);
+    let bad = sign_pack(&k, &head_of(bp::FORMAT_V1, T, &apps, &json!([]), &segments), segments);
+    let mut reader = Body::create(&d.join("reader")).unwrap();
+    let take = |r: &mut Body, p: &Pack| bp::import(r, p, std::slice::from_ref(&pk), None, None, OFF).map(|_| ());
+    assert_eq!(take(&mut reader, &bad), Err("bad_pack".into()));
+    assert_eq!(take(&mut reader, &p), Ok(()));
+    drop((reader, book));
+    let _ = std::fs::remove_dir_all(&d);
 }

@@ -860,25 +860,19 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
     }
 }
 
-/// Takes one signed write (`what`: vote, advert) from the token's hourly budget; false when it is used up.
-fn hourly_budget(sh: &Shared, what: &str, policy: &TokenPolicy, now: u64) -> bool {
-    budget(sh, what, policy, now, VOTES_PER_HOUR, 3_600_000)
-}
-
-/// Takes one write of the kind `what` from the token's budget of `most` in `window_ms`; false when it is used up. Kept in
-/// memory: a restart of the server starts it again.
+/// Takes one signed write (`what`: vote, advert, gap) from the token's hourly budget; false when it is used up.
 ///
 /// SECURITY: per token and kind (CWE-770), keyed by the token's digest (CWE-316).
-fn budget(sh: &Shared, what: &str, policy: &TokenPolicy, now: u64, most: usize, window_ms: u64) -> bool {
+fn hourly_budget(sh: &Shared, what: &str, policy: &TokenPolicy, now: u64) -> bool {
     let mut st = sh.state.lock().unwrap_or_else(|e| e.into_inner());
     let q = st
         .vote_windows
         .entry(format!("{what}:{}", hex(&Sha256::digest(policy.token.as_bytes()))))
         .or_default();
-    while q.front().is_some_and(|&t| t + window_ms < now) {
+    while q.front().is_some_and(|&t| t + 3_600_000 < now) {
         q.pop_front();
     }
-    if q.len() >= most {
+    if q.len() >= VOTES_PER_HOUR {
         return false;
     }
     q.push_back(now);
@@ -899,7 +893,7 @@ fn embodied_path(p: &str) -> bool {
     p == "/v1/bodies" || p == "/v1/reputation" || p.starts_with("/v1/reputation/") || p == "/v1/embodied/gaps"
 }
 
-/// NXDB-58.W2 / W13: the body directory and the reputation book (serve_embodied.rs).
+/// NXDB-58.W2 / W13, NXDB-68: the body directory, the reputation book and the gap board (serve_embodied.rs).
 fn embodied_route(req: &Req, sh: &Shared, e: &crate::serve_embodied::Embodied, policy: &TokenPolicy) -> Resp {
     let cfg = &sh.cfg;
     let now = now_ms();
@@ -933,26 +927,13 @@ fn embodied_route(req: &Req, sh: &Shared, e: &crate::serve_embodied::Embodied, p
         ("GET", p) if p.starts_with("/v1/reputation/") => e.reputation(&p["/v1/reputation/".len()..]),
         ("GET", "/v1/embodied/gaps") => {
             let p = |k: &str| parse_query_param(&req.query, k).filter(|v| !v.is_empty());
-            e.list_gaps(p("kind"), p("app"), min_publishers(cfg), now as i64)
+            e.gaps(p("kind"), p("app"), min_publishers(cfg), now as i64)
         }
         ("POST", "/v1/embodied/gaps") => {
-            use crate::serve_gaps as gaps;
-            if req.body.len() > gaps::MAX_REPORT_BYTES {
-                return Resp::err(413, "body too large");
-            }
-            let report = match gaps::Report::parse(&req.body) {
-                Ok(r) => r,
-                Err(c) => return Resp::err(400, &c),
-            };
-            // SECURITY (CWE-770): counted for each token, like the gateway's 200 in a day.
-            if !budget(sh, "gap", policy, now, gaps::REPORTS_PER_DAY, 86_400_000) {
+            if !hourly_budget(sh, "gap", policy, now) {
                 return Resp::err(429, "gap report budget exceeded");
             }
-            // SECURITY (CWE-345): the reporter is the token that this server has checked, never something that the request
-            // says. The short digest names it in the board's file without holding the token (CWE-316, CWE-522); it is made for
-            // this use only, so it equals no digest elsewhere.
-            let who = Sha256::digest(format!("nxdb-gap-reporter-v1\n{}", policy.token).as_bytes());
-            e.report_gap(&hex(&who[..16]), &report, min_publishers(cfg), now as i64)
+            e.report_gap(&cfg.root, rk, &req.body, min_publishers(cfg), now as i64)
         }
         _ => return Resp::err(404, "not found"),
     };
@@ -1768,6 +1749,37 @@ impl NxdbClient {
         self.json("consensus", &format!("/v1/pack-consensus?kind={kind}{app}"), None)
     }
 
+    /// `POST /v1/embodied/gaps`: one gap report of this machine, signed with its key (NXDB-68). `report` is a body of
+    /// `body_gaps::reports`.
+    pub fn report_gap(
+        &self,
+        key: &ring::signature::Ed25519KeyPair,
+        report: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let s = crate::serve_gaps::sign(key, report, now_ms() as i64)?;
+        self.json(
+            "gap report",
+            "/v1/embodied/gaps",
+            Some(serde_json::to_vec(&s).map_err(|e| e.to_string())?),
+        )
+    }
+
+    /// `GET /v1/embodied/gaps[?kind=&app=]`: what agents cannot do yet and how accessible apps are, from k machines on
+    /// (NXDB-68).
+    pub fn gaps(&self, kind: Option<&str>, app: Option<&str>) -> Result<serde_json::Value, String> {
+        if kind.is_some_and(|k| k != "cannot_do" && k != "a11y")
+            || app.is_some_and(|a| !crate::serve_votes::valid_app(a))
+        {
+            return Err("bad_filter".into());
+        }
+        let target = format!(
+            "/v1/embodied/gaps?kind={}&app={}",
+            kind.unwrap_or(""),
+            app.unwrap_or("")
+        );
+        self.json("gaps", &target, None)
+    }
+
     /// `POST /v1/bodies`: this machine's signed advert or withdrawal (NXDB-58.W2).
     pub fn advertise(&self, s: &crate::body_directory::SignedAdvert) -> Result<serde_json::Value, String> {
         self.json(
@@ -1824,22 +1836,6 @@ impl NxdbClient {
             "/v1/reputation",
             Some(serde_json::to_vec(e).map_err(|e| e.to_string())?),
         )
-    }
-
-    /// `POST /v1/embodied/gaps`: one report as `nxdb body gap reports` prints it (NXDB-68).
-    pub fn report_gap(&self, report: &serde_json::Value) -> Result<serde_json::Value, String> {
-        self.json("gap", "/v1/embodied/gaps", Some(report.to_string().into_bytes()))
-    }
-
-    /// `GET /v1/embodied/gaps`: what enough computers cannot do yet, of one app or of all (NXDB-68). The counts are the
-    /// server's word.
-    pub fn gaps(&self, app: Option<&str>) -> Result<serde_json::Value, String> {
-        let app = match app {
-            Some(a) if crate::serve_votes::valid_app(a) => format!("?app={a}"),
-            Some(_) => return Err("bad_app".into()),
-            None => String::new(),
-        };
-        self.json("gaps", &format!("/v1/embodied/gaps{app}"), None)
     }
 
     /// `GET /v1/reputation/{node key}` (NXDB-58.W13).

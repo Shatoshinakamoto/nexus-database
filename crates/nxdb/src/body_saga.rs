@@ -56,8 +56,6 @@ pub const KIND_STEP: &str = "saga_step";
 pub const KIND_ROLLBACK: &str = "saga_rollback";
 /// Records kind of the counters (`seq`, `rollback`).
 pub const KIND_META: &str = "saga_meta";
-/// NXDB-70: Resumable skill run checkpoint kind (key `<session_id>`, never stores typed values).
-pub const KIND_RUN_CHECKPOINT: &str = "run_checkpoint";
 /// Record kinds whose values may name saga files: this module's steps and the file-journal steps of
 /// `body_saga_fs` (kind `saga_fs_step`), the rehearsal runs of `body_rehearsal` (kind `reh_run`, whose large
 /// diffs are kept files too), large device attributes of `body_world` (`world_state`), demo steps of `body_demo`
@@ -124,7 +122,7 @@ fn is_sha(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
-/// The saga files folder of `body`; created owner-only when `create` and missing.
+/// The saga files folder of the body in folder `body`; created owner-only when `create` and missing.
 ///
 /// # Errors
 /// `saga_files_refused` (a link or a file at the folder's name), `saga_files_io`.
@@ -132,13 +130,8 @@ fn is_sha(s: &str) -> bool {
 /// # Security
 /// The folder is a fixed name inside the body folder, never a model path (CWE-22); a link there is refused
 /// (CWE-59); a new folder is 0700 / owner-only ACL (CWE-732).
-fn files_dir(body: &Body, create: bool) -> Result<PathBuf, String> {
-    files_dir_in(body.dir(), create)
-}
-
-/// [`files_dir`] for the body folder `body_dir`.
-fn files_dir_in(body_dir: &Path, create: bool) -> Result<PathBuf, String> {
-    let d = body_dir.join(FILES_DIR);
+fn files_dir(body: &Path, create: bool) -> Result<PathBuf, String> {
+    let d = body.join(FILES_DIR);
     match std::fs::symlink_metadata(&d) {
         Ok(m) if m.file_type().is_symlink() || !m.is_dir() => Err("saga_files_refused".into()),
         Ok(_) => Ok(d),
@@ -157,7 +150,7 @@ fn files_dir_in(body_dir: &Path, create: bool) -> Result<PathBuf, String> {
             b.create(&d).map_err(|_| "saga_files_io".to_string())?;
             #[cfg(windows)]
             crate::winacl::restrict_dir_to_owner(&d).map_err(|_| "saga_files_io".to_string())?;
-            sync_dir(body_dir)?;
+            sync_dir(body)?;
             Ok(d)
         }
     }
@@ -261,15 +254,15 @@ pub fn keep(body: &Body, bytes: &[u8]) -> Result<Kept, String> {
     if !body.writable() {
         return Err("read_only".into());
     }
-    write_file(&files_dir(body, true)?, &sha, bytes)?;
+    let d = files_dir(body.dir(), true)?;
+    if read_file_checked(&d, &sha, len).is_err() {
+        write_file(&d, &sha, bytes)?;
+    }
     Ok(Kept { sha, len, hex: None })
 }
 
-/// Writes `bytes` as `<d>/<sha>` (their SHA-256), unless a good copy is there already: see [`keep`].
+/// Writes `bytes`, whose SHA-256 is `sha`, into the saga files folder `d` (synced, owner-only, whole or not at all).
 fn write_file(d: &Path, sha: &str, bytes: &[u8]) -> Result<(), String> {
-    if read_file_checked(d, sha, bytes.len() as u64).is_ok() {
-        return Ok(());
-    }
     // `.<sha>.tmp-<pid>`: the catalog treats it as an unfinished write; `files_gc` removes leftovers.
     let tmp = d.join(format!(".{sha}.tmp-{}", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
@@ -312,13 +305,13 @@ pub fn kept_bytes(body: &Body, k: &Kept) -> Result<Vec<u8>, String> {
             Ok(b)
         }
         None => {
-            let d = files_dir(body, false)?;
+            let d = files_dir(body.dir(), false)?;
             read_file_checked(&d, &k.sha, k.len)
         }
     }
 }
 
-/// Every saga file a current record names (`sha` and length of each file-kept [`Kept`] in the saga kinds).
+/// Every saga file a current record names (`sha` and `len` of each file-kept [`Kept`] in the saga kinds).
 fn live_files(r: &Records) -> BTreeMap<String, u64> {
     fn walk(v: &serde_json::Value, out: &mut BTreeMap<String, u64>) {
         match v {
@@ -326,8 +319,8 @@ fn live_files(r: &Records) -> BTreeMap<String, u64> {
                 // A Kept without inline bytes names a file.
                 if let (Some(serde_json::Value::String(s)), Some(l), None) = (m.get("sha"), m.get("len"), m.get("hex"))
                 {
-                    if let Some(l) = l.as_u64().filter(|_| is_sha(s)) {
-                        out.insert(s.clone(), l);
+                    if let (Some(n), true) = (l.as_u64(), is_sha(s)) {
+                        out.insert(s.clone(), n);
                     }
                 }
                 m.values().for_each(|x| walk(x, out));
@@ -345,26 +338,32 @@ fn live_files(r: &Records) -> BTreeMap<String, u64> {
     out
 }
 
-/// Copies the kept files that the records of `from` name into the body folder `to` (NXDB-87, `Body::fork_at`). Returns
-/// how many were copied and how many `from` no longer has.
+/// True for the name of a saga file (64 hex) or of an unfinished write of one (`.<64 hex>.tmp-<digits>`).
+pub(crate) fn is_file_name(name: &str) -> bool {
+    is_sha(name)
+        || name
+            .strip_prefix('.')
+            .and_then(|r| r.split_once(".tmp-"))
+            .is_some_and(|(s, p)| is_sha(s) && !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// Copies the saga files the records `r` name from the body folder `from` into the new body folder `to`
+/// (NXDB-87, `body_fork.rs`). Returns (copied, missing): a file that is gone or does not match its record is counted
+/// and left out, so what needs it answers `saga_file_missing` in the copy.
 ///
 /// # Errors
-/// `damaged_saga_file`, `saga_files_refused`, `saga_files_io`.
-///
-/// # Security
-/// Each file is checked against its record's SHA-256 and length before it is copied (NIST SI-7), one at a time (at most
-/// [`MAX_FILE_BYTES`] in memory).
-pub(crate) fn copy_files(from: &Body, to: &Path) -> Result<(usize, usize), String> {
+/// `saga_files_refused` (a link or a file at the folder's name), `saga_files_io` (a write that failed).
+pub(crate) fn copy_files(r: &Records, from: &Path, to: &Path) -> Result<(u64, u64), String> {
     let (mut copied, mut missing) = (0, 0);
     let src = files_dir(from, false)?;
-    for (sha, len) in live_files(from.stores()?) {
+    for (sha, len) in live_files(r) {
+        // SECURITY: only bytes that hash to the record's SHA-256 are written (NIST SI-7).
         match read_file_checked(&src, &sha, len) {
             Ok(b) => {
-                write_file(&files_dir_in(to, true)?, &sha, &b)?;
+                write_file(&files_dir(to, true)?, &sha, &b)?;
                 copied += 1;
             }
-            Err(e) if e == "saga_file_missing" => missing += 1,
-            Err(e) => return Err(e),
+            Err(_) => missing += 1,
         }
     }
     Ok((copied, missing))
@@ -383,7 +382,7 @@ pub fn files_gc(body: &Body) -> Result<usize, String> {
     if !body.writable() {
         return Err("read_only".into());
     }
-    let d = files_dir(body, false)?;
+    let d = files_dir(body.dir(), false)?;
     if std::fs::symlink_metadata(&d).is_err() {
         return Ok(0);
     }
@@ -394,12 +393,7 @@ pub fn files_gc(body: &Body) -> Result<usize, String> {
         .flatten()
     {
         let name = e.file_name().to_string_lossy().into_owned();
-        let tmp = name
-            .strip_prefix('.')
-            .and_then(|r| r.split_once(".tmp-"))
-            .is_some_and(|(s, p)| is_sha(s) && !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()));
-        let orphan = is_sha(&name) && !live.contains_key(&name);
-        if (tmp || orphan) && e.file_type().is_ok_and(|t| t.is_file()) {
+        if is_file_name(&name) && !live.contains_key(&name) && e.file_type().is_ok_and(|t| t.is_file()) {
             std::fs::remove_file(e.path()).map_err(|_| "saga_files_io".to_string())?;
             n += 1;
         }
@@ -1026,104 +1020,4 @@ mod tests {
         assert_eq!(hex_dec(&hex_enc(&b)).unwrap(), b);
         assert!(hex_dec("0").is_none() && hex_dec("zz").is_none() && hex_dec("AB").is_none());
     }
-
-    #[test]
-    fn nxdb70_skill_run_resume_checks_screen_and_marks_diverged() {
-        let d = tmp("nxdb70-resume");
-        let mut b = Body::create(&d).unwrap();
-        let digest = "ab".repeat(32);
-        let screen_fp = "cd".repeat(32);
-        let cp =
-            save_run_checkpoint(&mut b, "sess-1", &digest, 4, &screen_fp, "awaiting_person").expect("save checkpoint");
-        assert_eq!(cp.step_index, 4);
-        assert_eq!(cp.status, "paused");
-
-        let resumed = resume_run_checkpoint(&mut b, "sess-1", &screen_fp).expect("resume matching screen");
-        assert_eq!(resumed.step_index, 4);
-        assert_eq!(resumed.skill_digest, digest);
-
-        // Screen changed: must mark diverged and refuse resume.
-        let other_fp = "ef".repeat(32);
-        assert_eq!(
-            resume_run_checkpoint(&mut b, "sess-1", &other_fp).unwrap_err(),
-            "diverged"
-        );
-        let after = load_run_checkpoint(&b, "sess-1").expect("load").expect("present");
-        assert_eq!(after.status, "diverged");
-        let _ = std::fs::remove_dir_all(&d);
-    }
-}
-
-/// NXDB-70: Persisted skill run position (skill digest + step index + screen fingerprint; never a typed value).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RunCheckpoint {
-    pub session_id: String,
-    pub skill_digest: String,
-    pub step_index: u32,
-    pub screen_fingerprint: String,
-    pub paused_reason: String,
-    pub status: String, // paused | diverged
-}
-
-fn valid_hex_64(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-/// Journals a paused skill run position (`KIND_RUN_CHECKPOINT`), never storing typed input values.
-pub fn save_run_checkpoint(
-    body: &mut Body,
-    session_id: &str,
-    skill_digest: &str,
-    step_index: u32,
-    screen_fingerprint: &str,
-    paused_reason: &str,
-) -> Result<RunCheckpoint, String> {
-    if session_id.trim().is_empty() || session_id.len() > 64 {
-        return Err("invalid_session_id".into());
-    }
-    if !valid_hex_64(skill_digest) || !valid_hex_64(screen_fingerprint) {
-        return Err("invalid_digest".into());
-    }
-    if paused_reason.trim().is_empty() || paused_reason.len() > 64 {
-        return Err("invalid_reason".into());
-    }
-    let cp = RunCheckpoint {
-        session_id: session_id.to_string(),
-        skill_digest: skill_digest.to_string(),
-        step_index,
-        screen_fingerprint: screen_fingerprint.to_string(),
-        paused_reason: paused_reason.to_string(),
-        status: "paused".to_string(),
-    };
-    let val = to_value(&cp).map_err(|e| e.to_string())?;
-    body.stores_change(|_| Ok(((), vec![RecSet::put(KIND_RUN_CHECKPOINT, session_id, val)])))?;
-    Ok(cp)
-}
-
-/// Loads the saved checkpoint for `session_id`, if any.
-pub fn load_run_checkpoint(body: &Body, session_id: &str) -> Result<Option<RunCheckpoint>, String> {
-    get_as::<RunCheckpoint>(body.stores()?, KIND_RUN_CHECKPOINT, session_id)
-}
-
-/// Resumes a paused skill run only if the re-read screen fingerprint matches; otherwise marks `diverged`.
-pub fn resume_run_checkpoint(
-    body: &mut Body,
-    session_id: &str,
-    current_screen_fingerprint: &str,
-) -> Result<RunCheckpoint, String> {
-    if !valid_hex_64(current_screen_fingerprint) {
-        return Err("invalid_digest".into());
-    }
-    let mut cp = load_run_checkpoint(body, session_id)?.ok_or_else(|| "checkpoint_not_found".to_string())?;
-    if cp.status != "paused" {
-        return Err(cp.status);
-    }
-    if cp.screen_fingerprint != current_screen_fingerprint {
-        cp.status = "diverged".to_string();
-        let val = to_value(&cp).map_err(|e| e.to_string())?;
-        body.stores_change(|_| Ok(((), vec![RecSet::put(KIND_RUN_CHECKPOINT, session_id, val)])))?;
-        return Err("diverged".into());
-    }
-    Ok(cp)
 }

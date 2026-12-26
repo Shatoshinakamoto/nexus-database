@@ -25,6 +25,7 @@
 // =============================================================================
 
 use crate::body_pack::{self, Pack, Policy};
+use crate::named_json;
 use crate::partition::hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -140,8 +141,8 @@ pub fn publish(root: &Path, body: &[u8], policy: Policy) -> Result<(PackSummary,
     if body.len() > MAX_UPLOAD_BYTES {
         return Err("too_large");
     }
-    // SECURITY: strict parse (deny_unknown_fields in Pack) of a size-capped body (CWE-20, CWE-400).
-    let p: Pack = serde_json::from_slice(body).map_err(|_| "bad_pack")?;
+    // SECURITY: strict parse (named fields only, no unknown ones) of a size-capped body (CWE-20, CWE-400, CWE-436).
+    let p: Pack = named_json::read(body).map_err(|_| "bad_pack")?;
     // SECURITY: signatures over the exact head bytes first (CWE-347), honouring the pq policy (fail closed).
     let (publisher, v2) = body_pack::verify_signatures(&p, policy).map_err(|e| code(&e))?;
     let head = body_pack::verify_head(&p, std::slice::from_ref(&publisher), None, policy).map_err(|e| code(&e))?;

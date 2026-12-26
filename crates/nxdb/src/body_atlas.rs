@@ -223,13 +223,14 @@ pub(crate) struct Sighting {
 /// NXDB-67: the accessibility counts a gap report may state as measured ([`Atlas::a11y_measured`]).
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
 pub struct A11yMeasured {
-    /// Screens these sums cover: tree states with controls in which every control reported reachability.
+    /// Screens these sums cover.
     pub states: usize,
-    /// Such screens left out because the sum of controls would have passed the caller's cap.
+    /// Screens left out because the sum of controls would have passed the caller's cap.
     pub states_over_cap: usize,
     pub controls: u64,
     pub unlabeled: u64,
-    pub unreachable: u64,
+    /// Controls the keyboard cannot reach; `None` when the app's tree source does not tell.
+    pub unreachable: Option<u64>,
 }
 
 /// An action an agent took or plans to take on a screen.
@@ -1827,25 +1828,37 @@ impl Atlas {
         Ok(r)
     }
 
-    /// NXDB-67: the counts a gap report may state as measured: sums over the app's tree states in which every
-    /// control reported reachability, so `unlabeled` and `unreachable` are counts over the same `controls`. A
-    /// state that reported reachability for only some controls is left out whole (its `unreachable` is a lower
-    /// bound, not a count). States are taken in id order (ids are digests, so the order favours neither good nor
-    /// bad screens) while the control sum stays within `max_controls`; one that does not fit is counted in
-    /// `states_over_cap`.
+    /// NXDB-67: the counts a gap report may state as measured: sums over the app's tree states that have controls.
+    ///
+    /// `unreachable` is given only when the app's tree source tells which controls the keyboard cannot reach. Many
+    /// sources write `focusable` only where it is true (Chrome does), so a control they are silent about may be out of
+    /// reach. The source tells if it said "not reachable" at least once, or left no control of the app unanswered. The
+    /// sums then cover the states in which every control has an answer, so that both parts count over the same
+    /// `controls`; a state with only some answers is left out whole.
+    ///
+    /// States are taken in id order (ids are digests, so the order favours neither good nor bad screens) while the
+    /// control sum stays within `max_controls`; one that does not fit is counted in `states_over_cap`.
     ///
     /// # Errors
     /// `bad_app`.
     pub fn a11y_measured(&self, app: &str, max_controls: u64) -> Result<A11yMeasured, String> {
         check_app(app)?;
-        let mut m = A11yMeasured::default();
-        for s in self.states.values().filter(|s| s.app == app && s.source == "tree") {
-            let Some(c) = s.a11y.map(A11y::from_stored) else {
-                continue;
-            };
-            if c.controls == 0 || c.reach_reported != c.controls {
-                continue;
-            }
+        let counted: Vec<A11y> = self
+            .states
+            .values()
+            .filter(|s| s.app == app && s.source == "tree")
+            .filter_map(|s| s.a11y.map(A11y::from_stored))
+            .filter(|c| c.controls > 0)
+            .collect();
+        let whole = |c: &A11y| c.reach_reported == c.controls;
+        let tells = counted.iter().any(|c| c.unreachable > 0) || counted.iter().all(whole);
+        // Accuracy: silence is never read as "0 unreachable".
+        let reach = tells && counted.iter().any(whole);
+        let mut m = A11yMeasured {
+            unreachable: reach.then_some(0),
+            ..Default::default()
+        };
+        for c in counted.iter().filter(|c| !reach || whole(c)) {
             // u64 sums of at most MAX_STATES u32 counts cannot overflow (CWE-190).
             if m.controls + u64::from(c.controls) > max_controls {
                 m.states_over_cap += 1;
@@ -1854,7 +1867,7 @@ impl Atlas {
             m.states += 1;
             m.controls += u64::from(c.controls);
             m.unlabeled += u64::from(c.unlabeled);
-            m.unreachable += u64::from(c.unreachable);
+            m.unreachable = m.unreachable.map(|n| n + u64::from(c.unreachable));
         }
         Ok(m)
     }

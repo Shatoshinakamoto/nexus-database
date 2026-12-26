@@ -4,9 +4,10 @@
 //          "cannot do yet" counts. When an agent could not do something in an app (no skill carries the intent, the
 //          atlas has no route, a replay left its path, or it gave up), the body counts it per app and intent. The
 //          counts tell the owner what to explore next, and `reports` turns them, together with the atlas'
-//          accessibility counts (NXDB-58.W7), into the exact bodies the P2P-AI gateway's gap board takes
-//          (`POST /v1/embodied/gaps`, kinds `cannot_do` and `a11y`). Sending them stays the node's job and the
-//          person's choice: this module only counts and prints.
+//          accessibility counts (NXDB-58.W7), into the exact bodies that the gap boards of the P2P-AI gateway and of
+//          `nxdb serve --embodied` take (`POST /v1/embodied/gaps`, kinds `cannot_do` and `a11y`; the server here wants
+//          them signed, see serve_gaps.rs). Sending them stays the node's job and the person's choice: this module only
+//          counts and prints.
 // Inputs:  app ids, intent words, reasons and an app version label from the agent or the operator (UNTRUSTED:
 //          allow-listed below); the body's own records, atlas and skill library.
 // Outputs: gap rows and ready report bodies (numbers, app ids and menu words only).
@@ -19,9 +20,9 @@
 //   - Bounds (CWE-770, CWE-190): at most 4,096 gap rows (`too_many_gaps`); counts saturate; stored values are
 //     decoded fail closed (`damaged_gap`), never repaired silently.
 //   - Privacy (CWE-359, CWE-200): a row holds an app id, a menu word, counts and two times; never a screen name,
-//     a typed value or a task text. A report states only numbers that are true as published: the accessibility
-//     report counts only screens whose every control reported reachability, and a gap is withheld while a skill
-//     tagged for it arrived after the last failure.
+//     a typed value or a task text. A report states only numbers that are true as published: `unreachable` is left
+//     out unless the app's tree source tells which controls the keyboard cannot reach, and a gap is withheld while a
+//     skill tagged for it arrived after the last failure.
 //   - Integrity: every change is one record of the body's hash-chained journal (NIST AU-10), replayed and
 //     verified with the body.
 // Dependencies: serde / serde_json (pinned); body_atlas (`check_app`, accessibility counts), body_skills (intent
@@ -81,11 +82,11 @@ pub struct GapReports {
     pub reports: Vec<Value>,
     /// Intents left out because a skill tagged for them arrived after the last failure.
     pub closed: Vec<String>,
-    /// Screens the accessibility report counts, and measured screens left out to stay under the gateway's cap.
+    /// Screens the accessibility report counts, and screens left out to stay under the gateway's cap.
     pub a11y_screens: usize,
     pub a11y_screens_over_cap: usize,
     /// Why no accessibility report was made, when none was: `no_counted_screens` (no tree screen of the app
-    /// carries counts) or `reachability_not_measured` (no screen reported reachability for every control).
+    /// carries counts of controls).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub a11y_skipped: Option<&'static str>,
 }
@@ -217,8 +218,10 @@ pub fn list(body: &Body, app: Option<&str>) -> Result<Vec<Gap>, String> {
 }
 
 /// The ready gap reports of one app for the gateway's board: one `cannot_do` body per open gap noted at least
-/// `min_count` times, and one `a11y` body from the atlas' counts over the screens whose every control reported
-/// reachability.
+/// `min_count` times, and one `a11y` body from the atlas' counts ([`Atlas::a11y_measured`]), which has `unreachable`
+/// only when it was measured.
+///
+/// [`Atlas::a11y_measured`]: crate::body_atlas::Atlas::a11y_measured
 ///
 /// Nothing is sent: the caller (the node helper, by the person's choice) posts each body.
 ///
@@ -240,18 +243,18 @@ pub fn reports(body: &Body, app: &str, app_version: &str, min_count: u64) -> Res
         }
     }
     closed.sort();
-    let atlas = body.atlas()?;
-    // SECURITY / accuracy: publish only numbers that are true as stated. `unreachable` is counted among the
-    // controls that reported reachability, so only screens where every control reported it are summed.
-    let m = atlas.a11y_measured(app, MAX_REPORT_CONTROLS)?;
+    let m = body.atlas()?.a11y_measured(app, MAX_REPORT_CONTROLS)?;
     let a11y_skipped = if m.states > 0 {
-        reports.push(json!({"kind": "a11y", "app": app, "app_version": app_version,
-            "controls": m.controls, "unlabeled": m.unlabeled, "unreachable": m.unreachable}));
+        let mut r = json!({"kind": "a11y", "app": app, "app_version": app_version,
+            "controls": m.controls, "unlabeled": m.unlabeled});
+        // The boards read a missing `unreachable` as "not measured".
+        if let Some(n) = m.unreachable {
+            r["unreachable"] = json!(n);
+        }
+        reports.push(r);
         None
-    } else if atlas.a11y(app)?.states_counted == 0 {
-        Some("no_counted_screens")
     } else {
-        Some("reachability_not_measured")
+        Some("no_counted_screens")
     };
     Ok(GapReports {
         reports,

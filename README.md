@@ -6,21 +6,35 @@ every model kind, with tools exposed over MCP and safety guards that live outsid
 
 Start here: [architecture plan and roadmap](docs/roadmap/NXDB-ARCHITECTURE-PLAN.md) and the [docs index](docs/README.md).
 
-## What works today (`crates/nxdb`, opt-in, not linked into nexus-engine yet)
+## What works today (`crates/nxdb`)
 
-| Command | What it does |
+The `nxdb` command has 48 command groups. The ones below are the entry points; every group and every option is in
+[docs/commands/nxdb.md](docs/commands/nxdb.md), and `nxdb help` prints the full list.
+
+| Command group | What it does |
 |---|---|
-| `nxdb detect <path>` | Which kind of drive holds a path |
-| `nxdb probe <file>` | Gentle, capped measurement of real read speed and latency |
-| `nxdb plan <input.json>` | Places partitions on tiers, keeps drives under a load cap |
-| `nxdb bound --model M --machine H` | Physics lower bound on tokens per second |
-| `nxdb guards check/eval` | Definable guards; child-safety guard locked on |
+| `nxdb detect` / `probe` / `plan` / `bound` | Drive kind, capped read measurement, partition placement, physics lower bound on tokens per second |
+| `nxdb store` | Build, query, teach, forget and compose a categorized store; tiers, snapshots, replicas |
+| `nxdb model` / `convert` / `gguf` / `nxm` | Models as verified partition folders; both-way conversion with GGUF, safetensors, `.nxm`, `.nexus`, `.dbrt` |
+| `nxdb lineage` | Merge, grow, export and show models built from other models, with score evidence |
+| `nxdb body` | Embodied bodies: screen atlas, task ledger, code graph, skills, gaps, sagas, packs, fork |
+| `nxdb notebook` / `roles` / `lessons` | Answers from picked sources with checked citations, specialist roles, lessons from failures |
+| `nxdb guards` / `safeguards` / `topic-guard` | Definable guards outside the weights; the child-safety guard is locked on |
+| `nxdb serve` / `mcp` | The HTTP database server (store, packs, embodied, consensus, votes, witness) and the MCP server |
+| `nxdb escalate` / `decide-eval` / `route-calib` | Confidence, escalation policy and routing calibration |
+| `nxdb key` / `sign` / `verify` / `snapshot` | Keys, signatures, partition verification, signed read-only snapshots |
 
 ```sh
-cargo test          # 20 unit tests
+cargo test --locked -p nxdb --tests --examples   # 831 tests, 3 of them measurements that run only when asked
+cargo clippy --locked -p nxdb --all-targets -- -D warnings
 cargo build --release
 target/release/nxdb bound --model deepseek-v3 --machine low-end-laptop
 ```
+
+NEXUS Engine uses this crate for model folders, chat context, lessons, notebook answers and embodied bodies
+(`crates/nexus-nxdb` re-exports it; see the engine's `docs/features/nxdb-model-runtime.md`). Rows marked
+**library, nothing calls it yet** in the [plan](docs/roadmap/NXDB-ARCHITECTURE-PLAN.md) are code with unit tests
+that no program calls; they are connected only where a benchmark shows a gain.
 
 ## Honest limits
 

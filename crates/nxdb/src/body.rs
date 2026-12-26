@@ -75,7 +75,7 @@ use crate::body_kb;
 use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
 use crate::body_pack::target_irreversible;
 use crate::body_records::{self, RecSet, Records};
-use crate::body_skills::{self, NextStep, Run, RunStatus, Skill, SkillRec, SkillStep, Skills};
+use crate::body_skills::{Skill, SkillRec, SkillStep, Skills};
 use crate::body_trails::{self, Associate, Link, NamedTrail, TrailStep, Trails};
 use crate::body_waits::{self, WaitRecommendation, Waits};
 use crate::partition::{LazySegment, PartitionReader, PartitionWriter, SegmentKind};
@@ -89,6 +89,16 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// NXDB-87: a copy of a body as it was at a moment (`Body::fork_at`).
+#[path = "body_fork.rs"]
+mod fork;
+pub use fork::ForkReport;
+
+/// Runs of a skill, and how a run that was cut goes on (NXDB-70).
+#[path = "body_runs.rs"]
+mod runs;
+pub use runs::UnfinishedRun;
 
 /// Folder format name (checkpoint attribute `body_format`) written now. NXDB-58.33c: v12 holds v11's segments; a
 /// small checkpoint may place them on 64-byte boundaries (partition attribute `segment_align`), which a v11 reader
@@ -1139,8 +1149,8 @@ struct Faculties {
     radius: Option<u32>,
     /// The competence segment is keyed blocks (v5) rather than one JSON object (v4).
     competence_kb: bool,
-    /// NXDB-99: every label of the atlas says whether it came from a peer (the checkpoint names `peer_labels` in its
-    /// `body_needs`). False for a checkpoint of an older nxdb: see [`Body::settle_label_marks`].
+    /// NXDB-99: every label of the atlas says whether it came from a peer (the checkpoint has [`MARKS_ATTR`]). False for
+    /// a checkpoint of an older nxdb: see [`Body::settle_label_marks`].
     labels_marked: bool,
     /// The checkpoint is in the current format, so a faculty never decoded can be written to the next checkpoint
     /// as its checked bytes (same encoding) instead of decoded and encoded again.
@@ -2302,6 +2312,25 @@ fn undo_file_id(name: &str) -> Option<u64> {
         .flatten()
 }
 
+/// True for the name of an undo file or of an unfinished write of one.
+fn is_undo_name(n: &str) -> bool {
+    undo_file_id(n).is_some() || (n.starts_with('.') && n.contains(".before.tmp-"))
+}
+
+/// True for the name of a journal or base file (`body-<20 digits>.journal`, `base-<20 digits>.nxdbp`).
+fn is_numbered(n: &str) -> bool {
+    [("body-", ".journal"), ("base-", ".nxdbp")].iter().any(|(pre, suf)| {
+        n.strip_prefix(pre)
+            .and_then(|r| r.strip_suffix(suf))
+            .is_some_and(|d| d.len() == 20 && d.bytes().all(|c| c.is_ascii_digit()))
+    })
+}
+
+/// True for the name of an unfinished write of a checkpoint, a base or a tail index.
+fn is_temp_name(n: &str) -> bool {
+    n.starts_with(".body.nxdbp.tmp-") || n.starts_with(".base-") || n == TAIL_TMP
+}
+
 /// One parsed journal record.
 #[derive(Debug, Clone)]
 pub struct Record {
@@ -2599,30 +2628,32 @@ fn open_plain(p: &Path, write: bool) -> Result<(File, u64), String> {
     Ok((f, md.len()))
 }
 
-/// NXDB-99: the need that says "labels carry a mark when they came from a peer". A program that does not know it would
-/// write the body without the marks, and names of other people would leave this machine as its own.
-const NEED_PEER_LABELS: &str = "peer_labels";
+/// NXDB-93: the checkpoint attribute that names what a reader must know to read this body.
+const NEEDS_ATTR: &str = "body_needs";
 
-/// NXDB-93: the features this reader understands in a body's `body_needs` manifest attribute. Every checkpoint this nxdb
-/// writes names all of them ([`write_checkpoint`]), so an nxdb that has the list but lacks one says which one. An nxdb from
-/// before the list (2026-12-24) cannot say it: it reports a body with such a mark as damaged.
-pub const SUPPORTED_NEEDS: &[&str] = &[NEED_PEER_LABELS];
+/// NXDB-93: what a body can need of its reader: the name, the segment that holds the data, and the bytes that segment
+/// has in it when the feature is used. A field an older reader refuses gets a row here, so that a reader from this
+/// change on names the feature it lacks instead of calling the body damaged. `peer_labels` (NXDB-99): a screen label
+/// that came from a peer.
+const NEEDS: [(&str, &str, &str); 1] = [("peer_labels", "atlas/json", "\"peer_label\":true")];
 
-/// Checks a comma-separated `body_needs` attribute; returns an error naming the first missing feature.
-pub fn check_needs(raw: Option<&str>) -> Result<Vec<String>, String> {
-    let Some(s) = raw else {
-        return Ok(Vec::new());
+/// NXDB-99: the checkpoint attribute that says "the labels in here carry a mark when a peer gave them". Without it a body
+/// that an older nxdb folded looks like one that holds own labels only, and names from other machines would leave under
+/// this machine's key (CWE-359). A reader that does not know the attribute passes over it.
+const MARKS_ATTR: &str = "label_marks";
+
+/// The names of [`NEEDS`] that apply to the checkpoint segments `segs`, comma-separated; `None` when none does. Taken
+/// from the bytes about to be written, so no writer can forget it and it goes when the last such field goes.
+fn needs_of(segs: &[(&'static str, Vec<u8>)]) -> Option<String> {
+    let used = |seg: &str, mark: &str| {
+        // In JSON a quote inside a text is escaped, so `mark` (which has bare quotes) matches a field only.
+        segs.iter()
+            .find(|s| s.0 == seg)
+            .and_then(|s| std::str::from_utf8(&s.1).ok())
+            .is_some_and(|t| t.contains(mark))
     };
-    let mut out = Vec::new();
-    for item in s.split(',').map(str::trim).filter(|x| !x.is_empty()) {
-        if !SUPPORTED_NEEDS.contains(&item) {
-            return Err(format!(
-                "body_needs_missing: this body requires feature '{item}' which this reader lacks"
-            ));
-        }
-        out.push(item.to_string());
-    }
-    Ok(out)
+    let names: Vec<&str> = NEEDS.iter().filter(|n| used(n.1, n.2)).map(|n| n.0).collect();
+    (!names.is_empty()).then(|| names.join(","))
 }
 
 /// The ids of the screens whose label was given on this machine, as the journal of the body in `dir` tells it up to
@@ -2653,13 +2684,39 @@ fn own_labels(dir: &Path, upto: u64) -> Result<std::collections::BTreeSet<String
     Ok(own)
 }
 
+/// Checks a checkpoint's needs list against what this program knows.
+///
+/// # Errors
+/// `body_needs: ...` naming the first feature this program lacks; a list that is not names of 1 to 40 of `a-z 0-9 _`
+/// is a bad checkpoint.
+///
+/// # Security
+/// Only a name that passed the allow-list is repeated in the message (CWE-117, CWE-20).
+fn check_needs(raw: Option<&str>) -> Result<(), String> {
+    for name in raw.into_iter().flat_map(|s| s.split(',')) {
+        let word = (1..=40).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+        if !word {
+            return Err("bad body checkpoint".into());
+        }
+        if !NEEDS.iter().any(|n| n.0 == name) {
+            return Err(format!(
+                "body_needs: this body uses {name}, which this version does not know; open it with a newer nxdb"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Reads a checkpoint partition: its attributes now, each faculty on first use (every chunk checked when read).
 fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
     let (f, _) = open_plain(path, false)?;
     let r = PartitionReader::from_file(f).map_err(|_| "the body checkpoint does not open".to_string())?;
     let a = &r.manifest().attrs;
     let get = |k: &str| a.get(k).map(String::as_str);
-    let needs = check_needs(get("body_needs"))?;
+    check_needs(get(NEEDS_ATTR))?;
     // Format version, 1-based (FORMATS lists every format this code reads).
     let version = get("body_format")
         .and_then(|f| FORMATS.iter().position(|x| *x == f))
@@ -2731,7 +2788,7 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
         records: Lazy::pending_kb(lazy("records/kb")?, 8, kb_sha("records/kb")),
         radius: None,
         competence_kb: version >= 5,
-        labels_marked: needs.iter().any(|n| n == NEED_PEER_LABELS),
+        labels_marked: get(MARKS_ATTR) == Some("1"),
         current_format: version == FORMATS.len(),
         clean: Default::default(),
     };
@@ -2740,7 +2797,7 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
 
 /// Writes a checkpoint partition at `dest` (temp file + atomic rename; replaces an existing one) holding `segs`
 /// (from [`Faculties::segments`]). Returns the partition's root (hex). The labels in `segs` must carry their marks
-/// ([`Body::settle_label_marks`]): the checkpoint says so (`body_needs`).
+/// ([`Body::settle_label_marks`]): the checkpoint says so ([`MARKS_ATTR`]).
 fn write_checkpoint(dest: &Path, c: &Ckpt, segs: &[(&'static str, Vec<u8>)]) -> Result<String, String> {
     if segs.iter().any(|(_, v)| v.len() as u64 > MAX_SEGMENT_BYTES) {
         return Err("body checkpoint segment above the 1 GiB cap".into());
@@ -2779,8 +2836,6 @@ fn write_checkpoint_with(
         w.set_segment_align(a).map_err(err)?;
     }
     w.set_attr("body_format", FORMAT);
-    // NXDB-93: an older program that knows the list and lacks a feature refuses the body by that feature's name.
-    w.set_attr("body_needs", &SUPPORTED_NEEDS.join(","));
     for (k, v) in [
         ("seq", c.seq.to_string()),
         ("head", c.head.clone()),
@@ -2791,6 +2846,10 @@ fn write_checkpoint_with(
         ("base_t", c.base_t.to_string()),
     ] {
         w.set_attr(k, &v);
+    }
+    w.set_attr(MARKS_ATTR, "1");
+    if let Some(needs) = needs_of(segs) {
+        w.set_attr(NEEDS_ATTR, &needs);
     }
     for (name, v) in segs {
         // NXDB-58.11: a keyed-blocks segment carries its index hash as an attribute (covered by the partition root),
@@ -2807,64 +2866,6 @@ fn write_checkpoint_with(
     Ok(m.root)
 }
 
-/// Creates the folder `d` for the owner alone.
-///
-/// # Errors
-/// It exists already, its parent does not, or the write failed.
-///
-/// # Security
-/// Owner-only from the start on Unix (0700), owner-only ACL on Windows (CWE-732).
-fn new_owner_dir(d: &Path) -> Result<(), String> {
-    #[cfg(unix)]
-    let b = {
-        use std::os::unix::fs::DirBuilderExt;
-        let mut b = std::fs::DirBuilder::new();
-        b.mode(0o700);
-        b
-    };
-    #[cfg(not(unix))]
-    let b = std::fs::DirBuilder::new();
-    b.create(d).map_err(|_| "cannot create the body folder".to_string())?;
-    #[cfg(windows)]
-    crate::winacl::restrict_dir_to_owner(d).map_err(|_| "cannot restrict the body folder".to_string())?;
-    Ok(())
-}
-
-/// The undo folder of the body in `body_dir`, created owner-only on first use.
-fn undo_dir_in(body_dir: &Path) -> Result<PathBuf, String> {
-    let d = body_dir.join(UNDO_DIR);
-    match std::fs::symlink_metadata(&d) {
-        Ok(_) => check_plain(&d, true)?,
-        Err(_) => {
-            new_owner_dir(&d)?;
-            sync_dir(body_dir)?;
-        }
-    }
-    Ok(d)
-}
-
-/// Keeps `before` as the undo bytes of code edit `id` in the undo folder `d` (temp file, synced, renamed, owner-only).
-fn write_undo(d: &Path, id: u64, before: &[u8]) -> Result<(), String> {
-    let dest = d.join(undo_name(id));
-    // `.<name>.tmp-<pid>`: the catalog treats it as an unfinished write, the next writer removes it.
-    let tmp = d.join(format!(".{}.tmp-{}", undo_name(id), std::process::id()));
-    let _ = std::fs::remove_file(&tmp);
-    let wrote = (|| -> std::io::Result<()> {
-        // SECURITY: create_new refuses a link planted at the temp name (CWE-59); the rename replaces an orphan from a
-        // crashed edit with the same id.
-        let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        f.write_all(before)?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, &dest)
-    })();
-    if wrote.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        return Err("cannot keep the undo bytes".into());
-    }
-    restrict_file(&dest)?;
-    sync_dir(d)
-}
-
 /// Owner-only permissions for a body file (0600 / owner-only ACL).
 fn restrict_file(p: &Path) -> Result<(), String> {
     #[cfg(unix)]
@@ -2876,6 +2877,89 @@ fn restrict_file(p: &Path) -> Result<(), String> {
     #[cfg(windows)]
     crate::winacl::restrict_to_owner(p).map_err(|_| "cannot restrict a body file".to_string())?;
     Ok(())
+}
+
+/// Creates folder `dir` for a body (owner-only) or takes an empty one that is there. Returns whether it was created.
+///
+/// # Errors
+/// A link, a file, a folder that is not empty, or a parent that does not exist.
+///
+/// # Security
+/// Never adopts files it did not write (CWE-59); owner-only from the start (0700 / owner ACL; CWE-732).
+fn make_dir(dir: &Path) -> Result<bool, String> {
+    let made = match std::fs::symlink_metadata(dir) {
+        Ok(md) if md.file_type().is_symlink() || !md.is_dir() => {
+            return Err("the body path is a link or a file".into());
+        }
+        Ok(_) => {
+            if std::fs::read_dir(dir)
+                .map_err(|_| "cannot list the body folder")?
+                .next()
+                .is_some()
+            {
+                return Err("the body folder is not empty".into());
+            }
+            false
+        }
+        Err(_) => {
+            new_owner_dir(dir).map_err(|_| "cannot create the body folder".to_string())?;
+            true
+        }
+    };
+    #[cfg(windows)]
+    crate::winacl::restrict_dir_to_owner(dir).map_err(|_| "cannot restrict the body folder".to_string())?;
+    Ok(made)
+}
+
+/// Creates one folder, owner-only from the start on Unix (0700; CWE-732). Windows callers set an owner ACL next.
+fn new_owner_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    let b = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut b = std::fs::DirBuilder::new();
+        b.mode(0o700);
+        b
+    };
+    #[cfg(not(unix))]
+    let b = std::fs::DirBuilder::new();
+    b.create(dir)
+}
+
+/// The undo folder of the body in `dir`, created owner-only on first use.
+fn undo_dir(dir: &Path) -> Result<PathBuf, String> {
+    let d = dir.join(UNDO_DIR);
+    match std::fs::symlink_metadata(&d) {
+        Ok(_) => check_plain(&d, true)?,
+        Err(_) => {
+            new_owner_dir(&d).map_err(|_| "cannot create the undo folder".to_string())?;
+            #[cfg(windows)]
+            crate::winacl::restrict_dir_to_owner(&d).map_err(|_| "cannot restrict the undo folder".to_string())?;
+            sync_dir(dir)?;
+        }
+    }
+    Ok(d)
+}
+
+/// Writes the undo bytes of code edit `id` into the undo folder `d` (synced, owner-only).
+fn write_undo(d: &Path, id: u64, before: &[u8]) -> Result<(), String> {
+    let dest = d.join(undo_name(id));
+    // `.<name>.tmp-<pid>`: the catalog treats it as an unfinished write, the next writer removes it.
+    let tmp = d.join(format!(".{}.tmp-{}", undo_name(id), std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    let wrote = (|| -> std::io::Result<()> {
+        // SECURITY: create_new refuses a link planted at the temp name (CWE-59); the rename replaces an
+        // orphan from a crashed edit with the same id.
+        let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        f.write_all(before)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, &dest)
+    })();
+    if wrote.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("cannot keep the undo bytes".into());
+    }
+    restrict_file(&dest)?;
+    sync_dir(d)
 }
 
 /// Syncs the folder so renames and new files survive a crash (Unix; Windows has no folder handle sync).
@@ -2963,22 +3047,6 @@ fn none_rounded(n: &u64) -> bool {
     *n == 0
 }
 
-/// What [`Body::fork_at`] took over beside the records.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct ForkReport {
-    /// Kept bytes of code edits (their undo works in the new body too).
-    pub undo_files_copied: usize,
-    /// Code edits whose kept bytes the old body no longer had: they cannot be undone in either body.
-    pub undo_files_missing: usize,
-    /// Kept files of saga steps, rehearsals and document edits.
-    pub saga_files_copied: usize,
-    /// Kept files the old body no longer had (removed as unused after that moment): using one answers
-    /// `saga_file_missing`.
-    pub saga_files_missing: usize,
-    /// Approvals that were given and not yet used at that moment: the new body asks for them again.
-    pub approvals_withdrawn: usize,
-}
-
 /// Counts for a status display.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BodyStatus {
@@ -3052,8 +3120,8 @@ pub struct Body {
     journal_len: u64,
     writer: Option<Writer>,
     poisoned: bool,
-    /// Open skill runs (NXDB-58.5): memory only, never journaled (they hold the text an agent types).
-    runs: Runs,
+    /// Open skill runs (NXDB-58.5): memory only (they hold the text an agent types); only the position is journaled.
+    runs: runs::Runs,
     auto_fold: u64,
     rng: SystemRandom,
     /// Undo bytes kept for code edits (runtime setting, never journaled).
@@ -3088,16 +3156,6 @@ pub struct Body {
     history_keep: u64,
 }
 
-/// Open skill runs. Debug prints the count only, never the typed text a run holds (CWE-532).
-#[derive(Default)]
-struct Runs(BTreeMap<String, Run>);
-
-impl std::fmt::Debug for Runs {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Runs({})", self.0.len())
-    }
-}
-
 /// Debug-printable holder (faculties can be large; Debug prints counts only).
 struct FacultiesBox(Faculties);
 
@@ -3117,23 +3175,7 @@ impl Body {
     /// # Security
     /// Never adopts files it did not write (CWE-59); the folder is created owner-only (0700 / owner ACL).
     pub fn create(dir: &Path) -> Result<Body, String> {
-        match std::fs::symlink_metadata(dir) {
-            Ok(md) if md.file_type().is_symlink() || !md.is_dir() => {
-                return Err("the body path is a link or a file".into());
-            }
-            Ok(_) => {
-                if std::fs::read_dir(dir)
-                    .map_err(|_| "cannot list the body folder")?
-                    .next()
-                    .is_some()
-                {
-                    return Err("the body folder is not empty".into());
-                }
-            }
-            Err(_) => new_owner_dir(dir)?,
-        }
-        #[cfg(windows)]
-        crate::winacl::restrict_dir_to_owner(dir).map_err(|_| "cannot restrict the body folder".to_string())?;
+        make_dir(dir)?;
         let _l = lock(dir)?;
         let c = Ckpt {
             seq: 0,
@@ -3150,132 +3192,6 @@ impl Body {
         sync_dir(dir)?;
         drop(_l);
         Body::open_rw(dir)
-    }
-
-    /// NXDB-87: writes the body in `src` as it stood at `at` (Unix ms) into the new folder `new_dir` (absent or empty) and
-    /// opens it for writing: the journal's base when `src` was trimmed, the records up to that moment byte for byte (so
-    /// the hash chain is the same), and the kept files that those records name (undo bytes of code edits, saga files).
-    /// `src` is only read. Values of the vault open in both bodies with the same key file.
-    ///
-    /// The fork is built in a new folder beside `new_dir` and gets its name last, so a fork that fails, or a crash, never
-    /// leaves half a body under `new_dir`.
-    ///
-    /// # Errors
-    /// `history_trimmed` for a moment before the journal's start; a folder that is not empty or lies inside `src`; a
-    /// damaged body or kept file; a write failure.
-    ///
-    /// # Security
-    /// Every kept file is checked against its record before it is copied (NIST SI-7). An approval of the person that was
-    /// given and not yet used at that moment is asked for again in the fork: else one approval would let two bodies do
-    /// the same irreversible step (OWASP LLM06, CWE-862).
-    pub fn fork_at(src: &Path, new_dir: &Path, at: u64) -> Result<(Body, ForkReport), String> {
-        let snap = Body::history_at(src, at)?;
-        let (sc, mut base, _) = base_state(src)?;
-        if sc.base_seq != snap.ckpt.base_seq || sc.base_head != snap.ckpt.base_head {
-            return Err("the body changed meanwhile; try again".into());
-        }
-        // The target must be absent or an empty folder, and not inside the body itself.
-        match std::fs::symlink_metadata(new_dir) {
-            Ok(md) if md.file_type().is_symlink() || !md.is_dir() => {
-                return Err("the body path is a link or a file".into());
-            }
-            Ok(_) => {
-                let mut entries = std::fs::read_dir(new_dir).map_err(|_| "cannot list the body folder")?;
-                if entries.next().is_some() {
-                    return Err("the body folder is not empty".into());
-                }
-            }
-            Err(_) => {}
-        }
-        let name = new_dir.file_name().ok_or("the new body needs a folder name")?;
-        let parent = match new_dir.parent() {
-            Some(p) if !p.as_os_str().is_empty() => p,
-            _ => Path::new("."),
-        };
-        let real = |p: &Path| std::fs::canonicalize(p).map_err(|_| "cannot create the body folder".to_string());
-        if real(parent)?.starts_with(real(src)?) {
-            return Err("the new body must not lie inside the old one".into());
-        }
-        let tmp = parent.join(format!(".{}.fork-{}", name.to_string_lossy(), std::process::id()));
-        // SECURITY: a new owner-only folder; one that is already there is refused, never reused or removed (CWE-59).
-        new_owner_dir(&tmp)?;
-        let made = Body::fill_fork(&snap, &mut base, &tmp).and_then(|report| {
-            if new_dir.is_dir() {
-                // Only an empty folder can be removed this way.
-                std::fs::remove_dir(new_dir).map_err(|_| "the body folder is not empty".to_string())?;
-            }
-            std::fs::rename(&tmp, new_dir).map_err(|_| "cannot name the new body folder".to_string())?;
-            sync_dir(parent)?;
-            Ok(report)
-        });
-        match made {
-            Ok(report) => Ok((Body::open_rw(new_dir)?, report)),
-            Err(e) => {
-                // This call made the folder, so all of it is this call's.
-                let _ = std::fs::remove_dir_all(&tmp);
-                Err(e)
-            }
-        }
-    }
-
-    /// Writes everything of a fork into the empty folder `dir`: see [`Body::fork_at`].
-    fn fill_fork(snap: &Body, base: &mut Faculties, dir: &Path) -> Result<ForkReport, String> {
-        let mut report = ForkReport::default();
-        let c = &snap.ckpt;
-        if c.base_seq > 0 {
-            let b = Ckpt {
-                seq: c.base_seq,
-                head: c.base_head.clone(),
-                t: c.base_t,
-                journal_len: 0,
-                root: String::new(),
-                ..c.clone()
-            };
-            write_checkpoint(&dir.join(base_name(c.base_seq)), &b, &base.segments(false)?)?;
-        }
-        // The records, byte for byte and in pieces (a journal can be large).
-        let from = open_journal(&snap.dir, c)?;
-        let mut to = new_journal(dir, c.base_seq)?;
-        let (mut at, mut buf) = (0u64, vec![0u8; SCAN_READ]);
-        while at < snap.journal_len {
-            let n = usize::try_from(snap.journal_len - at).map_or(buf.len(), |n| n.min(buf.len()));
-            crate::partition::read_exact_at(&from, &mut buf[..n], at).map_err(|_| "cannot read the body journal")?;
-            to.write_all(&buf[..n]).map_err(|_| "cannot write the body journal")?;
-            at += n as u64;
-        }
-        to.sync_data().map_err(|_| "cannot write the body journal")?;
-        drop(to);
-        // Undo bytes of the code edits up to that moment; `code_before` checks them against the journal.
-        for id in snap.fac.0.code()?.edits.keys() {
-            match snap.code_before(*id) {
-                Ok(bytes) => {
-                    write_undo(&undo_dir_in(dir)?, *id, &bytes)?;
-                    report.undo_files_copied += 1;
-                }
-                // Dropped under the size budget earlier: the edit cannot be undone in the old body either.
-                Err(e) if e == "undo_expired" => report.undo_files_missing += 1,
-                Err(_) => return Err(format!("the undo bytes of code edit {id} do not match the journal")),
-            }
-        }
-        let (copied, missing) = crate::body_saga::copy_files(snap, dir)?;
-        report.saga_files_copied = copied;
-        report.saga_files_missing = missing;
-        // The checkpoint comes last: without it the folder is no body.
-        let n = Ckpt {
-            seq: snap.seq,
-            head: snap.head.clone(),
-            t: snap.last_t,
-            journal_len: snap.journal_len,
-            root: String::new(),
-            ..c.clone()
-        };
-        write_checkpoint(&dir.join(CHECKPOINT_FILE), &n, &snap.fac.0.segments(false)?)?;
-        sync_dir(dir)?;
-        let mut b = Body::open_rw(dir)?;
-        report.approvals_withdrawn =
-            crate::body_saga_fs::withdraw_approvals(&mut b)? + crate::body_rehearsal::withdraw_approvals(&mut b)?;
-        b.close()?;
-        Ok(report)
     }
 
     /// Opens a body read-only (no lock; sees every record whole at the moment it is read).
@@ -3356,18 +3272,15 @@ impl Body {
         b.tail_on = self.tail_on;
         b.durable_ends = self.durable_ends;
         b.history_keep = self.history_keep;
-        if !self.runs.0.is_empty() {
-            // SECURITY: a skill that the person removed or replaced meanwhile is not replayed any further (OWASP LLM06).
-            let (old, new) = (self.fac.0.skills()?, b.fac.0.skills()?);
-            let same = |n: &str| match (old.skills.get(n), new.skills.get(n)) {
-                (Some(x), Some(y)) => {
-                    (&x.start_state, &x.goal_state, &x.steps, &x.params)
-                        == (&y.start_state, &y.goal_state, &y.steps, &y.params)
-                }
-                _ => false,
+        if !self.runs.is_empty() {
+            // SECURITY: a skill that the person removed or replaced meanwhile is not replayed any further
+            // (OWASP LLM06, CWE-345). A run carries the digest its skill had when the run began, so the body being
+            // opened is asked for that skill's digest now: a changed skill, or one that is gone, drops its runs.
+            let now = b.fac.0.skills()?;
+            let same = |name: &str, digest: &str| {
+                now.export(name).is_ok_and(|e| e["sha256"].as_str() == Some(digest))
             };
-            b.runs.0 = std::mem::take(&mut self.runs.0);
-            b.runs.0.retain(|_, r| same(&r.name));
+            b.runs.take_matching(&mut self.runs, same);
         }
         if b.fold_due() {
             b.fold()?;
@@ -3517,7 +3430,7 @@ impl Body {
             ckpt: c,
             writer,
             poisoned: false,
-            runs: Runs::default(),
+            runs: runs::Runs::default(),
             half_life_ms: body_competence::DEFAULT_HALF_LIFE_MS,
             auto_fold: DEFAULT_AUTO_FOLD,
             rng: SystemRandom::new(),
@@ -3541,16 +3454,7 @@ impl Body {
         let rd = std::fs::read_dir(&self.dir).map_err(|_| "cannot list the body folder".to_string())?;
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
-            let numbered = |pre: &str, suf: &str| {
-                n.strip_prefix(pre)
-                    .and_then(|r| r.strip_suffix(suf))
-                    .is_some_and(|d| d.len() == 20 && d.bytes().all(|c| c.is_ascii_digit()))
-            };
-            let stale = (numbered("body-", ".journal") && n != keep_j)
-                || (numbered("base-", ".nxdbp") && Some(&n) != keep_b.as_ref())
-                || n.starts_with(".body.nxdbp.tmp-")
-                || n.starts_with(".base-")
-                || n == TAIL_TMP;
+            let stale = (is_numbered(&n) && n != keep_j && Some(&n) != keep_b.as_ref()) || is_temp_name(&n);
             if stale && e.file_type().is_ok_and(|t| t.is_file()) {
                 std::fs::remove_file(e.path()).map_err(|_| "cannot remove a stale body file".to_string())?;
             }
@@ -3566,7 +3470,7 @@ impl Body {
             {
                 let n = e.file_name().to_string_lossy().into_owned();
                 let orphan = undo_file_id(&n).is_some_and(|k| k >= next);
-                let tmp = n.starts_with('.') && n.contains(".before.tmp-");
+                let tmp = undo_file_id(&n).is_none() && is_undo_name(&n);
                 if (orphan || tmp) && e.file_type().is_ok_and(|t| t.is_file()) {
                     std::fs::remove_file(e.path()).map_err(|_| "cannot remove a stale undo file".to_string())?;
                 }
@@ -4563,153 +4467,13 @@ impl Body {
     /// `unknown_skill`, `read_only`, journal errors.
     pub fn skill_forget(&mut self, name: &str) -> Result<(), String> {
         self.fac.0.skills()?.check_known(name)?;
-        self.commit(&Op::SkillForget { name: name.to_string() }, self.next_t())?;
-        self.runs.0.retain(|_, r| r.name != name);
-        Ok(())
+        self.end_runs_of(name)?;
+        self.commit(&Op::SkillForget { name: name.to_string() }, self.next_t())
     }
 
     /// Proven multi-step routes between labelled states of `app` that could become skills (nothing stored).
     pub fn skill_suggest(&self, app: &str, min_successes: u64) -> Result<Vec<(String, String, usize)>, String> {
         self.fac.0.skills()?.suggest(self.fac.0.atlas()?, app, min_successes)
-    }
-
-    /// Starts a run of skill `name` from screen `current` with values for its parameters; returns the first step.
-    /// The values live only in this in-memory run (never journaled, CWE-359).
-    ///
-    /// # Errors
-    /// `read_only` (a run's outcome must be journaled), `unknown_skill`, `irreversible_step` (a step that sends, pays
-    /// or deletes and that this machine knows only from a peer), `wrong_start`, `bad_argument` (unknown name, above
-    /// 4 KiB, or a NUL byte), `missing_argument`, `too_many_runs`.
-    pub fn skill_begin(
-        &mut self,
-        name: &str,
-        current: &str,
-        args: BTreeMap<String, String>,
-    ) -> Result<NextStep, String> {
-        if self.writer.is_none() {
-            return Err("read_only".into());
-        }
-        let skills = self.fac.0.skills()?;
-        let skill = skills.get(name).ok_or("unknown_skill")?;
-        // SECURITY: ENW-12 also for what was stored before imports refused it (OWASP LLM06): a peer's skill with such a
-        // step, and a skill compiled here over a step that only a peer has shown. Both stay in the body and can be read
-        // or forgotten, but are never handed out step by step. The atlas is read only when a step's name asks for it.
-        for s in skill.steps.iter().filter(|s| target_irreversible(&s.action.target)) {
-            if skills.is_peer(name)
-                || self
-                    .fac
-                    .0
-                    .atlas()?
-                    .step_blocked(&s.expect_from, &s.action, &s.expect_to)
-            {
-                return Err("irreversible_step".into());
-            }
-        }
-        if current != skill.start_state {
-            return Err("wrong_start".into());
-        }
-        for (k, v) in &args {
-            if !skill.params.contains(k) || v.len() > body_skills::MAX_ARGUMENT_BYTES || v.contains('\0') {
-                return Err("bad_argument".into());
-            }
-        }
-        if skill.params.iter().any(|p| !args.contains_key(p)) {
-            return Err("missing_argument".into());
-        }
-        if self.runs.0.len() >= body_skills::MAX_RUNS {
-            return Err("too_many_runs".into());
-        }
-        let mut raw = [0u8; 16];
-        // SECURITY: run ids from the OS CSPRNG, so a model cannot guess another agent's run (CWE-330).
-        self.rng.fill(&mut raw).map_err(|_| "no randomness".to_string())?;
-        let id = hex(&raw);
-        let run = Run {
-            name: name.to_string(),
-            skill,
-            index: 0,
-            args,
-        };
-        let next = body_skills::step_of(&id, &run);
-        self.runs.0.insert(id, run);
-        Ok(next)
-    }
-
-    /// Reports the screen seen after the current step: the next step, done (counted ok), or diverged (counted as a
-    /// failure, with a fresh route from `observed` to the goal when the atlas knows one).
-    ///
-    /// # Errors
-    /// `unknown_run`, journal errors.
-    pub fn skill_observe(&mut self, run: &str, observed: &str) -> Result<RunStatus, String> {
-        let r = self.runs.0.get_mut(run).ok_or("unknown_run")?;
-        let expected = r.skill.steps[r.index].expect_to.clone();
-        if observed != expected {
-            let r = self.runs.0.remove(run).ok_or("unknown_run")?;
-            self.skill_counted(&r.name, false)?;
-            let replan = if self.fac.0.atlas()?.app_of(observed).is_some() {
-                self.fac.0.atlas()?.plan(observed, &r.skill.goal_state, 0.2)?
-            } else {
-                None
-            };
-            return Ok(RunStatus::Diverged {
-                run: run.to_string(),
-                expected,
-                observed: observed.to_string(),
-                replan,
-            });
-        }
-        r.index += 1;
-        if r.index == r.skill.steps.len() {
-            let r = self.runs.0.remove(run).ok_or("unknown_run")?;
-            self.skill_counted(&r.name, true)?;
-            return Ok(RunStatus::Done {
-                run: run.to_string(),
-                skill: r.name,
-            });
-        }
-        Ok(RunStatus::Next(body_skills::step_of(run, r)))
-    }
-
-    /// ENW-34: the current step's control is not on the screen. Tries the visible control with the most similar
-    /// name (same role, `body_resolve::MIN_RATIO`, clear lead `MIN_LEAD`) before the executor asks a model. On a
-    /// match the run's current step uses the new target (in memory only; the stored skill is unchanged) and the
-    /// updated step is returned with it. Irreversible steps or candidates answer `Stop` (a person decides).
-    ///
-    /// # Errors
-    /// `unknown_run`, `bad_control`, `too_many_controls`.
-    pub fn skill_resolve(
-        &mut self,
-        run: &str,
-        visible: &[String],
-    ) -> Result<(crate::body_resolve::Resolution, Option<NextStep>), String> {
-        let r = self.runs.0.get_mut(run).ok_or("unknown_run")?;
-        let action = r.skill.steps[r.index].action.clone();
-        let res = crate::body_resolve::resolve(&action.kind, &action.target, visible)?;
-        if let crate::body_resolve::Resolution::Matched { target, .. } = &res {
-            // SECURITY: only this in-memory run changes; the journaled skill and its digest stay as recorded.
-            r.skill.steps[r.index].action.target = target.clone();
-            return Ok((res, Some(body_skills::step_of(run, r))));
-        }
-        Ok((res, None))
-    }
-
-    /// Abandons a run (counted as a failure).
-    ///
-    /// # Errors
-    /// `unknown_run`, journal errors.
-    pub fn skill_abort(&mut self, run: &str) -> Result<(), String> {
-        let r = self.runs.0.remove(run).ok_or("unknown_run")?;
-        self.skill_counted(&r.name, false)
-    }
-
-    fn skill_counted(&mut self, name: &str, ok: bool) -> Result<(), String> {
-        self.fac.0.skills()?.check_known(name)?;
-        self.commit(
-            &Op::SkillCount {
-                name: name.to_string(),
-                ok,
-            },
-            self.next_t(),
-        )
     }
 
     /// The competence ledger (read-only; assess with [`Body::competence_assess`]).
@@ -5052,7 +4816,7 @@ impl Body {
             return Err("body_poisoned: open it again".into());
         }
         let id = self.fac.0.code()?.next_id();
-        let d = undo_dir_in(&self.dir)?;
+        let d = undo_dir(&self.dir)?;
         write_undo(&d, id, before)?;
         // Budget (CWE-400): newest first, keep while the total fits; the new file always stays.
         let mut kept: Vec<(u64, u64, PathBuf)> = Vec::new();
@@ -5472,47 +5236,7 @@ impl Body {
     /// # Errors
     /// `history_trimmed` when `at` is before the oldest kept state; damage as in [`Body::open`].
     pub fn history_at(dir: &Path, at: u64) -> Result<Body, String> {
-        let (c, start, cbytes) = base_state(dir)?;
-        if at < c.base_t {
-            return Err("history_trimmed: the body keeps history from its last trim on".into());
-        }
-        let mut fac = start;
-        let jf = open_journal(dir, &c)?;
-        let end = scan(&jf, 0, None, c.base_seq, &c.base_head, c.base_t, |r, _| {
-            if r.t > at {
-                return Ok(false);
-            }
-            fac.apply(&parse_op(r.op, r.seq)?, r.t)?;
-            Ok(true)
-        })?;
-        Ok(Body {
-            dir: dir.to_path_buf(),
-            fac: FacultiesBox(fac),
-            checkpoint_bytes: cbytes,
-            seq: end.seq,
-            head: end.head,
-            last_t: end.last_t,
-            journal_len: end.end,
-            ckpt: c,
-            writer: None,
-            poisoned: false,
-            runs: Runs::default(),
-            half_life_ms: body_competence::DEFAULT_HALF_LIFE_MS,
-            auto_fold: 0,
-            rng: SystemRandom::new(),
-            undo_budget: MAX_UNDO_BYTES,
-            tail_on: false,
-            pending_ends: Vec::new(),
-            durable_ends: false,
-            history_keep: 0,
-            tail_mark_len: end.end,
-            tail_facs: 0,
-            keyed_data: KEYED_FACULTIES,
-            tail_ix_bytes: 0,
-            tail_seq: 0,
-            last_start: end.end,
-            last_prev: String::new(),
-        })
+        history_from(dir, open_history(dir)?, at)
     }
 
     /// Lists the journal records (oldest first) with `t` in `from..=to`, at most `limit`.
@@ -5721,6 +5445,82 @@ impl Body {
             head_found,
         })
     }
+}
+
+/// A body's kept history, opened: its checkpoint, the state its journal starts from and the journal itself. One view: a
+/// writer that trims the body later replaces the files, not what is open here.
+struct History {
+    ckpt: Ckpt,
+    start: Faculties,
+    checkpoint_bytes: u64,
+    journal: File,
+}
+
+/// Opens the history of the body in `dir`.
+///
+/// # Errors
+/// As [`Body::open`]. A reader racing a writer's `trim` may find a file its checkpoint names already replaced, so it
+/// reads the checkpoint again, twice at most.
+fn open_history(dir: &Path) -> Result<History, String> {
+    let mut tries = 0;
+    loop {
+        let r = base_state(dir).and_then(|(ckpt, start, checkpoint_bytes)| {
+            Ok(History {
+                journal: open_journal(dir, &ckpt)?,
+                ckpt,
+                start,
+                checkpoint_bytes,
+            })
+        });
+        match r {
+            Err(_) if tries < 2 => tries += 1,
+            r => return r,
+        }
+    }
+}
+
+/// The body in `dir` as it was at time `at`, read-only: the history's start plus every record up to and including `at`
+/// ([`Body::history_at`]). `journal_len` is where the last of them ends.
+fn history_from(dir: &Path, h: History, at: u64) -> Result<Body, String> {
+    let (c, mut fac) = (h.ckpt, h.start);
+    if at < c.base_t {
+        return Err("history_trimmed: the body keeps history from its last trim on".into());
+    }
+    let end = scan(&h.journal, 0, None, c.base_seq, &c.base_head, c.base_t, |r, _| {
+        if r.t > at {
+            return Ok(false);
+        }
+        fac.apply(&parse_op(r.op, r.seq)?, r.t)?;
+        Ok(true)
+    })?;
+    Ok(Body {
+        dir: dir.to_path_buf(),
+        fac: FacultiesBox(fac),
+        checkpoint_bytes: h.checkpoint_bytes,
+        seq: end.seq,
+        head: end.head,
+        last_t: end.last_t,
+        journal_len: end.end,
+        ckpt: c,
+        writer: None,
+        poisoned: false,
+        runs: runs::Runs::default(),
+        half_life_ms: body_competence::DEFAULT_HALF_LIFE_MS,
+        auto_fold: 0,
+        rng: SystemRandom::new(),
+        undo_budget: MAX_UNDO_BYTES,
+        tail_on: false,
+        pending_ends: Vec::new(),
+        durable_ends: false,
+        history_keep: 0,
+        tail_mark_len: end.end,
+        tail_facs: 0,
+        keyed_data: KEYED_FACULTIES,
+        tail_ix_bytes: 0,
+        tail_seq: 0,
+        last_start: end.end,
+        last_prev: String::new(),
+    })
 }
 
 /// The state at the journal's base: genesis (empty) or the `base-<seq>.nxdbp` written by `trim`.
@@ -9135,127 +8935,64 @@ mod tests {
         }
     }
 
+    /// NXDB-93: a checkpoint names what its reader must know while the body uses it, in every place a checkpoint is
+    /// written, and a reader that lacks a feature says which one.
     #[test]
-    fn nxdb87_body_fork_at_moment() {
-        let src = tmp("nxdb87-src");
-        let dst = tmp("nxdb87-dst");
-        let mut b = Body::create(&src).unwrap();
-        let _t1 = b.task_add(None, "First", None, 1).unwrap();
-        let moment_after_first = b.last_t;
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        let _t2 = b.task_add(None, "Second", None, 2).unwrap();
-        drop(b);
-
-        let (forked, report) = Body::fork_at(&src, &dst, moment_after_first).expect("fork_at");
-        assert_eq!(report, ForkReport::default());
-        let st = forked.status().expect("status");
-        assert_eq!(st.tasks.pending, 1);
-        let ledger = forked.ledger().expect("ledger");
-        assert!(ledger.render_checklist().contains("First"));
-        assert!(!ledger.render_checklist().contains("Second"));
-        drop(forked);
-        Body::verify(&dst).expect("forked body hash chain verifies");
-        let _ = std::fs::remove_dir_all(&src);
-        let _ = std::fs::remove_dir_all(&dst);
-    }
-
-    /// A body whose history was cut can be forked too, and the fork holds the kept files its records name.
-    #[test]
-    fn a_fork_of_a_trimmed_body_holds_its_base_and_its_kept_files() {
-        use crate::body_saga::{CompensatingAction, Reversibility, SagaJournal};
-        use crate::body_saga_fs::{Class, FileSaga};
-        let (src, dst, root) = (tmp("fork-trim"), tmp("fork-trim-new"), tmp("fork-trim-root"));
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("a.txt"), b"one two").unwrap();
-        std::fs::write(root.join("gone.txt"), b"bye").unwrap();
-        let mut b = Body::create(&src).unwrap();
-        b.task_add(None, "before the cut", None, 1).unwrap();
-        b.trim().unwrap();
-        assert!(b.status().unwrap().base_seq > 0);
-        // A code edit with undo bytes, a saga step with a kept file, and an approval that was not used yet.
-        let old = b"one two";
-        let id = b.code_keep_before(old).unwrap();
-        b.code_edit(
-            id,
-            CodeEditRec {
-                root: "ab".repeat(8),
-                path: "a.txt".into(),
-                handle: "a.txt#one".into(),
-                before_sha: body_atlas::sha256_hex(old),
-                after_sha: body_atlas::sha256_hex(b"one three"),
-                before_len: old.len() as u64,
-                at_ms: 0,
-                undone: false,
-            },
-        )
-        .unwrap();
-        let undo = CompensatingAction {
-            kind: "k".into(),
-            target: "t".into(),
-            payload_json: "x".repeat(2000),
+    fn a_body_names_what_its_reader_must_know() {
+        let d = tmp("needs");
+        let needs = |f: &str| {
+            let r = PartitionReader::open(&d.join(f)).unwrap();
+            r.manifest().attrs.get(NEEDS_ATTR).cloned()
         };
-        let saga = SagaJournal::new();
-        saga.record(&mut b, "s", "a", "t", Reversibility::Compensable, Some(&undo), false)
-            .unwrap();
-        let files = FileSaga::open(&b, &root).unwrap();
-        let sid = files.begin(&mut b, "clean up").unwrap();
-        assert_eq!(files.external(&mut b, sid, Class::Irreversible, "send the mail", None, None).unwrap_err(), "needs_approval");
-        let step = files.pending(&b).unwrap()[0].id;
-        files.approve(&mut b, step).unwrap();
-        let moment = b.last_t;
-        std::thread::sleep(std::time::Duration::from_millis(3));
-        b.task_add(None, "after the moment", None, 1).unwrap();
-        let before = Body::verify(&src);
+        let mut b = Body::create(&d).unwrap();
+        b.set_auto_fold(0);
+        // A label with the marked bytes in its text is no peer label: JSON escapes the quotes.
+        let own = b.observe_tree("app", &screen("A", &["Next"])).unwrap();
+        b.label(&own.id, "\"peer_label\":true").unwrap();
+        b.fold().unwrap();
+        assert_eq!(needs(CHECKPOINT_FILE), None);
+        let peer = PeerState {
+            id: "ab".repeat(16),
+            app: "app".into(),
+            source: "tree".into(),
+            dhash: None,
+            nodes: 1,
+            label: Some("Peer".into()),
+        };
+        let op = Op::AtlasPeer {
+            states: vec![peer],
+            edges: vec![],
+        };
+        let t = b.next_t();
+        b.commit(&op, t).unwrap();
+        b.fold().unwrap();
+        assert_eq!(needs(CHECKPOINT_FILE).as_deref(), Some("peer_labels"));
+        b.trim().unwrap();
+        assert_eq!(needs(&base_name(b.ckpt.base_seq)).as_deref(), Some("peer_labels"));
+        // The person's own label replaces the peer's: nothing special is needed any more.
+        b.label(&"ab".repeat(16), "Mine").unwrap();
+        b.fold().unwrap();
+        assert_eq!(needs(CHECKPOINT_FILE), None);
         drop(b);
-        before.unwrap();
 
-        let (f, report) = Body::fork_at(&src, &dst, moment).unwrap();
-        assert_eq!(
-            (report.undo_files_copied, report.saga_files_copied, report.approvals_withdrawn),
-            (1, 1, 1),
-            "{report:?}"
-        );
-        assert_eq!((report.undo_files_missing, report.saga_files_missing), (0, 0));
-        assert_eq!(f.code_before(id).unwrap(), old);
-        assert_eq!(saga.list(&f, None, 5).unwrap()[0].compensating.as_ref().unwrap(), &undo);
-        let list = f.ledger().unwrap().render_checklist();
-        assert!(list.contains("before the cut") && !list.contains("after the moment"), "{list}");
-        // SECURITY: the approval belongs to the old body; the fork asks again (OWASP LLM06).
-        let mut f = f;
-        assert_eq!(files.pending(&f).unwrap().len(), 1);
-        assert_eq!(
-            files.external(&mut f, sid, Class::Irreversible, "send the mail", None, Some(step)).unwrap_err(),
-            "approval_mismatch"
-        );
-        drop(f);
-        let v = Body::verify(&dst).unwrap();
-        assert!(v.checkpoint_matches && v.undo_files_checked == 1);
-        let mut old_body = Body::open_rw(&src).unwrap();
-        files
-            .external(&mut old_body, sid, Class::Irreversible, "send the mail", None, Some(step))
-            .unwrap();
-        drop(old_body);
-
-        // Nothing is written over, into the old body, or left behind.
-        assert!(Body::fork_at(&src, &dst, moment).unwrap_err().contains("not empty"));
-        assert!(Body::fork_at(&src, &src.join("inside"), moment)
-            .unwrap_err()
-            .contains("inside the old one"));
-        assert!(Body::fork_at(&src, &tmp("fork-early"), 1).unwrap_err().starts_with("history_trimmed"));
-        // A damaged kept file stops the fork, and no half body stays.
-        std::fs::write(src.join(UNDO_DIR).join(undo_name(id)), b"changed").unwrap();
-        let bad = tmp("fork-bad");
-        assert!(Body::fork_at(&src, &bad, moment).unwrap_err().contains("undo bytes"));
-        assert!(!bad.exists());
-        let parent = bad.parent().unwrap();
-        let mark = format!(".{}.fork-", bad.file_name().unwrap().to_string_lossy());
-        assert!(!std::fs::read_dir(parent)
-            .unwrap()
-            .flatten()
-            .any(|e| e.file_name().to_string_lossy().starts_with(&mark)));
-        for d in [&src, &dst, &root] {
-            let _ = std::fs::remove_dir_all(d);
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        // A list from a later version: the first name this one does not know.
+        assert!(check_needs(None).is_ok() && check_needs(Some("peer_labels")).is_ok());
+        let e = check_needs(Some("peer_labels,later_thing,other")).unwrap_err();
+        assert!(e.starts_with("body_needs: ") && e.contains("later_thing"), "{e}");
+        // SECURITY: a name off the allow-list is never repeated (CWE-117).
+        for bad in [
+            "",
+            "peer_labels,,x",
+            "peer_labels,",
+            "x\ny",
+            "A",
+            "a b",
+            &"a".repeat(41),
+        ] {
+            assert_eq!(check_needs(Some(bad)).unwrap_err(), "bad body checkpoint", "{bad:?}");
         }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The checkpoint `name` in `d` as an nxdb without the label marks wrote it: no `peer_label`, no `body_needs`.
@@ -9341,24 +9078,24 @@ mod tests {
         };
         let want = (vec!["my drafts".to_string(), "my sent".to_string()], 1);
         assert_eq!(shared(&Body::open(&d).unwrap()), want);
-        // Every checkpoint of this nxdb names what a reader must know.
-        let needs = |d: &Path| {
+        // Every checkpoint of this nxdb says that its labels are marked.
+        let marked = |d: &Path| {
             let r = PartitionReader::open(&d.join(CHECKPOINT_FILE)).unwrap();
-            r.manifest().attrs.get("body_needs").cloned()
+            r.manifest().attrs.contains_key(MARKS_ATTR)
         };
-        assert_eq!(needs(&d).as_deref(), Some("peer_labels"));
+        assert!(marked(&d));
 
         as_older_nxdb(&d, CHECKPOINT_FILE);
-        assert_eq!(needs(&d), None);
+        assert!(!marked(&d));
         assert!(Body::verify(&d).unwrap().checkpoint_matches);
         assert_eq!(shared(&Body::open(&d).unwrap()), want, "asked from the journal, nothing written");
-        assert_eq!(needs(&d), None);
+        assert!(!marked(&d));
         // The next fold writes the marks.
         let mut b = Body::open_rw(&d).unwrap();
         b.task_add(None, "one", None, 1).unwrap();
         b.fold().unwrap();
         drop(b);
-        assert_eq!(needs(&d).as_deref(), Some("peer_labels"));
+        assert!(marked(&d));
         assert!(Body::verify(&d).unwrap().checkpoint_matches);
         assert_eq!(shared(&Body::open(&d).unwrap()), want);
 
@@ -9381,13 +9118,5 @@ mod tests {
         assert!(Body::verify(&d).unwrap().checkpoint_matches);
         assert_eq!(shared(&Body::open(&d).unwrap()), (vec!["my sent".to_string()], 2));
         let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn nxdb93_needs_list_reports_missing_feature_by_name() {
-        assert!(check_needs(None).unwrap().is_empty());
-        assert_eq!(check_needs(Some("peer_labels")).unwrap(), vec!["peer_labels"]);
-        let err = check_needs(Some("peer_labels, future_quantum_sync")).unwrap_err();
-        assert!(err.contains("future_quantum_sync"), "{err}");
     }
 }

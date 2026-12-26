@@ -2,9 +2,9 @@
 // File: crates/nxdb/src/store_variants.rs   (module `store::variants`)
 // Purpose: Audit 2026-12-19 item 22 (word folding / stemming), built as an opt-in QUERY-TIME fallback, so no store
 //          format changes: when a query has no exact match, each word is tried in its common English inflections
-//          (plural / singular, -ing / -ed) that the store's router actually knows, and documents holding one of
-//          those phrasings exactly are returned. Measured (docs/research/nxdb-word-variants.md): with one inflected
-//          word, the source document was found for 50 -> 185 of 200 queries (seed 61) and 46 -> 179 (seed 62).
+//          (plural / singular, -ing, -ed, -er) that the store's router actually knows, and documents holding one of
+//          those phrasings exactly are returned. Measured in docs/research/nxdb-word-variants.md. The notebook ranks
+//          its passages with the same forms (NXDB-97).
 // Inputs:  the query text (untrusted, already capped by the caller at 64 KiB); the open store's router.
 // Outputs: a `QueryReport`, path `variant` when a variant answered (its text in `variant`), else the plain report.
 // Security controls:
@@ -22,78 +22,162 @@ use crate::router::tokens;
 pub const MAX_VARIANTS: usize = 32;
 /// Words of a query that get variants (longer queries are left alone: exact phrasing matters more there).
 const MAX_QUERY_WORDS: usize = 8;
-/// Forms tried per word (the word itself excluded).
-const MAX_FORMS: usize = 6;
+/// Most forms given per word (the word itself excluded). Forms that are no words (`loade`) cost one lookup each:
+/// callers use only the forms that the store (`query_with_variants`) or the passages (`notebook`) really hold.
+const MAX_FORMS: usize = 24;
 
-/// Common English inflections of `w` (lower-case ASCII letters, 3+ letters), most likely first. Not a full
-/// stemmer: plural / singular, -ing and -ed, with the usual `y`/`ies` and silent-`e` spellings.
+/// True for a, e, i, o and u.
+fn vowel(b: u8) -> bool {
+    b"aeiou".contains(&b)
+}
+
+/// The words `w` may be the plural (or the -s form) of, most likely first; empty when it has no such ending.
+fn singulars(w: &str) -> Vec<String> {
+    if let Some(stem) = w.strip_suffix("ies") {
+        return vec![format!("{stem}y"), format!("{stem}ie")];
+    }
+    match w.strip_suffix('s') {
+        Some(stem) if !stem.ends_with('s') => match stem.strip_suffix('e') {
+            // `modules` / `module`, `boxes` / `box`.
+            Some(short) => vec![stem.to_string(), short.to_string()],
+            None => vec![stem.to_string()],
+        },
+        _ => Vec::new(),
+    }
+}
+
+/// The words that `w` may be the -ing, -ed or -er form of, most likely first; empty when it has no such ending.
+///
+/// The stem of -ing and -ed must hold a vowel (`string` and `thing` are no forms of `str` and `th`), and -er comes off
+/// only when 4 letters stay, or 3 before a doubled letter (`runner`), so `user`, `other` and `over` stay whole.
+fn verb_stems(w: &str) -> Vec<String> {
+    let (stem, least) = if let Some(s) = w.strip_suffix("ing").or_else(|| w.strip_suffix("ed")) {
+        (s, 2)
+    } else if let Some(s) = w.strip_suffix("er") {
+        (s, 4)
+    } else {
+        return Vec::new();
+    };
+    if !stem.bytes().any(|b| vowel(b) || b == b'y') {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    // `copied` / `copy`, `copier` / `copy`.
+    if let Some(s) = stem.strip_suffix('i') {
+        out.push(format!("{s}y"));
+    }
+    if stem.len() >= least {
+        out.push(stem.to_string());
+    }
+    if stem.len() + 1 >= least {
+        out.push(format!("{stem}e"));
+    }
+    // `mapping` / `map`: the doubled last letter goes.
+    if let [.., x, y] = stem.as_bytes() {
+        if x == y && !vowel(*y) && stem.len() >= 4 {
+            out.push(stem[..stem.len() - 1].to_string());
+        }
+    }
+    out
+}
+
+/// The -s, -ing, -ed, -er and -ers forms of the base word `b`, in this order.
+fn derived(b: &str) -> [Vec<String>; 5] {
+    let bytes = b.as_bytes();
+    let (last, before) = (
+        bytes[bytes.len() - 1],
+        bytes.get(bytes.len().wrapping_sub(2)).copied().unwrap_or(b'a'),
+    );
+    // `copy` / `copies`, but `key` / `keys`.
+    if last == b'y' && !vowel(before) {
+        let s = &b[..b.len() - 1];
+        return [
+            vec![format!("{s}ies")],
+            vec![format!("{b}ing")],
+            vec![format!("{s}ied")],
+            vec![format!("{s}ier")],
+            vec![format!("{s}iers")],
+        ];
+    }
+    let hiss = ["ss", "sh", "ch", "x", "z"].iter().any(|e| b.ends_with(e));
+    let plural = vec![if hiss { format!("{b}es") } else { format!("{b}s") }];
+    if last == b'e' {
+        let s = &b[..b.len() - 1];
+        let er = b.len() >= 4;
+        return [
+            plural,
+            vec![format!("{s}ing")],
+            vec![format!("{b}d")],
+            if er { vec![format!("{b}r")] } else { Vec::new() },
+            if er { vec![format!("{b}rs")] } else { Vec::new() },
+        ];
+    }
+    // `map` / `mapping`: one vowel between two consonants doubles the last letter (some longer words do, some do not).
+    let doubles =
+        bytes.len() >= 3 && !vowel(last) && !b"wxy".contains(&last) && vowel(before) && !vowel(bytes[bytes.len() - 3]);
+    let with = |end: &str, plain: bool| {
+        let mut v = Vec::new();
+        if doubles {
+            v.push(format!("{b}{}{end}", last as char));
+        }
+        if plain {
+            v.push(format!("{b}{end}"));
+        }
+        v
+    };
+    let er = b.len() >= 4;
+    [
+        plural,
+        with("ing", true),
+        with("ed", true),
+        with("er", er),
+        with("ers", er),
+    ]
+}
+
+/// The other forms of the English word `w` (lower-case ASCII letters, 3+ letters), most likely first: singular and
+/// plural, -ing, -ed, -er and -ers of the same stem, with the usual spellings (`y` / `ies`, silent `e`, doubled last
+/// letter). Not a full stemmer: no irregular forms and no other endings (`configure` / `configuration`).
+///
+/// The rule works both ways (`loader` gives `loading`, and `loading` gives `loader`), so it does not matter which of
+/// the two the question has and which the text has. Some of the forms are no words: see `MAX_FORMS`.
 pub fn inflections(w: &str) -> Vec<String> {
     if w.len() < 3 || !w.bytes().all(|b| b.is_ascii_lowercase()) {
         return Vec::new();
     }
+    // The words `w` can come from, closest first; `whole` marks those that can take -ing, -ed and -er themselves.
+    let mut bases: Vec<(String, bool)> = Vec::new();
+    for s in std::iter::once(w.to_string())
+        .chain(singulars(w))
+        .filter(|s| s.len() >= 2)
+    {
+        let stems = verb_stems(&s);
+        bases.push((s, stems.is_empty()));
+        bases.extend(stems.into_iter().filter(|x| x.len() >= 2).map(|x| (x, true)));
+    }
     let mut out: Vec<String> = Vec::new();
-    let mut add = |s: String| {
-        if s.len() >= 2 && s != w && !out.contains(&s) {
-            out.push(s);
+    let mut add = |s: &String| {
+        if out.len() < MAX_FORMS && s.len() >= 2 && s != w && !out.contains(s) {
+            out.push(s.clone());
         }
     };
-    if let Some(stem) = w.strip_suffix("ies") {
-        add(format!("{stem}y"));
-    } else if let Some(stem) = w.strip_suffix("es") {
-        add(stem.to_string());
-        add(format!("{stem}e"));
-    } else if let Some(stem) = w.strip_suffix('s').filter(|_| !w.ends_with("ss")) {
-        add(stem.to_string());
+    let forms: Vec<[Vec<String>; 5]> = bases.iter().map(|(b, _)| derived(b)).collect();
+    // Singular or plural first: the mismatch people type most. Then the words it can come from.
+    let singular = singulars(w);
+    if singular.is_empty() {
+        forms[0][0].iter().for_each(&mut add);
     }
-    if let Some(stem) = w.strip_suffix("ing") {
-        add(stem.to_string());
-        add(format!("{stem}e"));
-        add(format!("{stem}s"));
-    } else if let Some(stem) = w.strip_suffix("ed") {
-        add(stem.to_string());
-        add(format!("{stem}e"));
-        add(format!("{stem}s"));
-    } else if let Some(stem) = w.strip_suffix("ers").filter(|s| s.len() >= 4) {
-        add(stem.to_string());
-        add(format!("{stem}e"));
-        add(format!("{stem}s"));
-    } else if let Some(stem) = w.strip_suffix("er").filter(|s| s.len() >= 4) {
-        // Require stem length >= 4 so short words like "user", "her", "other", "over" are not over-stripped.
-        add(stem.to_string());
-        add(format!("{stem}e"));
-        add(format!("{stem}s"));
-        add(format!("{stem}ed"));
-        add(format!("{stem}ing"));
-    }
-    if !w.ends_with('s') || w.ends_with("ss") {
-        if let Some(stem) = w.strip_suffix('y') {
-            add(format!("{stem}ies"));
-        } else if w.ends_with("ss") || w.ends_with("sh") || w.ends_with("ch") || w.ends_with('x') {
-            add(format!("{w}es"));
-        } else {
-            add(format!("{w}s"));
-        }
-        if !w.ends_with("er") {
-            if w.ends_with('e') {
-                if w.len() >= 4 {
-                    add(format!("{w}r"));
-                }
-                if let Some(stem) = w.strip_suffix('e') {
-                    add(format!("{stem}ing"));
-                    add(format!("{w}d"));
-                }
-            } else {
-                if w.len() >= 4 {
-                    add(format!("{w}er"));
-                }
-                if !w.ends_with("ing") && !w.ends_with("ed") {
-                    add(format!("{w}ing"));
-                    add(format!("{w}ed"));
-                }
+    singular.iter().chain(bases.iter().map(|(b, _)| b)).for_each(&mut add);
+    // One kind of form after the other, over all of these words: `loads` is a likelier mismatch than `loaders`.
+    for kind in 0..5 {
+        for ((b, whole), f) in bases.iter().zip(&forms) {
+            // A plural has no plural of its own, and `loading` has no `loadinging`.
+            let again = kind == 0 && b.ends_with('s') && !b.ends_with("ss");
+            if !again && (*whole || kind == 0) {
+                f[kind].iter().for_each(&mut add);
             }
         }
     }
-    out.truncate(MAX_FORMS);
     out
 }
 
@@ -145,11 +229,15 @@ impl Store {
             .map(|w| inflections(w).into_iter().filter(|f| self.index.knows(f)).collect())
             .collect();
         let mut cands: Vec<Vec<String>> = Vec::new();
-        for (i, fi) in forms.iter().enumerate() {
-            for f in fi {
-                let mut v = words.clone();
-                v[i] = f.clone();
-                cands.push(v);
+        // The likeliest form of every word first, then the second form of every word: a small `max_variants` then
+        // reaches the last word of the question too.
+        for rank in 0..forms.iter().map(Vec::len).max().unwrap_or(0) {
+            for (i, fi) in forms.iter().enumerate() {
+                if let Some(f) = fi.get(rank) {
+                    let mut v = words.clone();
+                    v[i] = f.clone();
+                    cands.push(v);
+                }
             }
         }
         for (i, fi) in forms.iter().enumerate() {
@@ -211,20 +299,71 @@ mod tests {
     fn inflections_cover_the_common_forms() {
         let has = |w: &str, f: &str| inflections(w).iter().any(|x| x == f);
         assert!(has("rivers", "river") && has("river", "rivers"));
-        assert!(has("cities", "city") && has("city", "cities"));
-        assert!(has("boxes", "box") && has("box", "boxes"));
-        assert!(has("joining", "join") && has("join", "joining") && has("joined", "join"));
-        assert!(has("making", "make") && has("make", "making") && has("make", "makes"));
-        assert!(has("importer", "import") && has("importers", "import") && has("import", "importer"));
-        assert!(has("resolver", "resolve") && has("resolve", "resolver"));
-        assert!(!has("user", "us") && !has("her", "h") && !has("other", "oth"));
-        assert!(has("glass", "glasses") && !has("glass", "glas"));
-        // Non-ASCII, short, mixed case and digits are left alone; never more than MAX_FORMS.
+        assert!(has("cities", "city") && has("city", "cities") && has("key", "keys") && !has("key", "kies"));
+        assert!(has("boxes", "box") && has("box", "boxes") && has("glass", "glasses") && !has("glass", "glas"));
+        // Endings that only look like one are left alone.
+        assert!(!has("user", "us") && !has("user", "use") && !has("her", "h") && !has("other", "oth"));
+        assert!(!has("string", "str") && !has("thing", "the") && !has("over", "ov") && !has("over", "ove"));
+        // The likeliest forms come first: callers may try only some of them.
+        assert_eq!(inflections("river")[0], "rivers");
+        assert_eq!(inflections("rivers")[0], "river");
+        assert_eq!(inflections("loading")[..2], ["loadings", "load"]);
+        // Non-ASCII, short, mixed case and digits are left alone.
         assert!(inflections("über").is_empty() && inflections("ab").is_empty() && inflections("X1").is_empty());
-        assert!(
-            ["running", "cities", "joined", "make", "importer", "import", "resolver"]
+    }
+
+    /// NXDB-97: whichever form the question has and whichever the text has, the one leads to the other.
+    #[test]
+    fn nxdb97_every_form_leads_to_every_other_form() {
+        let families: [&[&str]; 8] = [
+            &["load", "loads", "loading", "loaded", "loader", "loaders"],
+            &["import", "imports", "importing", "imported", "importer", "importers"],
+            &["resolve", "resolves", "resolving", "resolved", "resolver", "resolvers"],
+            &["map", "maps", "mapping", "mapped", "mapper", "mappers"],
+            &[
+                "commit",
+                "commits",
+                "committing",
+                "committed",
+                "committer",
+                "committers",
+            ],
+            &["copy", "copies", "copying", "copied", "copier", "copiers"],
+            &["watch", "watches", "watching", "watched", "watcher", "watchers"],
+            &["use", "uses", "using", "used"],
+        ];
+        for family in families {
+            for (a, b) in family
                 .iter()
-                .all(|w| inflections(w).len() <= super::MAX_FORMS)
-        );
+                .flat_map(|a| family.iter().map(move |b| (*a, *b)))
+                .filter(|(a, b)| a != b)
+            {
+                assert!(
+                    inflections(a).iter().any(|x| x == b),
+                    "{a} does not give {b}: {:?}",
+                    inflections(a)
+                );
+            }
+        }
+        // SECURITY: bounded for any word, also one made of endings only (CWE-400), and never the word itself.
+        for w in [
+            "ingedererses",
+            "sssssss",
+            "eeeeeee",
+            "yyyyy",
+            "ings",
+            "eds",
+            "ers",
+            "ies",
+            "xes",
+            "caches",
+        ] {
+            let forms = inflections(w);
+            assert!(
+                forms.len() <= super::MAX_FORMS && forms.iter().all(|f| f != w && f.len() >= 2),
+                "{w}: {forms:?}"
+            );
+        }
+        assert!(inflections(&"ab".repeat(30_000)).len() <= super::MAX_FORMS);
     }
 }

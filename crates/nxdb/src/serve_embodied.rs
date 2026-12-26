@@ -1,23 +1,26 @@
 // =============================================================================
 // File: crates/nxdb/src/serve_embodied.rs
-// Purpose: NXDB-58.W2 / W13: the body directory (body_directory.rs), the reputation book (body_reputation.rs) and the gap
-//          board (serve_gaps.rs) of `nxdb serve --embodied`, each on a body of its own under `<store>/embodied/`. Off by default. serve.rs owns
-//          HTTP, auth, rate limits and audit; this file turns a checked request into an answer.
+// Purpose: NXDB-58.W2 / W13 and NXDB-68: the body directory (body_directory.rs), the reputation book
+//          (body_reputation.rs) and the gap board (serve_gaps.rs) of `nxdb serve --embodied`, each on a body of its own
+//          under `<store>/embodied/`. Off by default. serve.rs owns HTTP, auth, rate limits and audit; this file turns a
+//          checked request into an answer.
 //            GET  /v1/bodies?capability=&app=&os=&sandbox=&device=&after=&limit=   who can do this? (any token)
 //            POST /v1/bodies                a machine's own signed advert or withdrawal (any token, hourly budget)
 //            GET  /v1/reputation/{node key} a machine's counts and score (any token)
 //            POST /v1/reputation            one [`Event`] from the reporter (admin token)
-//            GET, POST /v1/embodied/gaps    what agents cannot do yet (any token; the board is serve_gaps.rs)
+//            GET  /v1/embodied/gaps?kind=&app=   what agents cannot do yet, from k machines on (any token)
+//            POST /v1/embodied/gaps         a machine's own signed report (any token, hourly budget)
 // Inputs:  request parts (UNTRUSTED), the witnessed receipt-log heads and revocation list of this store.
 // Outputs: (status, JSON).
 // Security controls:
-//   - NIST AC-3 / AC-6, CM-7: opt-in; only an admin reports outcomes; an advert needs its machine's own signature.
+//   - NIST AC-3 / AC-6, CM-7: opt-in; only an admin reports outcomes; an advert and a gap report need their machine's
+//     own signature.
 //   - CWE-345: `logged` is accepted only against a tree head this server witnessed itself (`--receipt-log-key`).
-//   - EMB-47: a machine whose key is on the held master-signed revocation list cannot be listed or advertise; a list that
-//     cannot be read stops the directory (CWE-636, fail closed).
+//   - EMB-47: a machine whose key is on the held master-signed revocation list cannot be listed, advertise or report; a
+//     list that cannot be read stops the directory and the reports (CWE-636, fail closed).
 //   - CWE-20 / CWE-400: strict event and advert shapes; directory answers of at most 200 entries.
 //   - CWE-209: fixed short codes; body and file errors are `io`.
-// Dependencies: serde, serde_json (pinned); body_directory.rs, body_reputation.rs, serve_witness.rs.
+// Dependencies: serde, serde_json (pinned); body_directory.rs, body_reputation.rs, serve_gaps.rs, serve_witness.rs.
 // =============================================================================
 
 use serde::{Deserialize, Serialize};
@@ -30,7 +33,8 @@ use crate::body::Body;
 use crate::body_directory::{open_or_create, Directory, Listed, Query, SignedAdvert, MAX_PAGE};
 use crate::body_reputation as rep;
 use crate::body_witness::Witnessed;
-use crate::serve_gaps::{GapBoard, Report};
+use crate::named_json;
+use crate::serve_gaps::{Board, SignedGap};
 use crate::serve_witness as heads;
 
 /// One reputation event (`op` names it).
@@ -59,6 +63,13 @@ pub enum Event {
     Witness { node: String, verdict: Witnessed },
 }
 
+/// The structs inside an [`Event`]; every other field passes unread.
+#[derive(Deserialize)]
+struct EventStructs {
+    #[serde(rename = "verdict")]
+    _verdict: Option<Witnessed>,
+}
+
 /// What `serve_witness::revocations_stamp` answers: the list file's length and time, and the lists stored so far.
 type Stamp = (u64, Option<std::time::SystemTime>, u64);
 
@@ -66,7 +77,7 @@ type Stamp = (u64, Option<std::time::SystemTime>, u64);
 pub struct Embodied {
     directory: Mutex<Directory>,
     book: Mutex<Body>,
-    gaps: Mutex<GapBoard>,
+    gaps: Mutex<Board>,
     revoked: Mutex<Option<(Stamp, BTreeSet<String>)>>,
 }
 
@@ -84,10 +95,11 @@ fn code(e: String) -> String {
 
 fn status(code: &str) -> u16 {
     match code {
-        "io" | "bad_head" | "wrong_key" | "bad_list" | "damaged_gap" => 500,
+        "io" | "bad_head" | "wrong_key" | "bad_list" => 500,
         "unknown_task" => 404,
         "revoked" => 403,
         "directory_full" | "too_many_records" => 503,
+        "daily_limit" => 429,
         c if c.starts_with("bad_") || c == "not_independent" || c == "receipt_mismatch" => 400,
         _ => 409,
     }
@@ -101,7 +113,7 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Embodied {
-    /// Opens (or creates) the three under `<root>/embodied/`.
+    /// Opens (or creates) the three books under `<root>/embodied/`.
     ///
     /// # Errors
     /// Body errors: a damaged or locked book stops the server instead of starting empty (CWE-636).
@@ -111,7 +123,7 @@ impl Embodied {
         Ok(Embodied {
             directory: Mutex::new(Directory::open(&d.join("directory"))?),
             book: Mutex::new(open_or_create(&d.join("reputation"))?),
-            gaps: Mutex::new(GapBoard::open(&d.join("gaps"))?),
+            gaps: Mutex::new(Board::open(&d.join("gaps"), crate::body_receipts::now_ms())?),
             revoked: Mutex::new(None),
         })
     }
@@ -137,7 +149,7 @@ impl Embodied {
     /// `POST /v1/bodies`.
     pub fn advertise(&self, root: &Path, revocations_key: Option<&str>, body: &[u8], now: i64) -> (u16, Value) {
         answer((|| {
-            let s: SignedAdvert = serde_json::from_slice(body).map_err(|_| "bad_advert")?;
+            let s: SignedAdvert = named_json::read(body).map_err(|_| "bad_advert")?;
             let a = crate::body_directory::verify(&s)?;
             if self.with_revoked(root, revocations_key, |r| r.contains(&a.node_key))? {
                 return Err("revoked".into());
@@ -203,6 +215,9 @@ impl Embodied {
     pub fn event(&self, root: &Path, log_key: Option<&str>, body: &[u8], now: i64) -> (u16, Value) {
         answer((|| {
             let e: Event = serde_json::from_slice(body).map_err(|_| "bad_event")?;
+            // SECURITY: serde reads a tagged enum through a buffer that also takes lists, so the structs in it are read
+            // once more from named fields only (NXDB-100, CWE-436).
+            named_json::read::<EventStructs>(body).map_err(|_| "bad_event")?;
             // Read the witnessed head before taking the book's lock.
             let proven = match &e {
                 Event::Logged { size, proof, .. } => {
@@ -249,18 +264,28 @@ impl Embodied {
         })())
     }
 
-    /// `POST /v1/embodied/gaps` (NXDB-68): stores what `reporter` (the id of the access token, never something the
-    /// request says) cannot do. `k` is how many reporters a row needs before it is listed.
-    pub fn report_gap(&self, reporter: &str, r: &Report, k: usize, now: i64) -> (u16, Value) {
-        answer(
-            locked(&self.gaps)
-                .report(reporter, r, now)
-                .map(|()| json!({"recorded": true, "reporters_needed": k})),
-        )
+    /// `POST /v1/embodied/gaps` (NXDB-68): a machine's own signed report. The answer is the gateway's: how many machines
+    /// a row needs, never how many it has (CWE-359).
+    pub fn report_gap(
+        &self,
+        root: &Path,
+        revocations_key: Option<&str>,
+        body: &[u8],
+        k: usize,
+        now: i64,
+    ) -> (u16, Value) {
+        answer((|| {
+            let s: SignedGap = named_json::read(body).map_err(|_| "bad_gap")?;
+            if self.with_revoked(root, revocations_key, |r| r.contains(&s.node_key))? {
+                return Err("revoked".into());
+            }
+            locked(&self.gaps).put(&s, now)?;
+            Ok(json!({"recorded": true, "reporters_needed": k}))
+        })())
     }
 
-    /// `GET /v1/embodied/gaps?kind=&app=` (NXDB-68): the rows with at least `k` reporters.
-    pub fn list_gaps(&self, kind: Option<&str>, app: Option<&str>, k: usize, now: i64) -> (u16, Value) {
+    /// `GET /v1/embodied/gaps` (NXDB-68): the rows that at least `k` machines reported.
+    pub fn gaps(&self, kind: Option<&str>, app: Option<&str>, k: usize, now: i64) -> (u16, Value) {
         answer(locked(&self.gaps).list(kind, app, k, now))
     }
 }

@@ -750,7 +750,7 @@ fn serve_refuses_a_folder_without_a_usable_store() {
         assert_eq!(srv.0.wait().unwrap().code(), Some(1));
     };
     refused(&t.0, "is not a store");
-    refused(&t.0.join("missing"), "is not a store");
+    refused(&t.0.join("missing"), "there is no folder");
     let st = small_store(&t);
     std::fs::write(st.join("router.nxdbp"), b"damaged").unwrap();
     refused(&st, "does not open");
