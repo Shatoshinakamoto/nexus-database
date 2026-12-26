@@ -615,6 +615,72 @@ fn nxdb70_an_action_that_cannot_be_undone_is_not_handed_out_again() {
     assert_eq!(answer["status"], json!("ask_person"));
 }
 
+/// NXDB-70, OWASP LLM06: the step that cannot be undone leaves the screen as it is (text typed into "Send to"). The screen
+/// never tells, so the person says that it is done; the run goes on after it, and only once.
+#[test]
+fn nxdb70_the_person_ends_a_step_that_the_screen_does_not_show() {
+    let (t, mut b) = new_body("cut-field");
+    let ids: Vec<String> = ["Inbox", "Transfer", "Sent"]
+        .iter()
+        .map(|n| b.observe_tree("bank", &screen(n, &["Go"])).unwrap().id)
+        .collect();
+    let (new, to) = (act("click", "button:New"), act("type", "edit:Send to"));
+    let (note, send) = (act("type", "edit:Note"), act("click", "button:Send"));
+    for _ in 0..3 {
+        b.record(&ids[0], &new, &ids[1], true).unwrap();
+        b.record(&ids[1], &to, &ids[1], true).unwrap();
+        b.record(&ids[1], &note, &ids[1], true).unwrap();
+        b.record(&ids[1], &send, &ids[2], true).unwrap();
+    }
+    let typing = nxdb::body_skills::Typing::Include;
+    b.skill_compile_with("pay", &ids[0], &ids[2], 3, None, typing).unwrap();
+    let texts = || BTreeMap::from([("text_1", "ann"), ("text_2", "rent")].map(|(k, v)| (k.to_string(), v.to_string())));
+    let run = b.skill_begin("pay", &ids[0], texts()).unwrap().run;
+    assert_eq!(b.skill_step_done(&run, 0).unwrap_err(), "screen_shows_it");
+    assert_eq!(next(b.skill_observe(&run, &ids[1]).unwrap()).action, to);
+    drop(b);
+    let mut b = Body::open_rw(&t.0).unwrap();
+    let asked = |b: &mut Body, index: usize| match b.skill_resume(&run, &ids[1], texts()).unwrap() {
+        RunStatus::AskPerson(n) => assert_eq!((n.index, n.text), (index, None)),
+        x => panic!("{x:?}"),
+    };
+    asked(&mut b, 1);
+    asked(&mut b, 1);
+    drop(b);
+
+    // On the command line: the runs with their steps, then the person's word. Given twice, it changes nothing more.
+    let nxdb = |args: &[&str]| {
+        let bin = env!("CARGO_BIN_EXE_nxdb");
+        let all = [&["body", "skill", args[0], t.0.to_str().unwrap()], &args[1..]].concat();
+        let o = std::process::Command::new(bin).args(all).output().unwrap();
+        let out = serde_json::from_slice(&o.stdout).unwrap_or(serde_json::Value::Null);
+        (o.status.code(), out, String::from_utf8(o.stderr).unwrap())
+    };
+    let (_, runs, _) = nxdb(&["runs"]);
+    assert_eq!((&runs[0]["run"], &runs[0]["index"]), (&json!(run), &json!(1)));
+    assert_eq!((&runs[0]["action"], &runs[0]["screen_stays"]), (&json!(to), &json!(true)));
+    assert_eq!(nxdb(&["step-done", &run, "one"]).0, Some(2));
+    assert_eq!(nxdb(&["step-done", &run]).0, Some(2));
+    let (code, said, _) = nxdb(&["step-done", &run, "1"]);
+    assert_eq!((code, &said["next"]), (Some(0), &json!(2)));
+    let (code, _, err) = nxdb(&["step-done", &run, "1"]);
+    assert!(code == Some(1) && err.contains("run_moved"), "{err}");
+    assert_eq!(nxdb(&["step-done", &run, "2"]).0, Some(1), "not handed out yet");
+
+    // The next step was not handed out yet, so it is handed out as always, not as one that may have been done.
+    let mut b = Body::open_rw(&t.0).unwrap();
+    let n = next(b.skill_resume(&run, &ids[1], texts()).unwrap());
+    assert_eq!((n.index, n.text.as_deref(), n.maybe_done), (2, Some("rent"), false));
+    assert!(next(b.skill_resume(&run, &ids[1], texts()).unwrap()).maybe_done);
+    assert_eq!(next(b.skill_observe(&run, &ids[1]).unwrap()).action, send);
+    let done = b.skill_observe(&run, &ids[2]).unwrap();
+    assert!(matches!(done, RunStatus::Done { .. }));
+    assert_eq!(b.skill_step_done(&run, 3).unwrap_err(), "unknown_run");
+    assert_eq!(b.skills().unwrap().get("pay").unwrap().ok, 1);
+    drop(b);
+    assert!(Body::verify(&t.0).unwrap().checkpoint_matches);
+}
+
 /// NXDB-70: a step of an imported skill that leaves the screen as it is.
 #[test]
 fn nxdb70_a_step_that_does_not_change_the_screen_may_have_been_done() {
@@ -718,6 +784,55 @@ fn typing_that_does_not_change_the_screen_is_never_left_out_without_a_word() {
     let (code, out, err) = nxdb(&["--typing", "skip"]);
     assert_eq!(code, Some(0), "{err}");
     assert!(out.contains("left_out") && out.contains("edit:Bcc"), "{out}");
+}
+
+/// Text that opens a list of suggestions, from which a step leads back, does not lie on the route either: it is asked for
+/// and named. A field that is the route's own step on one screen is not counted a second time.
+#[test]
+fn typing_that_opens_another_screen_for_a_moment_is_named_too() {
+    use nxdb::body_skills::Typing;
+    let (t, mut b) = new_body("typing-list");
+    let ids: Vec<String> = ["Inbox", "Compose", "Suggestions", "Sent"]
+        .iter()
+        .map(|n| b.observe_tree("mail", &screen(n, &["Go"])).unwrap().id)
+        .collect();
+    let (to, pick) = (act("type", "edit:To"), act("click", "button:Ann"));
+    let (new, send) = (act("click", "button:New"), act("click", "button:Send"));
+    for _ in 0..3 {
+        b.record(&ids[0], &new, &ids[1], true).unwrap();
+        b.record(&ids[1], &to, &ids[2], true).unwrap();
+        b.record(&ids[2], &pick, &ids[1], true).unwrap();
+        b.record(&ids[1], &send, &ids[3], true).unwrap();
+    }
+    let mut make = |name: &str, goal: &str, typing| b.skill_compile_with(name, &ids[0], goal, 3, None, typing);
+    assert_eq!(make("mail", &ids[3], Typing::Ask).unwrap_err(), "typing_left_out");
+    for (name, typing) in [("all", Typing::Include), ("bare", Typing::Skip)] {
+        let c = make(name, &ids[3], typing).unwrap();
+        assert_eq!(c.skill.steps.len(), 2);
+        let left = serde_json::to_value(&c).unwrap()["left_out"].take();
+        assert_eq!(left, json!([{"state": ids[1], "action": to, "to": ids[2]}]));
+    }
+    // Up to the list, the typing is the route's own step: nothing is left out, and it is typed once.
+    let c = make("list", &ids[2], Typing::Ask).unwrap();
+    assert_eq!((c.skill.params.len(), c.left_out.len()), (1, 0));
+    // The same when the field stayed on the screen at another time (nothing to suggest).
+    for _ in 0..3 {
+        b.record(&ids[1], &to, &ids[1], true).unwrap();
+    }
+    let c = b.skill_compile_with("list2", &ids[0], &ids[2], 3, None, Typing::Include);
+    assert_eq!(c.unwrap().skill.params.len(), 1);
+    // To the end, it is now a step that a skill can hold, and it is not named a second time.
+    let c = b.skill_compile_with("mail2", &ids[0], &ids[3], 3, None, Typing::Include).unwrap();
+    assert_eq!((c.skill.params.len(), c.left_out.len()), (1, 0));
+    drop(b);
+    let args = ["--from", &ids[0], "--goal", &ids[3], "--typing", "skip"];
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_nxdb"))
+        .args(["body", "skill", "compile", t.0.to_str().unwrap(), "cli"])
+        .args(args)
+        .output()
+        .unwrap();
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert!(o.status.success() && err.contains("does not type into \"edit:To\""), "{err}");
 }
 
 /// NXDB-70 (CWE-400): positions nobody comes back to give way, oldest first; open runs stay.

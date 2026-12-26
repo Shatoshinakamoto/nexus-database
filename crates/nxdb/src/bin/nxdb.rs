@@ -158,6 +158,8 @@ const USAGE: &str = "usage:
   nxdb body skill export <body-dir> <name>
   nxdb body skill import <body-dir> <export.json> [--peer]
   nxdb body skill forget <body-dir> <name>
+  nxdb body skill runs <body-dir>
+  nxdb body skill step-done <body-dir> <run> <index>
   nxdb body gap list <body-dir> [--app APP]
   nxdb body gap note <body-dir> --app APP --intent WORD --reason no_skill|no_route|diverged|gave_up
   nxdb body gap reports <body-dir> --app APP --app-version VERSION [--min-count 1..1000000] [--key-dir DIR]
@@ -2478,9 +2480,8 @@ fn cmd_body(args: &[String]) -> Result<(), (u8, String)> {
         }
         "task add" | "task dep" | "task next" | "task start" | "task finish" | "task recover" | "task list"
         | "task checklist" => body_task_cmd(args, sub, d),
-        "skill list" | "skill compile" | "skill suggest" | "skill export" | "skill import" | "skill forget" => {
-            body_skill_cmd(args, sub, d)
-        }
+        "skill list" | "skill compile" | "skill suggest" | "skill export" | "skill import" | "skill forget"
+        | "skill runs" | "skill step-done" => body_skill_cmd(args, sub, d),
         "gap list" | "gap note" | "gap reports" | "gap forget" | "competence assess" | "competence report"
         | "competence record" | "competence seed" => body_gap_competence_cmd(args, sub, d),
         "trail touch" | "trail end" | "trail recall" | "trail save" | "trail get" | "trail forget" | "wait observe"
@@ -2493,7 +2494,7 @@ fn cmd_body(args: &[String]) -> Result<(), (u8, String)> {
         _ => Err(usage(
             "body needs init, status, verify, fold, trim, observe, record, a11y, label, plan, explain, history, fork, log, \
              task add|dep|next|start|finish|recover|list|checklist or \
-             skill list|compile|suggest|export|import|forget, gap list|note|reports|forget, \
+             skill list|compile|suggest|export|import|forget|runs|step-done, gap list|note|reports|forget, \
              competence assess|report|record|seed or \
              trail touch|end|recall|save|get|forget, wait observe|recommend, done register|list|check, \
              journal pending|status|approve|undo, vault put|list|forget, saga list|record|rollback, \
@@ -2709,7 +2710,8 @@ fn body_task_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8, String
             say(&list).map(|_| ()).map_err(rt)
         }
         // NXDB-58.5: the skill library (EMB-5). Runs are agent work and stay on the MCP tools (skill_begin /
-        // observe / abort); the CLI keeps the library itself: list, compile, suggest, export, import, forget.
+        // observe / abort); the CLI keeps the library itself: list, compile, suggest, export, import, forget, and what a
+        // person has to say about a cut run: runs, step-done.
         // NXDB-69: `--intent WORD` (ENW-29 menu) narrows the list to skills tagged so.
         _ => unreachable!(),
     }
@@ -2740,13 +2742,64 @@ fn body_skill_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8, Strin
             let typing = nxdb::body_skills::Typing::parse(flag(args, "--typing"))
                 .map_err(|_| usage("--typing is include or skip"))?;
             let made = b.skill_compile_with(name, from, goal, min, intent, typing).map_err(|e| match &e[..] {
-                "typing_left_out" => rt("typing_left_out: on a screen of this route, text was typed that did not change \
-                     the screen, so the route does not hold it. Nothing was compiled. Add --typing include to make it part \
-                     of the skill (each text gets a parameter), or --typing skip to leave it out"
+                "typing_left_out" => rt("typing_left_out: on a screen of this route, text was typed that the route does \
+                     not hold, because the screen stayed as it was or opened another one for a moment. Nothing was \
+                     compiled. Add --typing include to make it part of the skill (each text gets a parameter; one that \
+                     opened another screen cannot be part of it and is named in left_out), or --typing skip to leave it out"
                     .into()),
                 _ => rt(e),
             })?;
-            print(&made).map_err(rt)
+            print(&made).map_err(rt)?;
+            // The person may only look at the exit code: a skill that types less than was done here says so.
+            let texts = made.left_out.iter().filter(|l| l.action.kind == "type");
+            let names: Vec<String> = texts.map(|l| format!("{:?}", l.action.target)).collect();
+            if !names.is_empty() {
+                eprintln!(
+                    "warning: the skill does not type into {}, although text was typed there on the way: see left_out. Fill it in \
+                     before the skill goes on, or make two skills, one up to that screen and one from it",
+                    names.join(", ")
+                );
+            }
+            Ok(())
+        }
+        // Runs that were cut, with the step that they stand at: what `skill step-done` needs.
+        Some("skill runs") => {
+            let b = Body::open(d).map_err(rt)?;
+            let skills = b.skills().map_err(rt)?;
+            let row = |u: nxdb::body::UnfinishedRun| {
+                let step = skills.get(&u.skill).and_then(|s| s.steps.get(u.index).cloned());
+                let mut o = serde_json::json!(u);
+                if let Some(s) = step {
+                    o["action"] = serde_json::json!(s.action);
+                    o["screen_stays"] = (s.expect_from == s.expect_to).into();
+                }
+                o
+            };
+            let runs = b.skill_unfinished().map_err(rt)?;
+            print(&runs.into_iter().map(row).collect::<Vec<_>>()).map_err(rt)
+        }
+        // SECURITY (OWASP LLM06): a person's word, so it is a command and no tool for agents. The step number is asked
+        // for, so that the same command given twice does not pass over the step after it.
+        Some("skill step-done") => {
+            let run = body_pos(args, 4, "a run id")?;
+            let index = usize::try_from(body_id_at(args, 5, "the step's index")?)
+                .map_err(|_| usage("the step's index is too large"))?;
+            let mut b = Body::open_rw(d).map_err(rt)?;
+            let left = b.skill_step_done(run, index).map_err(|e| match &e[..] {
+                "run_moved" => rt("run_moved: this run does not wait at that step any more; nothing was changed. See \
+                     nxdb body skill runs"
+                    .into()),
+                "screen_shows_it" => rt("screen_shows_it: this step leads to another screen, so the screen tells whether \
+                     it was done; nothing was changed. Let the agent read the screen and go on (skill_resume)"
+                    .into()),
+                "unknown_run" => rt("unknown_run: there is no unfinished run with this id. See nxdb body skill runs".into()),
+                _ => rt(e),
+            })?;
+            print(&match left {
+                Some(u) => serde_json::json!({ "run": u.run, "skill": u.skill, "done": index, "next": u.index, "of": u.of }),
+                None => serde_json::json!({ "run": run, "done": index, "finished": true }),
+            })
+            .map_err(rt)
         }
         Some("skill suggest") => {
             let app = flag(args, "--app").ok_or_else(|| usage("body skill suggest needs --app"))?;

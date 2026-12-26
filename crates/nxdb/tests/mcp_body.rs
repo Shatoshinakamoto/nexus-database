@@ -496,10 +496,20 @@ fn two_servers_never_both_hand_out_the_steps_of_one_run() {
     );
     assert_eq!(counts(), (1, 1));
 
+    // The one that resumes has the run, also while both stand at the same step.
+    let run = begin();
+    call(&c, "skill_resume", json!({"run": run, "observed": ids[0]}));
+    let moved = call(&a, "skill_observe", json!({"run": run, "observed": ids[1]}));
+    assert_eq!(moved, json!({"error": "run_moved"}));
+    let send = call(&c, "skill_observe", json!({"run": run, "observed": ids[1]}));
+    assert_eq!(send["action"]["target"], json!("button:Send"), "{send}");
+    call(&c, "skill_observe", json!({"run": run, "observed": ids[2]}));
+    assert_eq!(counts(), (2, 1));
+
     // Either server may end a run that the other one has open, wherever it stands.
     let run = begin();
     call(&c, "skill_abort", json!({"run": run}));
-    assert_eq!(counts(), (1, 2));
+    assert_eq!(counts(), (2, 2));
     assert_eq!(call(&a, "skill_observe", json!({"run": run, "observed": ids[1]})), gone);
 
     // A position that names other content of the skill, and one that cannot be read.

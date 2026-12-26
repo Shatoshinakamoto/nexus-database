@@ -167,7 +167,9 @@ pub enum Typing {
     /// Refuse with `typing_left_out`: the person decides.
     #[default]
     Ask,
-    /// Put it into the skill, on its screen, in the order in which it was first recorded; each gets a parameter.
+    /// Put it into the skill, on its screen, in the order in which it was first recorded (a step that a pack brought
+    /// first keeps the place it got there); each gets a parameter. Text that opened another screen, from which a step led
+    /// back (a list of suggestions), cannot be put in: it is named in [`Compiled::left_out`].
     Include,
     /// Leave it out and name it in [`Compiled::left_out`].
     Skip,
@@ -188,11 +190,15 @@ impl Typing {
     }
 }
 
-/// A step that worked on a screen of the route, left that screen as it was, and is not in the skill.
+/// A step that worked on a screen of the route and is not in the skill: one that left the screen as it was, or typed text
+/// that opened a screen beside the route.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LeftOut {
     pub state: String,
     pub action: Action,
+    /// The screen that the text opened, for example a list of suggestions; absent when the screen stayed as it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 /// A skill that was just compiled, and what it does not do.
@@ -250,6 +256,26 @@ pub(crate) struct Run {
     pub(crate) digest: String,
     pub(crate) index: usize,
     pub(crate) args: BTreeMap<String, String>,
+    /// Time in the journaled position that this copy of the run stands at.
+    pub(crate) stamp: u64,
+}
+
+/// What this machine did with success on screen `from` beside a route's own step `own`: the steps that left the screen as it
+/// was, with their counts ([`Atlas::local_loops`]), and the texts that opened another screen for a moment
+/// ([`Atlas::local_typing_detours`]). An action that is `own`, or that stayed on the screen at another time, is not named twice.
+#[allow(clippy::type_complexity)]
+fn beside(atlas: &Atlas, from: &str, own: &Action) -> (Vec<(Action, u64, u64)>, Vec<(Action, String)>) {
+    let mut loops = atlas.local_loops(from);
+    loops.retain(|(a, ..)| a != own);
+    let mut detours = atlas.local_typing_detours(from);
+    detours.retain(|(a, _)| a != own && !loops.iter().any(|(l, ..)| l == a));
+    (loops, detours)
+}
+
+/// Whether text was typed on screen `from` that a route with the step `own` there does not hold: [`Typing::Ask`] refuses then.
+pub(crate) fn text_beside(atlas: &Atlas, from: &str, own: &Action) -> bool {
+    let (loops, detours) = beside(atlas, from, own);
+    !detours.is_empty() || loops.iter().any(|(a, ..)| a.kind == "type")
 }
 
 /// Skill and parameter names: 1..64 of `A-Z a-z 0-9 . _ -`.
@@ -446,7 +472,9 @@ impl Skills {
     /// `min_successes` (1..=1000) and reliability >= 0.5; `type` steps get parameters `text_1`, `text_2`, ...
     ///
     /// Also answers the steps that worked on the route's screens, changed none of them and are not in the skill (the goal
-    /// screen's own are not asked for: the skill ends there). `typing` says what happens to typed text among them.
+    /// screen's own are not asked for: the skill ends there), and typed text that opened a screen beside the route from
+    /// which one step led back. `typing` says what happens to typed text among them. A step with the same action as the
+    /// route's own one on that screen is that step, not another one.
     ///
     /// # Security
     /// Only successes this machine measured itself count as proof ([`Atlas::local_edge_counts`]). An edge known
@@ -482,16 +510,29 @@ impl Skills {
         // The route with the typed text that belongs before each of its steps: (from, action, to).
         let (mut way, mut left_out) = (Vec::new(), Vec::new());
         for s in &route.steps {
-            for (action, ok, fail) in atlas.local_loops(&s.from) {
+            // SECURITY: a skill that would go on without the text is never made without a word (OWASP LLM06).
+            if typing == Typing::Ask && text_beside(atlas, &s.from, &s.action) {
+                return Err("typing_left_out".into());
+            }
+            let (loops, detours) = beside(atlas, &s.from, &s.action);
+            for (action, to) in detours {
+                if left_out.len() < MAX_STEPS {
+                    left_out.push(LeftOut {
+                        state: s.from.clone(),
+                        action,
+                        to: Some(to),
+                    });
+                }
+            }
+            for (action, ok, fail) in loops {
                 match (action.kind == "type", typing) {
-                    // SECURITY: a skill that would go on without the text is never made without a word (OWASP LLM06).
-                    (true, Typing::Ask) => return Err("typing_left_out".into()),
                     // The rule of the route itself: reliability of at least 0.5.
                     (true, Typing::Include) if ok < fail => return Err("not_proven".into()),
                     (true, Typing::Include) => way.push((&s.from, action, &s.from)),
                     _ if left_out.len() < MAX_STEPS => left_out.push(LeftOut {
                         state: s.from.clone(),
                         action,
+                        to: None,
                     }),
                     _ => {}
                 }

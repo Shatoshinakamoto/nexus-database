@@ -1260,8 +1260,9 @@ impl Atlas {
 
     /// Steps that THIS machine has carried out on screen `from` with success and that left the screen as it was (text
     /// typed into a field, a box that was ticked), each with its success and failure counts, in the order in which they
-    /// were first recorded. A route never holds such a step ([`Atlas::plan`] looks for the shortest way between two
-    /// screens), so whoever makes a skill of a route must ask for them. Empty for an unknown screen.
+    /// were first recorded; a step that a pack brought first keeps the place it got there. A route never holds such a step
+    /// ([`Atlas::plan`] looks for the shortest way between two screens), so whoever makes a skill of a route must ask for
+    /// them. Empty for an unknown screen.
     ///
     /// Security: what only a peer has shown is not listed (EMB-15, CWE-345).
     pub fn local_loops(&self, from: &str) -> Vec<(Action, u64, u64)> {
@@ -1270,10 +1271,46 @@ impl Atlas {
         };
         let mut at: Vec<u32> = self.out[f as usize].clone();
         at.retain(|&i| self.meta[i as usize].to == f);
-        // An edge's number is its place in the journal: the order of the first record.
+        // An edge's number is its place in the journal: the order of the first record, a pack's records included.
         at.sort_unstable();
-        let own = at.iter().map(|&i| &self.edges[i as usize]).filter(|e| !e.peer && e.ok > 0);
+        let own = at
+            .iter()
+            .map(|&i| &self.edges[i as usize])
+            .filter(|e| !e.peer && e.ok > 0);
         own.map(|e| (Action::from_key(&e.action), e.ok, e.fail)).collect()
+    }
+
+    /// Texts that THIS machine typed on screen `from` with success and that opened another screen, from which a step of
+    /// this machine led straight back (a list of suggestions under a field): the action and that other screen, each action
+    /// once, in the order of [`Self::local_loops`]. A route passes over them in the same way, because it reaches its goal
+    /// without them.
+    ///
+    /// Security: what only a peer has shown is not listed (EMB-15, CWE-345).
+    pub fn local_typing_detours(&self, from: &str) -> Vec<(Action, String)> {
+        let Some(&f) = self.num.get(from) else {
+            return Vec::new();
+        };
+        let own = |i: &&u32| {
+            let e = &self.edges[**i as usize];
+            !e.peer && e.ok > 0
+        };
+        let back = |s: u32| {
+            self.out[s as usize]
+                .iter()
+                .filter(own)
+                .any(|&i| self.meta[i as usize].to == f)
+        };
+        let mut at: Vec<u32> = self.out[f as usize].iter().filter(own).copied().collect();
+        at.sort_unstable();
+        let mut found: Vec<(Action, String)> = Vec::new();
+        for i in at {
+            let (to, e) = (self.meta[i as usize].to, &self.edges[i as usize]);
+            let action = Action::from_key(&e.action);
+            if action.kind == "type" && to != f && !found.iter().any(|(a, _)| *a == action) && back(to) {
+                found.push((action, e.to.clone()));
+            }
+        }
+        found
     }
 
     /// Success and failure counts of one edge that THIS machine measured: `(0, 0)` when the edge is unknown, and

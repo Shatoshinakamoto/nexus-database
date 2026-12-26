@@ -398,7 +398,7 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
           "Proven multi-step routes between labelled screens of an app that could become skills.",
           schema(json!({"app": app, "min_successes": {"type": "integer", "minimum": 1, "maximum": 1000}}), &["app"])),
         d("skill_compile", true, "skills",
-          "Compile the proven route from one screen state to another into a named skill (every step must have succeeded at least min_successes times). typing_left_out: text was typed on a screen of the route without changing it; typing=include puts it into the skill, skip leaves it out. left_out names steps the skill does not do.",
+          "Compile the proven route from one screen state to another into a named skill (every step must have succeeded at least min_successes times). typing_left_out: text was typed on a screen of the route that the route does not hold; typing=include puts it into the skill, skip leaves it out. left_out names steps the skill does not do; one with `to` is typed text that opened that other screen, which no skill can hold: tell the person.",
           schema(json!({"name": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}, "from": state, "goal": state,
                         "min_successes": {"type": "integer", "minimum": 1, "maximum": 1000},
                         "typing": {"type": "string", "enum": ["include", "skip"]},
@@ -417,7 +417,7 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
                         "visible": {"type": "array", "maxItems": 512, "items": {"type": "string", "maxLength": 256}}}), &["run", "visible"])),
         // NXDB-70: a run that was cut.
         d("skill_resume", true, "skills",
-          "Go on with an unfinished run (skill_list shows them: this server was restarted, or the person took over). Read the screen first and report its state. Returns the next action, done or diverged; ask_person when the run was cut at an action that cannot be undone: a person must look whether it was done, and do it if not. maybe_done: look whether the action already had its effect before doing it again. Texts are never kept: give those the remaining steps type in args.",
+          "Go on with an unfinished run (skill_list shows them: this server was restarted, or the person took over). Read the screen first and report its state. Returns the next action, done or diverged; ask_person when the run was cut at an action that cannot be undone: a person must look whether it was done, and do it if not; then report the screen after it. When that step does not change the screen, the person confirms it with `nxdb body skill step-done`, and you resume again. maybe_done: look whether the action already had its effect before doing it again. Texts are never kept: give those the remaining steps type in args.",
           schema(json!({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"}, "observed": state,
                         "args": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 4096}}}),
                  &["run", "observed"])),

@@ -190,6 +190,8 @@ const COMMANDS: &[Command] = &[
     c("body skill export", 2, 2, ""),
     c("body skill import", 2, 2, "--peer"),
     c("body skill forget", 2, 2, ""),
+    c("body skill runs", 1, 1, ""),
+    c("body skill step-done", 3, 3, ""),
     c("body gap list", 1, 1, "--app="),
     c("body gap note", 1, 1, "--app= --intent= --reason="),
     c("body gap reports", 1, 1, "--app= --app-version= --min-count= --key-dir="),
