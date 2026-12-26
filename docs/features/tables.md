@@ -51,8 +51,10 @@ File layout: [files/nxdb-table-format.md](../files/nxdb-table-format.md).
 | View on a CSV file with 1,000,000 rows (28.6 MB) | first open 0.403 s, second open 0.121 s, without the copy 0.248 s. The copy has 9.1 MB |
 | 100 questions about one number, 512 tokens of context | the number is in the context 100 times both ways. One line with machine, name, value, uncertainty **and** unit: 100 times with sentences, 0 times with a Markdown table |
 
-The times are best of five runs while other programs used the computer too. The last line counts what a model gets to read,
-not what it answers.
+| 40 of these questions, answered by Qwen2.5-1.5B-Instruct (Q4_K_M) | number, uncertainty and unit right: 37 with sentences, 7 with a Markdown table. The number alone: 37 against 22 |
+
+The times are best of five runs while other programs used the computer too. The model run is one run with one small model on
+made-up values.
 
 How: [commands/nxdb-tables-bench.md](../commands/nxdb-tables-bench.md).
 
