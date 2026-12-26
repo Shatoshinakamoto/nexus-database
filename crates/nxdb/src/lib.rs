@@ -186,8 +186,10 @@ pub mod serve;
 pub mod serve_packs;
 /// NXDB-58.W3: skills and recipes k publishers agree on, over the pack commons (ENW-3).
 pub mod serve_consensus;
-/// NXDB-58.W2/W13 routes of `nxdb serve --embodied`: body directory and reputation.
+/// NXDB-58.W2/W13 and NXDB-68 routes of `nxdb serve --embodied`: body directory, reputation and gap board.
 pub mod serve_embodied;
+/// NXDB-68: the gap board: what agents cannot do yet, reported by machines in the P2P-AI gateway's format.
+pub mod serve_gaps;
 /// Audit 2026-12-19: per-tenant isolation and quotas for `nxdb serve` (tenants file of token digests).
 pub mod serve_tenants;
 pub mod serve_votes;

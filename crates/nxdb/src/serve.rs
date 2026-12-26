@@ -845,7 +845,7 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
     }
 }
 
-/// Takes one signed write (`what`: vote, advert) from the token's hourly budget; false when it is used up.
+/// Takes one signed write (`what`: vote, advert, gap) from the token's hourly budget; false when it is used up.
 ///
 /// SECURITY: per token and kind (CWE-770), keyed by the token's digest (CWE-316).
 fn hourly_budget(sh: &Shared, what: &str, policy: &TokenPolicy, now: u64) -> bool {
@@ -878,7 +878,7 @@ fn embodied_path(p: &str) -> bool {
     p == "/v1/bodies" || p == "/v1/reputation" || p.starts_with("/v1/reputation/") || p == "/v1/embodied/gaps"
 }
 
-/// NXDB-58.W2 / W13: the body directory and the reputation book (serve_embodied.rs).
+/// NXDB-58.W2 / W13, NXDB-68: the body directory, the reputation book and the gap board (serve_embodied.rs).
 fn embodied_route(req: &Req, sh: &Shared, e: &crate::serve_embodied::Embodied, policy: &TokenPolicy) -> Resp {
     let cfg = &sh.cfg;
     let now = now_ms();
@@ -910,8 +910,16 @@ fn embodied_route(req: &Req, sh: &Shared, e: &crate::serve_embodied::Embodied, p
         ("POST", "/v1/reputation") if policy.role != Role::Admin => return Resp::err(403, "forbidden"),
         ("POST", "/v1/reputation") => e.event(&cfg.root, cfg.receipt_log_key.as_deref(), &req.body, now as i64),
         ("GET", p) if p.starts_with("/v1/reputation/") => e.reputation(&p["/v1/reputation/".len()..]),
-        ("GET", "/v1/embodied/gaps") => e.list_gaps(crate::serve_embodied::MIN_GAP_REPORTERS),
-        ("POST", "/v1/embodied/gaps") => e.report_gap(&req.body, now as i64),
+        ("GET", "/v1/embodied/gaps") => {
+            let p = |k: &str| parse_query_param(&req.query, k).filter(|v| !v.is_empty());
+            e.gaps(p("kind"), p("app"), min_publishers(cfg), now as i64)
+        }
+        ("POST", "/v1/embodied/gaps") => {
+            if !hourly_budget(sh, "gap", policy, now) {
+                return Resp::err(429, "gap report budget exceeded");
+            }
+            e.report_gap(&cfg.root, rk, &req.body, min_publishers(cfg), now as i64)
+        }
         _ => return Resp::err(404, "not found"),
     };
     Resp::json(status, &v)
@@ -1615,6 +1623,37 @@ impl NxdbClient {
             None => String::new(),
         };
         self.json("consensus", &format!("/v1/pack-consensus?kind={kind}{app}"), None)
+    }
+
+    /// `POST /v1/embodied/gaps`: one gap report of this machine, signed with its key (NXDB-68). `report` is a body of
+    /// `body_gaps::reports`.
+    pub fn report_gap(
+        &self,
+        key: &ring::signature::Ed25519KeyPair,
+        report: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let s = crate::serve_gaps::sign(key, report, now_ms() as i64)?;
+        self.json(
+            "gap report",
+            "/v1/embodied/gaps",
+            Some(serde_json::to_vec(&s).map_err(|e| e.to_string())?),
+        )
+    }
+
+    /// `GET /v1/embodied/gaps[?kind=&app=]`: what agents cannot do yet and how accessible apps are, from k machines on
+    /// (NXDB-68).
+    pub fn gaps(&self, kind: Option<&str>, app: Option<&str>) -> Result<serde_json::Value, String> {
+        if kind.is_some_and(|k| k != "cannot_do" && k != "a11y")
+            || app.is_some_and(|a| !crate::serve_votes::valid_app(a))
+        {
+            return Err("bad_filter".into());
+        }
+        let target = format!(
+            "/v1/embodied/gaps?kind={}&app={}",
+            kind.unwrap_or(""),
+            app.unwrap_or("")
+        );
+        self.json("gaps", &target, None)
     }
 
     /// `POST /v1/bodies`: this machine's signed advert or withdrawal (NXDB-58.W2).
