@@ -2,6 +2,13 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — The next Linux release starts on systems from 2024 on
+
+### Fixed
+- `release.yml` builds the Linux binary on Ubuntu 24.04 and stops when it needs a glibc newer than 2.39. It used
+  `ubuntu-latest`, which GitHub moved to Ubuntu 26.04, so the next release could have asked for glibc 2.43 and refused to
+  start on most installed systems. Published releases are unchanged ([commands/ci.md](commands/ci.md)).
+
 ## 2026-12-26 — Public site: the pages follow the changes of 22 to 25 December, and old addresses work again
 
 ### Added
