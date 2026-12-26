@@ -117,6 +117,23 @@ list with exit code 0 means that the name is not in the map:
 nxdb: nofile.nxdbp is no usable code index of this folder: make it first with `nxdb code index <root> --index FILE`
 ```
 
+A source folder that does not exist is named, too:
+
+```text title="answer for a folder that is not there"
+nxdb: nofolder: there is no such folder, or it cannot be read
+```
+
+The name after `--index` is a file that the program writes. If a file is there already and is no code map, nothing is
+written to it. So a mistyped name does not cost you a document. The same holds for the files that the program keeps beside
+it, such as `notes.txt.log`, also when another program wrote a list of checksums there:
+
+```text title="answer to an index with the name of another file, shortened"
+nxdb: notes.txt, or notes.txt.log, notes.txt.delta or notes.txt.next, is there already and is no code index,
+so nothing was written.
+```
+
+The map of another folder is a code map too, so `index` replaces it. Give each folder its own file.
+
 ## Change one function, with an undo
 
 An edit needs a [body folder](embodied-faculties.html), because the file as it was before is kept there. Take the
@@ -166,6 +183,7 @@ The last line matters: in a folder of this size, a list of callers can be incomp
 - A replacement needs the fingerprint of the text that was read, and the file is read again just before writing
   (CWE-367).
 - The new file is written beside the old one and then takes its place, so a crash leaves no half file.
+- The map is written only to a free name, an empty file or an older map (CWE-73).
 - Agents cannot edit unless a person adds both `--body` and `--allow-write`.
 - The program only reads the source text. It never runs it.
 :::

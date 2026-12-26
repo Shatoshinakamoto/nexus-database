@@ -1,9 +1,8 @@
-//! Cold-NVMe O(1) Engram Hash-Table Store for `nxdb` (Video `26oVpZpUFmg`).
+//! Engram tables (NXDB-103): many small records in one file, each kept under a number (video `26oVpZpUFmg`).
 //!
-//! Stores static factual/n-gram Engram vectors in 4 KiB (`4096`-byte) page-aligned
-//! binary files (`NXENGM01`) on disk with SHA-256 content digests so massive MoE
-//! models can offload static knowledge tables to NVMe and perform positional O(1)
-//! page-aligned lookups without loading the entire store into GPU VRAM or system RAM.
+//! The file (`NXENGM01`) holds every record on pages of its own (4 KiB) and a sorted index at the end, so one record is
+//! found with a binary search and read without loading the others. Behind `nxdb engram put | get | inspect`; no model
+//! runtime of this project reads such a table (docs/features/engram-table.md).
 //!
 //! Security Controls:
 //! - NIST SP 800-53 SI-7 / CWE-345 (Insufficient Verification of Data Authenticity):
@@ -14,10 +13,12 @@
 //! - CWE-367 / CWE-459 (TOCTOU & Incomplete Cleanup): `save_to_path` writes to a sibling
 //!   unique `.nxengm.tmp.<pid>.<nanos>` file, calls `sync_all()`, and atomically renames.
 //! - CWE-400 (Uncontrolled Resource Consumption): enforces `MAX_RECORDS` (`1,000,000`),
-//!   `MAX_PAYLOAD_BYTES` (`16 MiB` per record), and `MAX_FILE_BYTES` (`512 MiB`).
+//!   `MAX_PAYLOAD_BYTES` (`16 MiB` per record), and `MAX_FILE_BYTES` (`512 MiB`). Loading a whole table takes no more
+//!   memory than the file is large: records must follow each other, so many of them cannot name the same bytes.
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -46,6 +47,8 @@ pub struct EngramStoreInspection {
     pub record_count: u64,
     pub index_offset: u64,
     pub file_bytes: u64,
+    /// Digest of the first 40 bytes of the header only (record count, place and length of the index). It does not identify
+    /// the content: a changed text that needs no more pages than before leaves it as it was.
     pub header_sha256_hex: String,
 }
 
@@ -165,7 +168,7 @@ impl ColdNvmeEngramStore {
 
     /// Persist the entire Engram table as a 4 KiB page-aligned binary `NXENGM01` file on disk.
     /// Every payload begins at an exact `4096`-byte boundary (`O_DIRECT` / NVMe block friendly),
-    /// followed by a 4 KiB-aligned sorted index table for positional on-disk O(1)/O(log N) seeks.
+    /// followed by a 4 KiB-aligned sorted index, in which a key is found with a binary search on disk.
     pub fn save_to_path(&self, path: &Path) -> Result<EngramStoreInspection, String> {
         validate_store_path(path)?;
         if self.entries.len() > MAX_RECORDS {
@@ -360,57 +363,85 @@ impl ColdNvmeEngramStore {
         })
     }
 
-    /// Direct positional Cold-NVMe lookup on disk: binary-searches the sorted index table and reads ONLY
-    /// the target record's 4 KiB-aligned payload pages, verifying SHA-256 before returning bytes.
+    /// Reads entry `i` of the index: key, offset, length, digest.
+    fn index_entry(f: &mut File, index_offset: u64, i: u64) -> Result<(u64, u64, u64, [u8; 32]), String> {
+        let mut e = [0u8; INDEX_ENTRY_BYTES];
+        f.seek(SeekFrom::Start(index_offset + i * (INDEX_ENTRY_BYTES as u64)))
+            .map_err(|_| "index seek failed".to_string())?;
+        f.read_exact(&mut e).map_err(|_| "index read failed".to_string())?;
+        let n = |at: usize| u64::from_le_bytes(e[at..at + 8].try_into().expect("8b"));
+        let mut sha = [0u8; 32];
+        sha.copy_from_slice(&e[24..56]);
+        Ok((n(0), n(8), n(16), sha))
+    }
+
+    /// Reads the record of an index entry and checks it against its digest, which covers the key too.
+    ///
+    /// Security: place and length are checked before memory is taken (CWE-125, CWE-770).
+    fn checked_record(f: &mut File, index_offset: u64, entry: (u64, u64, u64, [u8; 32])) -> Result<Vec<u8>, String> {
+        let (key, data_off, data_len, want_sha) = entry;
+        if data_off % (PAGE_ALIGN_BYTES as u64) != 0
+            || data_len as usize > MAX_PAYLOAD_BYTES
+            || data_off.saturating_add(data_len) > index_offset
+        {
+            return Err("corrupt engram data extent bounds".into());
+        }
+        let mut payload = vec![0u8; data_len as usize];
+        if data_len > 0 {
+            f.seek(SeekFrom::Start(data_off)).map_err(|_| "payload seek failed".to_string())?;
+            f.read_exact(&mut payload).map_err(|_| "payload read failed".to_string())?;
+        }
+        if compute_record_digest(key, &payload) != want_sha {
+            return Err("engram payload failed SHA-256 verification on disk (CWE-345)".into());
+        }
+        Ok(payload)
+    }
+
+    /// Finds one record on disk with a binary search in the sorted index and reads only that record, checked against its
+    /// digest. `None`: the table does not hold the key.
+    ///
+    /// # Errors
+    /// An unreadable or damaged file; also when a damaged entry of the index may have hidden the key.
+    ///
+    /// # Security
+    /// The header's digest does not cover the index, so a damaged key could lead the search astray, and "not found" would
+    /// then be a wrong answer (CWE-345, CWE-354). A search that finds nothing ends between two neighbouring entries, and
+    /// an entry that sent it the wrong way is always one of those two. Both are therefore checked with their records,
+    /// whose digests cover the keys, before "not found" is answered: two records are read at most.
     pub fn lookup_on_disk(path: &Path, target_key: u64) -> Result<Option<Vec<u8>>, String> {
         validate_store_path(path)?;
         let mut f = File::open(path).map_err(|_| "cannot open engram store".to_string())?;
         let file_len = f.metadata().map_err(|_| "cannot stat engram store".to_string())?.len();
         let (count, index_offset, _index_len, _) = Self::read_and_verify_header(&mut f, file_len)?;
-        if count == 0 {
-            return Ok(None);
-        }
 
-        let mut lo = 0u64;
-        let mut hi = count;
-        let mut entry_buf = [0u8; INDEX_ENTRY_BYTES];
+        // The entries around the place where the key would be: the last one below it and the last one above it.
+        let (mut below, mut above) = (None, None);
+        let (mut lo, mut hi) = (0u64, count);
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            let pos = index_offset + mid * (INDEX_ENTRY_BYTES as u64);
-            f.seek(SeekFrom::Start(pos)).map_err(|_| "index seek failed".to_string())?;
-            f.read_exact(&mut entry_buf).map_err(|_| "index read failed".to_string())?;
-            let k = u64::from_le_bytes(entry_buf[0..8].try_into().expect("8b"));
-            if k == target_key {
-                let data_off = u64::from_le_bytes(entry_buf[8..16].try_into().expect("8b"));
-                let data_len = u64::from_le_bytes(entry_buf[16..24].try_into().expect("8b"));
-                let mut want_sha = [0u8; 32];
-                want_sha.copy_from_slice(&entry_buf[24..56]);
-
-                if data_off % (PAGE_ALIGN_BYTES as u64) != 0
-                    || data_len as usize > MAX_PAYLOAD_BYTES
-                    || data_off.saturating_add(data_len) > index_offset
-                {
-                    return Err("corrupt engram data extent bounds".into());
-                }
-                let mut payload = vec![0u8; data_len as usize];
-                if data_len > 0 {
-                    f.seek(SeekFrom::Start(data_off)).map_err(|_| "payload seek failed".to_string())?;
-                    f.read_exact(&mut payload).map_err(|_| "payload read failed".to_string())?;
-                }
-                if compute_record_digest(k, &payload) != want_sha {
-                    return Err("engram payload failed SHA-256 verification on disk (CWE-345)".into());
-                }
-                return Ok(Some(payload));
-            } else if k < target_key {
-                lo = mid + 1;
-            } else {
-                hi = mid;
+            let entry = Self::index_entry(&mut f, index_offset, mid)?;
+            match entry.0.cmp(&target_key) {
+                Ordering::Equal => return Self::checked_record(&mut f, index_offset, entry).map(Some),
+                Ordering::Less => (lo, below) = (mid + 1, Some(entry)),
+                Ordering::Greater => (hi, above) = (mid, Some(entry)),
             }
+        }
+        for entry in [below, above].into_iter().flatten() {
+            Self::checked_record(&mut f, index_offset, entry)
+                .map_err(|e| format!("the key was not found beside a damaged record, so it may be there: {e}"))?;
         }
         Ok(None)
     }
 
     /// Load and verify an entire `NXENGM01` store from disk into memory (for editing / appending records).
+    ///
+    /// # Errors
+    /// An unreadable or damaged file; an index whose keys do not rise or whose records overlap.
+    ///
+    /// # Security
+    /// The hashes have no key, so a made-up index can be consistent in itself. The records must stand in the order of the
+    /// index and may not overlap, as [`Self::save_to_path`] writes them: a small file cannot ask for the memory of many
+    /// large records (CWE-770), and no key can stand twice (CWE-694).
     pub fn load_from_path(path: &Path) -> Result<Self, String> {
         validate_store_path(path)?;
         let mut f = File::open(path).map_err(|_| "cannot open engram store".to_string())?;
@@ -424,6 +455,9 @@ impl ColdNvmeEngramStore {
         }
 
         let mut store = Self::new();
+        // The first byte that the next record may use, and the key it must be above.
+        let mut free = PAGE_ALIGN_BYTES as u64;
+        let mut last_key = None;
         for i in 0..(count as usize) {
             let base = i * INDEX_ENTRY_BYTES;
             let k = u64::from_le_bytes(idx_bytes[base..base + 8].try_into().expect("8b"));
@@ -434,10 +468,14 @@ impl ColdNvmeEngramStore {
 
             if off % (PAGE_ALIGN_BYTES as u64) != 0
                 || len as usize > MAX_PAYLOAD_BYTES
+                || off < free
                 || off.saturating_add(len) > index_offset
+                || last_key.is_some_and(|l| l >= k)
             {
                 return Err("corrupt engram record bounds".into());
             }
+            free = off + len;
+            last_key = Some(k);
             let mut payload = vec![0u8; len as usize];
             if len > 0 {
                 f.seek(SeekFrom::Start(off)).map_err(|_| "payload seek failed".to_string())?;
@@ -488,7 +526,7 @@ mod tests {
         assert_eq!(info.record_count, 3);
         assert_eq!(info.file_bytes % 4096, 0);
 
-        // Positional O(1)/O(log N) disk lookup without full load
+        // A lookup on disk, without loading the table
         assert_eq!(
             ColdNvmeEngramStore::lookup_on_disk(&file_path, 0x1001).unwrap().as_deref(),
             Some(&b"static fact: speed of light = 299792458 m/s"[..])
@@ -514,6 +552,82 @@ mod tests {
         assert!(ColdNvmeEngramStore::lookup_on_disk(&file_path, 0x0042).is_err());
         assert!(ColdNvmeEngramStore::load_from_path(&file_path).is_err());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A made-up index with right hashes: records that share bytes, and a key that stands twice. Loading refuses both,
+    /// so a small file cannot fill the memory (CWE-770).
+    /// Point 59 (CWE-345): whatever key of the index is damaged, a key that is in the table is never answered as "not
+    /// found", for no key of the table; and a table that is whole says "not found" without a complaint.
+    #[test]
+    fn a_damaged_index_key_is_never_answered_as_not_found() {
+        const N: u64 = 23;
+        let dir = std::env::temp_dir().join(format!("nxdb_engram_index_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("t.nxengm");
+        let mut st = ColdNvmeEngramStore::new();
+        let text = |k: u64| format!("record {k}").into_bytes();
+        for k in 1..=N {
+            st.put_checked(k * 10, text(k * 10)).unwrap();
+        }
+        let at = st.save_to_path(&file).unwrap().index_offset as usize;
+        let good = std::fs::read(&file).unwrap();
+        for k in 0..=N * 10 + 5 {
+            let want = (k % 10 == 0 && k > 0 && k <= N * 10).then(|| text(k));
+            assert_eq!(ColdNvmeEngramStore::lookup_on_disk(&file, k).unwrap(), want);
+        }
+        let mut refused = 0;
+        for i in 0..N {
+            let own = (i + 1) * 10;
+            for wrong in [0, 1, own - 9, own + 1, own + 10, 115, u64::MAX] {
+                let mut raw = good.clone();
+                let e = at + i as usize * INDEX_ENTRY_BYTES;
+                raw[e..e + 8].copy_from_slice(&wrong.to_le_bytes());
+                std::fs::write(&file, &raw).unwrap();
+                for k in 1..=N {
+                    match ColdNvmeEngramStore::lookup_on_disk(&file, k * 10) {
+                        Ok(got) => assert_eq!(got, Some(text(k * 10)), "entry {i} says {wrong}, asked {}", k * 10),
+                        Err(_) => refused += 1,
+                    }
+                }
+                // Nor does the wrong key bring out a record.
+                if wrong % 10 != 0 {
+                    assert!(!matches!(ColdNvmeEngramStore::lookup_on_disk(&file, wrong), Ok(Some(_))));
+                }
+            }
+        }
+        assert!(refused >= N, "the damaged entry's own key is always an error: {refused}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn records_that_share_bytes_or_a_key_are_refused() {
+        let dir = std::env::temp_dir().join(format!("nxdb_engram_overlap_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("t.nxengm");
+        let mut st = ColdNvmeEngramStore::new();
+        st.put_checked(1, b"same".to_vec()).unwrap();
+        st.put_checked(2, b"same".to_vec()).unwrap();
+        let at = st.save_to_path(&file).unwrap().index_offset as usize;
+        let good = std::fs::read(&file).unwrap();
+
+        // The second record names the bytes of the first; its hash is still right.
+        let mut raw = good.clone();
+        raw.copy_within(at + 8..at + 16, at + INDEX_ENTRY_BYTES + 8);
+        std::fs::write(&file, &raw).unwrap();
+        assert_eq!(ColdNvmeEngramStore::lookup_on_disk(&file, 2).unwrap().unwrap(), b"same");
+        assert!(ColdNvmeEngramStore::load_from_path(&file).unwrap_err().contains("bounds"));
+
+        // The second record has the key (and the hash) of the first.
+        let mut raw = good.clone();
+        let second = at + INDEX_ENTRY_BYTES;
+        raw.copy_within(at..at + 8, second);
+        raw.copy_within(at + 24..at + 56, second + 24);
+        std::fs::write(&file, &raw).unwrap();
+        assert!(ColdNvmeEngramStore::load_from_path(&file).unwrap_err().contains("bounds"));
+
+        std::fs::write(&file, &good).unwrap();
+        assert_eq!(ColdNvmeEngramStore::load_from_path(&file).unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

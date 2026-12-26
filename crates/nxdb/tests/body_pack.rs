@@ -279,6 +279,44 @@ fn tampering_downgrades_and_policy_are_refused() {
     assert!(serde_json::from_str::<Pack>(&text).is_err());
 }
 
+/// A step into a screen of an app that is not packed is left out, and an app named twice counts once, so the commons and
+/// every import take what `export` writes.
+#[test]
+fn an_export_of_one_app_holds_both_ends_of_every_step() {
+    let t = tmp("one-app");
+    let da = t.0.join("a");
+    let mut a = Body::create(&da).unwrap();
+    let ids = learn(&mut a, 1);
+    let calc = a.observe_tree("calc", &screen("Calculator", &["1"])).unwrap().id;
+    a.record(&ids[4], &act("open", "calc"), &calc, true).unwrap();
+    a.record(&calc, &act("open", "ed"), &ids[0], true).unwrap();
+    let (k, _) = keys(&t.0.join("keys"), &da);
+    let trusted = [body_pack::public_key_hex(&k)];
+    let root = t.0.join("commons");
+    for (n, (names, states, edges)) in [
+        (vec!["ed"], 5, 4),
+        (vec!["ed", "ed"], 5, 4),
+        (vec!["calc"], 1, 0),
+        (vec!["ed", "calc", "ed"], 6, 6),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let names: Vec<String> = names.into_iter().map(String::from).collect();
+        let p = body_pack::export(&a, &names, ExportOptions::default(), &k, None).unwrap();
+        let bytes = serde_json::to_vec(&p).unwrap();
+        let (summary, _) = nxdb::serve_packs::publish(&root, &bytes, OFF).unwrap();
+        let mut once = names.clone();
+        once.dedup();
+        once.truncate(2);
+        assert_eq!(summary.apps, once, "{names:?}");
+        let mut b = Body::create(&t.0.join(format!("b{n}"))).unwrap();
+        let rep = body_pack::import(&mut b, &p, &trusted, None, None, OFF).unwrap();
+        let got = rep.atlas.unwrap();
+        assert_eq!((got.states_added, got.edges_added), (states, edges), "{names:?}");
+    }
+}
+
 #[test]
 fn colliding_state_refuses_the_whole_pack() {
     let t = tmp("collide");

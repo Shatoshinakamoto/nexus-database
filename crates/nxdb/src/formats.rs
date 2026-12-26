@@ -1066,7 +1066,7 @@ pub fn export_dir(part: &Path, dest: &Path) -> Result<AnyExport> {
             }
             let file = OpenOptions::new().write(true).create_new(true).open(&out_path)?;
             let mut hw = HashingWriter {
-                inner: std::io::BufWriter::with_capacity(4 << 20, file),
+                inner: std::io::BufWriter::with_capacity(4 << 20, crate::wear::Counted(file)),
                 hasher: Sha256::new(),
                 n: 0,
             };
@@ -1075,7 +1075,7 @@ pub fn export_dir(part: &Path, dest: &Path) -> Result<AnyExport> {
             }
             let HashingWriter { inner, hasher, n } = hw;
             let file = inner.into_inner().map_err(|e| PartitionError::Io(e.into_error()))?;
-            file.sync_all()?;
+            file.0.sync_all()?;
             let sha = hex(&hasher.finalize());
             if sha != entry.sha256 || n != entry.len {
                 return Err(PartitionError::Integrity(format!(
@@ -1304,13 +1304,14 @@ pub fn export_any(part: &Path, dest: &Path) -> Result<AnyExport> {
     let tmp = temp_path_for(dest)?;
     let result = (|| -> Result<AnyExport> {
         let file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        let file = crate::wear::Counted(file);
         let mut out = HashingWriter { inner: std::io::BufWriter::with_capacity(4 << 20, file), hasher: Sha256::new(), n: 0 };
         for s in &m.segments {
             r.copy_segment(&s.name, &mut out)?;
         }
         let HashingWriter { inner, hasher, n } = out;
         let file = inner.into_inner().map_err(|e| PartitionError::Io(e.into_error()))?;
-        file.sync_all()?;
+        file.0.sync_all()?;
         let sha = hex(&hasher.finalize());
         if sha != want_sha || n != want_len {
             return Err(PartitionError::Integrity("exported bytes do not match the source SHA-256".into()));
@@ -1379,22 +1380,30 @@ pub fn read_safetensors_tensor(part: &Path, tensor: &str, max_len: u64) -> Resul
     r.read_range(&seg, 0, len, max_len)
 }
 
+/// Largest partition that a `.nxm` container takes as a component: writer and reader hold it in memory (CWE-400).
+pub const MAX_NXM_COMPONENT: u64 = 512 << 20;
+
 /// NXDB-44: Declares an NXDB partition as an explicit component inside a `.nxm` v2.1 composite
 /// container (`nxm_declared_component = "nxdb"`), preserving its exact bytes and Merkle root.
 ///
 /// # Security
 /// Never hides a second format (CWE-345): records `nxdb_merkle_root` and `component_name` in the
-/// `.nxm` partition manifest and verifies the source partition before wrapping.
+/// `.nxm` partition manifest and verifies the source partition before wrapping. A partition larger than
+/// [`MAX_NXM_COMPONENT`], which [`extract_nxdb_from_nxm`] would refuse, is refused before it is read (CWE-400).
 pub fn declare_nxdb_in_nxm(nxdb_part: &Path, out_nxm: &Path, component_name: &str) -> std::result::Result<String, String> {
     if component_name.is_empty() || component_name.len() > 128 || component_name.contains("..") {
         return Err("invalid component name".into());
+    }
+    if std::fs::metadata(nxdb_part).is_ok_and(|m| m.len() > MAX_NXM_COMPONENT) {
+        return Err(format!("the partition is larger than {} MiB", MAX_NXM_COMPONENT >> 20));
     }
     let mut r = PartitionReader::open(nxdb_part).map_err(|e| e.to_string())?;
     r.verify_all().map_err(|e| e.to_string())?;
     let orig_root = r.manifest().root.clone();
     let raw = std::fs::read(nxdb_part).map_err(|e| format!("read nxdb partition: {e}"))?;
 
-    let mut w = PartitionWriter::create(out_nxm, 65536, 4096).map_err(|e| e.to_string())?;
+    let room = crate::partition::manifest_room(4096, raw.len() as u64, 65_536);
+    let mut w = PartitionWriter::create(out_nxm, 65_536, room).map_err(|e| e.to_string())?;
     let mut attrs = BTreeMap::new();
     attrs.insert("nxm_declared_component".into(), "nxdb".into());
     attrs.insert("component_name".into(), component_name.into());
@@ -1423,7 +1432,7 @@ pub fn extract_nxdb_from_nxm(nxm_path: &Path, out_nxdb_part: &Path) -> std::resu
         .cloned()
         .ok_or_else(|| "missing nxdb_merkle_root attr".to_string())?;
     let bytes = r
-        .read_range("nxm/nxdb_component", 0, seg.length, 512 << 20)
+        .read_range("nxm/nxdb_component", 0, seg.length, MAX_NXM_COMPONENT)
         .map_err(|e| e.to_string())?;
     std::fs::write(out_nxdb_part, &bytes).map_err(|e| format!("write extracted nxdbp: {e}"))?;
     let mut vr = PartitionReader::open(out_nxdb_part).map_err(|e| e.to_string())?;
@@ -1835,14 +1844,22 @@ mod tests {
     fn nxdb44_polyglot_nxm_component_round_trips_identical_root() {
         let d = tmp("nxdb44");
         let part = d.join("part.nxdbp");
-        let mut pw = PartitionWriter::create(&part, 65536, 4096).unwrap();
+        let mut pw = PartitionWriter::create(&part, 65536, 65536).unwrap();
         let data = b"hello nxdb44 composite component";
         let mut a = BTreeMap::new();
         a.insert("role".into(), "test".into());
         pw.add_segment("meta/test", SegmentKind::Meta, a, &mut &data[..], data.len() as u64).unwrap();
+        // Over 3 MB: more chunk hashes than the 4 KiB the manifest had before 2026-12-26.
+        let big = vec![7u8; 6_000_001];
+        pw.add_segment("extent/test", SegmentKind::Extent, BTreeMap::new(), &mut &big[..], big.len() as u64).unwrap();
         let orig_root = pw.finish().unwrap().root;
 
         let nxm = d.join("composite.nxm");
+        // One that the reader would refuse is refused before it is read (the test file is a hole without data).
+        let large = d.join("large.nxdbp");
+        std::fs::File::create(&large).unwrap().set_len(MAX_NXM_COMPONENT + 1).unwrap();
+        assert!(declare_nxdb_in_nxm(&large, &nxm, "weights-0").unwrap_err().contains("larger than 512 MiB"));
+        assert!(!nxm.exists());
         let wrapped_root = declare_nxdb_in_nxm(&part, &nxm, "weights-0").unwrap();
         assert_eq!(wrapped_root, orig_root);
 

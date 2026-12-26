@@ -100,7 +100,7 @@ pub struct FieldInfo {
 pub struct TemplateCheck {
     pub ready: Vec<String>,
     pub needs_approval: Vec<String>,
-    /// Handles refused, with the reason code (`unknown_field`, `not_allowed`, `rate_limited`).
+    /// Handles refused, with the reason code (`unknown_field`, `not_allowed`, `rate_limited`, `crypto`).
     pub refused: Vec<(String, String)>,
 }
 
@@ -317,17 +317,70 @@ pub fn has_fields(b: &Body) -> Result<bool, String> {
     Ok(!b.stores()?.scan(KIND, "", 1).is_empty())
 }
 
-/// The vault key for a program that serves the body `b`: an existing key is loaded, and a new one is made only for a
-/// body without sealed fields. Pointed at the wrong key folder, a server must not mint a second key: fields written
-/// with it could not be opened with the first one, and the other way round.
+/// The body's fields without values ([`Vault::list`]). No key is needed: names and rules are not sealed, and a person whose
+/// key is lost must still see what there is.
 ///
 /// # Errors
-/// `no_key` when the body holds fields but no source holds a key; otherwise as [`load_or_create_key`].
-pub fn load_or_first_key(b: &Body, dir: &Path, body_dir: &Path) -> Result<[u8; 32], String> {
-    match load_key(dir, body_dir) {
+/// `store`, body read errors.
+pub fn fields(b: &Body) -> Result<Vec<FieldInfo>, String> {
+    fields_at(b, now_ms())
+}
+
+/// [`fields`] at `now`.
+fn fields_at(b: &Body, now: i64) -> Result<Vec<FieldInfo>, String> {
+    let r = b.stores()?;
+    r.scan(KIND, "", usize::MAX)
+        .into_iter()
+        .map(|(name, v)| {
+            let s: Sealed = serde_json::from_value(v).map_err(|_| "store".to_string())?;
+            let uses_today = uses_since(r, &name, now - DAY_MS)?;
+            Ok(FieldInfo {
+                policy: Policy {
+                    allow: s.allow,
+                    ask_first: s.ask_first,
+                    max_per_day: s.max_per_day.min(1000),
+                },
+                name,
+                uses_today,
+            })
+        })
+        .collect()
+}
+
+/// Removes the field `name` ([`Vault::forget`]); returns whether it existed. No key is needed, since nothing is opened: this
+/// is the way on when the key is lost.
+///
+/// # Errors
+/// `bad_name`, body write errors.
+pub fn forget_field(b: &mut Body, name: &str) -> Result<bool, String> {
+    if !valid_name(name) {
+        return Err("bad_name".into());
+    }
+    if b.stores()?.get(KIND, name).is_none() {
+        return Ok(false);
+    }
+    let mut sets = vec![RecSet::del(KIND, name)];
+    if b.stores()?.get(KIND_RATE, name).is_some() {
+        sets.push(RecSet::del(KIND_RATE, name));
+    }
+    b.stores_write(sets)?;
+    Ok(true)
+}
+
+/// The vault key for a program that serves the body `b`: an existing key is loaded, and a new one is made only for a
+/// body without sealed fields. Pointed at the wrong key folder, a server must not mint a second key: fields written
+/// with it could not be opened with the first one, and the other way round. For the same reason the key of another
+/// body is refused as soon as this one holds fields.
+///
+/// # Errors
+/// `no_key` when the body holds fields but no source holds a key; `wrong_key` when the key opens none of them; otherwise
+/// as [`load_or_create_key`].
+pub fn load_or_first_key(b: &Body, dir: &Path, body_dir: &Path) -> Result<Vault, String> {
+    let key = match load_key(dir, body_dir) {
         Err(e) if e == "no_key" && !has_fields(b)? => load_or_create_key(dir, body_dir),
         other => other,
-    }
+    }?;
+    Vault::for_body(&key, b)
 }
 
 /// Steps 1-3 of the key lookup: `Ok(None)` when no source holds a key.
@@ -436,6 +489,33 @@ impl Vault {
         })
     }
 
+    /// A vault for the body `b`, whose fields `key` must fit: it opens at least one of them, or there is none yet. One is
+    /// enough, so that a body whose fields were stored under two keys (possible before 2026-12-26) can still be used with
+    /// each of them.
+    ///
+    /// # Errors
+    /// `bad_key`, `wrong_key`, `store`, body read errors.
+    ///
+    /// # Security
+    /// NIST SC-12, CWE-345: fields stored under a second key would be lost with either of the two. The opened value is dropped
+    /// at once and never returned.
+    pub fn for_body(key: &[u8; 32], b: &Body) -> Result<Self, String> {
+        let v = Self::new(key)?;
+        let fields = b.stores()?.scan(KIND, "", usize::MAX);
+        let none = fields.is_empty();
+        for (name, value) in fields {
+            let s: Sealed = serde_json::from_value(value).map_err(|_| "store".to_string())?;
+            if v.open_value(&name, &s).is_ok() {
+                return Ok(v);
+            }
+        }
+        if none {
+            Ok(v)
+        } else {
+            Err("wrong_key".into())
+        }
+    }
+
     /// Stores or replaces a field. `value` comes from the person (stdin), never from a model.
     ///
     /// # Errors
@@ -485,18 +565,7 @@ impl Vault {
     /// # Errors
     /// `bad_name`, body write errors.
     pub fn forget(&self, b: &mut Body, name: &str) -> Result<bool, String> {
-        if !valid_name(name) {
-            return Err("bad_name".into());
-        }
-        if b.stores()?.get(KIND, name).is_none() {
-            return Ok(false);
-        }
-        let mut sets = vec![RecSet::del(KIND, name)];
-        if b.stores()?.get(KIND_RATE, name).is_some() {
-            sets.push(RecSet::del(KIND_RATE, name));
-        }
-        b.stores_write(sets)?;
-        Ok(true)
+        forget_field(b, name)
     }
 
     /// [`Vault::forget`], then `Body::trim`, so no file of the body holds the field's ciphertext any more.
@@ -528,23 +597,7 @@ impl Vault {
     /// # Errors
     /// As [`Vault::list`].
     pub fn list_at(&self, b: &Body, now: i64) -> Result<Vec<FieldInfo>, String> {
-        let r = b.stores()?;
-        r.scan(KIND, "", usize::MAX)
-            .into_iter()
-            .map(|(name, v)| {
-                let s: Sealed = serde_json::from_value(v).map_err(|_| "store".to_string())?;
-                let uses_today = uses_since(r, &name, now - DAY_MS)?;
-                Ok(FieldInfo {
-                    policy: Policy {
-                        allow: s.allow,
-                        ask_first: s.ask_first,
-                        max_per_day: s.max_per_day.min(1000),
-                    },
-                    name,
-                    uses_today,
-                })
-            })
-            .collect()
+        fields_at(b, now)
     }
 
     /// Decides one handle for `target` without decrypting: `Ok((true, _))` ready, `Ok((false, _))` needs approval.
@@ -560,7 +613,8 @@ impl Vault {
         Ok((!s.ask_first, s))
     }
 
-    /// Which handles of `template` can be filled for `target` now (no values, safe for models).
+    /// Which handles of `template` can be filled for `target` now (no values, safe for models). A field that this key does not
+    /// open is refused with `crypto`, as [`Vault::fill`] would.
     ///
     /// # Errors
     /// `bad_template`, `malformed_handle`, `too_many_handles`, `bad_target`, `store`.
@@ -579,7 +633,9 @@ impl Vault {
         let r = b.stores()?;
         let mut c = TemplateCheck::default();
         for h in handles(template)? {
-            match Self::decide(r, &h, target, now) {
+            // The value is opened to see that the key fits, and dropped.
+            let fits = |(ready, s): (bool, Sealed)| self.open_value(&h, &s).map(|_| (ready, ()));
+            match Self::decide(r, &h, target, now).and_then(fits) {
                 Ok((true, _)) => c.ready.push(h),
                 Ok((false, _)) => c.needs_approval.push(h),
                 Err(e) if e == "store" => return Err(e),
@@ -977,6 +1033,33 @@ mod tests {
                 .unwrap_err(),
             "unknown_field"
         );
+    }
+
+    #[test]
+    fn the_key_of_another_body_is_refused_once_there_are_fields() {
+        let t = tmp("other-key");
+        std::fs::create_dir_all(&t.0).unwrap();
+        let (a, c) = (t.0.join("a"), t.0.join("c"));
+        let (ka, kc) = (t.0.join("ka"), t.0.join("kc"));
+        let mut b1 = Body::create(&a).unwrap();
+        let mut b2 = Body::create(&c).unwrap();
+        let v1 = load_or_first_key(&b1, &ka, &a).unwrap();
+        v1.put(&mut b1, "a.b", "value one", &pol(&["app:x"], false, 5)).unwrap();
+        let v2 = load_or_first_key(&b2, &kc, &c).unwrap();
+        v2.put(&mut b2, "a.b", "value two", &pol(&["app:x"], false, 5)).unwrap();
+        assert!(load_or_first_key(&b1, &ka, &a).is_ok());
+        assert_eq!(load_or_first_key(&b1, &kc, &a).err().unwrap(), "wrong_key");
+        // A body whose fields were stored under two keys: each key opens it, and `check` says which field it cannot fill.
+        v2.put(&mut b1, "c.d", "value three", &pol(&["app:x"], false, 5)).unwrap();
+        for (dir, ready, refused) in [(&ka, "a.b", "c.d"), (&kc, "c.d", "a.b")] {
+            let v = load_or_first_key(&b1, dir, &a).unwrap();
+            let got = v.check(&b1, "{vault:a.b}{vault:c.d}", "app:x").unwrap();
+            assert_eq!(got.ready, [ready]);
+            assert_eq!(got.refused, [(refused.to_string(), "crypto".to_string())]);
+        }
+        // A body without fields has nothing that a key must fit.
+        let e = t.0.join("e");
+        assert!(load_or_first_key(&Body::create(&e).unwrap(), &ka, &e).is_ok());
     }
 
     #[test]

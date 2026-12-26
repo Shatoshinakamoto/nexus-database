@@ -17,6 +17,7 @@ All integers little-endian.
 | 16 | 8 | manifest length `M` | 1..=64 MiB, and `24 + M` <= file length |
 | 24 | `M` | manifest | UTF-8 JSON, below |
 | aligned | ... | segment data | each segment at a multiple of the segment alignment (4096, or the partition attribute `segment_align`, below), in manifest order, after the manifest, not overlapping |
+| gaps | ... | padding | every byte that belongs to neither the header, the manifest nor a segment is zero, also behind the last segment |
 
 ## Manifest (JSON, unknown fields refused)
 
@@ -48,7 +49,7 @@ from `offset`. `length`, `chunks` and `root` still describe the uncompressed byt
 |---|---|---|---|
 | `n` | integer | raw chunk: exactly the chunk's length; zstd: 1..=`chunk_bytes + chunk_bytes / 128 + 1024` | stored bytes |
 | `z` | boolean | | `true` = zstd frame, `false` = the raw chunk (compression did not help) |
-| `h` | hex | 64 lower-case hex | `SHA-256(0x04 || stored bytes)`, checked before the decoder runs |
+| `h` | hex | 64 lower-case hex | SHA-256 over the byte `0x04` and then the stored bytes, checked before the decoder runs |
 
 The partition root covers `chunks`, `length` and `codec`, but not `frames`. A reader that cannot decode zstd can
 compare the stored bytes with `h`, and must not call that a full check.

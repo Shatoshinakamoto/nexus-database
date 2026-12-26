@@ -44,7 +44,7 @@
 
 <aside class="callout plain"><p class="callout-title">What this page is</p><div class="callout-body">
 <p><code>nxdb</code> is one program with many commands. You type <code>nxdb</code>, then what you want, then a folder or a file. The answer
-comes back as text that people can read and scripts can take apart. This page lists all 196 entries of the
+comes back as text that people can read and scripts can take apart. This page lists all 200 entries of the
 program's own help text. The help blocks are copied from its source, so they say the same as <code>nxdb help</code>.</p>
 </div></aside>
 <h2 id="build-it">Build it</h2>
@@ -56,8 +56,8 @@ versions that the repository has written down. The <a href="../tutorials/index.h
 the download.</p>
 <h2 id="help">Help</h2>
 <p><code>nxdb help</code> prints every command. <code>--help</code> or <code>-h</code> anywhere on a line does the same and nothing else: the command on
-that line is not run. After a mistake in the options you see only the lines of the command you typed, as shown under
-<a href="#errors-and-exit-codes">errors</a>.</p>
+that line is not run. To see only the lines of one command, type it without its folder or file, as shown under
+<a href="#errors-and-exit-codes">errors</a>. A command that needs neither starts at once: <code>nxdb mcp</code> alone waits for input.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb help   (this text; also --help or -h after any command)</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <p>How to read a line of the help:</p>
 <div class="table-wrap"><table>
@@ -189,17 +189,15 @@ JSON. When the program ends it also returns a number, the <em>exit code</em>, wh
 </tbody>
 </table></div>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store stats nope</code></pre></div>
-<div class="code" data-lang="text" data-title="answer on standard error, exit code 1"><div class="code-title">answer on standard error, exit code 1</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: i/o error: entity not found</code></pre></div>
+<div class="code" data-lang="text" data-title="answer on standard error, exit code 1"><div class="code-title">answer on standard error, exit code 1</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: no nxdb store there: the folder is missing or holds no router.nxdbp</code></pre></div>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store stats</code></pre></div>
-<div class="code" data-lang="text" data-title="answer on standard error, first line, exit code 2"><div class="code-title">answer on standard error, first line, exit code 2</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: store stats needs a store folder</code></pre></div>
-<p>Here the whole help text follows. For a mistake in the options only the lines of that command follow. <code>nxdb</code> compares the
-line with the options of the command before it reads or writes anything, so a mistyped option does not get lost in
-silence. Only <code>nxdb body fork</code> does not have this check yet. An example:</p>
-<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store stats notes --k 3</code></pre></div>
-<div class="code" data-lang="text" data-title="answer on standard error, exit code 2"><div class="code-title">answer on standard error, exit code 2</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: this command has no option --k
+<div class="code" data-lang="text" data-title="answer on standard error, exit code 2"><div class="code-title">answer on standard error, exit code 2</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: store stats needs a store folder
 usage:
   nxdb store stats &lt;store-dir&gt;
   (all commands: nxdb help)</code></pre></div>
+<p>Only the lines of that command follow. A line that stops in the middle, such as <code>nxdb store tiers</code>, shows all commands that
+begin so. The whole help text comes when <code>nxdb</code> does not know the first word. The options are checked before anything is
+read or written, so a mistyped one does not get lost in silence:</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -208,6 +206,10 @@ usage:
 </tr>
 </thead>
 <tbody>
+<tr>
+<td>An option that the command does not have, here <code>--k</code> for <code>nxdb store stats</code></td>
+<td><code>this command has no option --k</code></td>
+</tr>
 <tr>
 <td>An option without its value</td>
 <td><code>--k needs a value</code></td>
@@ -235,8 +237,8 @@ usage:
 <li>when a check found a fault: <code>nxdb store log</code> and <code>history</code>, <code>nxdb db verify</code> and <code>log</code>, <code>nxdb snapshot verify</code>,
 <code>nxdb serve-audit verify</code>, <code>nxdb body verify</code> with <code>--head</code>, and <code>nxdb store tiers</code> with <code>verify</code>,</li>
 <li>when a part was not done: <code>nxdb store tiers</code> with <code>apply</code> or <code>move</code>, <code>nxdb store import</code> of a very long document,
-<code>nxdb roles import</code>, <code>nxdb compose-batch</code>, <code>nxdb escalate decide</code>, <code>nxdb branch apply</code>, and <code>nxdb branch merge</code> when
-both sides changed the same thing.</li>
+<code>nxdb roles import</code>, <code>nxdb compose-batch</code>, <code>nxdb escalate decide</code>, <code>nxdb replica pull-packs</code>, <code>nxdb branch apply</code>, and
+<code>nxdb branch merge</code> when both sides changed the same thing.</li>
 </ul>
 <p>A check that leaves something out says so in its answer, in a list called <code>not_checked</code>. For example, <code>nxdb verify</code>
 without <code>--sig</code> names there who made the file.</p>
@@ -422,14 +424,15 @@ second form that needs less reading; <code>nxdb store slice-check</code> compare
 nxdb store slice-check &lt;store-dir&gt; &lt;queries.jsonl&gt; [--limit-queries N]</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <h2 id="move-old-parts-to-slower-drives">Move old parts to slower drives</h2>
 <p>A store can keep its busy files on a fast drive and move quiet ones to a slower one. See the
-<a href="../learn/storage-physics.html">storage guide</a>.</p>
+<a href="../learn/storage-physics.html">storage guide</a>. <code>nxdb tiers verify-seals</code> is only for an older kind of tier folder, with a
+<code>tiers.json</code> in it.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store tiers &lt;store-dir&gt; init --warm DIR --archive DIR
            [--warm-after N (2000)] [--archive-after N (20000)] [--promote-uses N (3)] [--hot-max-bytes N (0 = no cap)]
 nxdb store tiers &lt;store-dir&gt; policy
            [--warm-after N (2000)] [--archive-after N (20000)] [--promote-uses N (3)] [--hot-max-bytes N (0 = no cap)]
 nxdb store tiers &lt;store-dir&gt; status | plan | verify | claim
     (claim: this store owns its tier folders; for a store that was moved, or whose tiers an older nxdb made)
-nxdb store tiers &lt;store-dir&gt; apply (--wear-ledger FILE | --dry-run)
+nxdb store tiers &lt;store-dir&gt; apply [--remove-unlisted] (--wear-ledger FILE | --dry-run)
 nxdb store tiers &lt;store-dir&gt; move --to hot|warm|archive (--part FILE ... | --all) (--wear-ledger FILE | --dry-run)
     (exit 1 when a move was refused)
 nxdb store tiers &lt;store-dir&gt; detach &lt;aNNNNNN.nxar&gt; --to DIR | attach &lt;archive-file&gt; [--wear-ledger FILE]
@@ -449,7 +452,7 @@ nxdb notebook pick-role &lt;dir&gt; &lt;text&gt;   (the older role table; new ro
 nxdb roles pick &lt;store-dir&gt; &lt;task | -&gt; [--mode search|tree] [--k 1..50]
 nxdb roles eval &lt;store-dir&gt; &lt;tasks.jsonl&gt; [--mode search|tree] [--k 1..50]</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <h2 id="lessons-from-errors">Lessons from errors</h2>
-<p>This keeps errors and the fixes that helped, so that the next person or agent finds them by the error text. See the
+<p>Errors and the fixes that helped, found again by the error text. See the
 <a href="../learn/experience-memory.html">experience memory guide</a>. The explanation of <code>--sliced MODE</code> at the end belongs to
 the store commands above.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb lessons record-failure &lt;store-dir&gt; &lt;tool&gt; &lt;error&gt; [--context TEXT]
@@ -473,8 +476,8 @@ nxdb branch diff &lt;repo&gt; &lt;base&gt; &lt;head&gt; | log &lt;repo&gt; &lt;b
 nxdb branch merge &lt;repo&gt; &lt;from&gt; &lt;into&gt; [--strategy fail|ours|theirs] [-m MSG]
 nxdb branch apply &lt;repo&gt; &lt;branch|commit&gt; &lt;store&gt; [--from STORE ...] [--dry-run]</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <h2 id="a-catalog-of-many-files">A catalog of many files</h2>
-<p><code>nxdb db</code> keeps a list of files with their hashes, one numbered version after the other, so you can say which files
-belonged together.</p>
+<p><code>nxdb db</code> keeps numbered lists of files with their hashes, the <em>generations</em>, so you can say which files belonged
+together. <code>show</code> and <code>verify</code> refuse a <code>--generation</code> that does not exist and name the current one.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb db init &lt;new-db-dir&gt; --name NAME
 nxdb db commit &lt;db-dir&gt; [--add NAME=RELATIVE-PATH ...] [--remove NAME ...]
 nxdb db verify &lt;db-dir&gt; [--generation N] [--full]
@@ -514,8 +517,8 @@ nxdb nxm unpack &lt;file.nxm&gt; &lt;id&gt; &lt;new-folder&gt;</code></pre></div
 <p><code>nxdb lineage</code> makes a new model by mixing or stacking existing ones and writes down where each part came from.
 <code>merge --recipe-only</code> keeps only the recipe of a mix, a small file without weights. While it works, it needs room for the
 whole mix. <code>materialize</code> works the mix out again from the same sources and refuses when the result is another one.
-<code>kinship</code> measures how close two models are before you mix them. See the <a href="../learn/lineage.html">lineage guide</a> for
-examples.</p>
+<code>kinship</code> measures how close two models are before you mix them. <code>evidence</code> keeps test results with the new model. See the
+<a href="../learn/lineage.html">lineage guide</a> for examples.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb lineage merge &lt;new-dir&gt; --source DIR --weight W (2..8 times) [--soft-metadata] [--recipe-only]
              [--max-parameters N] [--max-storage-bytes N] [--min-free-bytes N (default 10 GiB)]
 nxdb lineage materialize &lt;recipe-dir&gt; &lt;new-dir&gt; --source DIR ...
@@ -523,7 +526,8 @@ nxdb lineage materialize &lt;recipe-dir&gt; &lt;new-dir&gt; --source DIR ...
 nxdb lineage grow &lt;new-dir&gt; --source DIR ... --seg SOURCE:FROM:TO ...
              [--max-parameters N] [--max-storage-bytes N] [--min-free-bytes N (default 10 GiB)]
 nxdb lineage export &lt;dir&gt; &lt;new.gguf&gt; --source DIR ...
-nxdb lineage show &lt;dir&gt; --source DIR ...
+nxdb lineage show &lt;dir&gt; [--source DIR ...]   (with the sources: checks them too)
+nxdb lineage evidence &lt;dir&gt; --file LINES|- [--subject output|source:N]   (LINES: from `nexus-bench evidence`)
 nxdb lineage kinship &lt;dir-a&gt; &lt;dir-b&gt;</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <h2 id="the-memory-of-an-agent">The memory of an agent</h2>
 <p>A <em>body</em> is a folder in which an agent program keeps what it saw and did. See the
@@ -549,16 +553,20 @@ nxdb body task list|checklist &lt;body-dir&gt;
 nxdb body done register &lt;body-dir&gt; &lt;spec.json&gt;
 nxdb body done list &lt;body-dir&gt;
 nxdb body done check &lt;body-dir&gt; &lt;task-type&gt; &lt;proof.json&gt;</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
-<p>Skills (steps that worked before), gaps (things no skill covers) and a record of how often each kind of work succeeds:</p>
+<p>Skills (steps that worked before), gaps (things no skill covers) and a record of how often each kind of work succeeds.
+With <code>skill step-done</code> a person says that the step at which a cut run waits was done.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body skill list &lt;body-dir&gt; [--app APP] [--intent WORD]
 nxdb body skill compile &lt;body-dir&gt; &lt;name&gt; --from ID --goal ID [--min-successes 1..1000] [--intent WORD]
+     [--typing include|skip]
 nxdb body skill suggest &lt;body-dir&gt; --app APP [--min-successes 1..1000]
 nxdb body skill export &lt;body-dir&gt; &lt;name&gt;
 nxdb body skill import &lt;body-dir&gt; &lt;export.json&gt; [--peer]
 nxdb body skill forget &lt;body-dir&gt; &lt;name&gt;
+nxdb body skill runs &lt;body-dir&gt;
+nxdb body skill step-done &lt;body-dir&gt; &lt;run&gt; &lt;index&gt;
 nxdb body gap list &lt;body-dir&gt; [--app APP]
 nxdb body gap note &lt;body-dir&gt; --app APP --intent WORD --reason no_skill|no_route|diverged|gave_up
-nxdb body gap reports &lt;body-dir&gt; --app APP --app-version VERSION [--min-count 1..1000000]
+nxdb body gap reports &lt;body-dir&gt; --app APP --app-version VERSION [--min-count 1..1000000] [--key-dir DIR]
 nxdb body gap forget &lt;body-dir&gt; --app APP --intent WORD
 nxdb body competence assess &lt;body-dir&gt; &lt;domain&gt; [--at MOMENT]
 nxdb body competence report &lt;body-dir&gt;
@@ -593,17 +601,16 @@ nxdb body advert &lt;body-dir&gt; --profile NAME --os OS --cap CAPABILITY ... --
 nxdb body witness sign &lt;body-dir&gt; &lt;statement.json&gt; --key-dir DIR
 nxdb body witness attach &lt;body-dir&gt; &lt;receipt-seq&gt; &lt;verdict.json&gt;
 nxdb body witness list &lt;body-dir&gt; &lt;receipt-seq&gt;</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
-<p>See why a task went as it did, and what the body knew at an earlier time:</p>
+<p>See why a task went as it did, and what the body knew at an earlier time. <code>fork</code> makes a new body that holds only what was
+written up to a moment; the <a href="../learn/embodied-faculties.html">guide</a> has an example.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body explain &lt;body-dir&gt; &lt;task-id&gt; [--app APP] [--at MOMENT]
 nxdb body history &lt;body-dir&gt; --at MOMENT
+nxdb body fork &lt;body-dir&gt; &lt;new-body-dir&gt; --at MOMENT
 nxdb body log &lt;body-dir&gt; [--from MOMENT] [--to MOMENT] [--limit 1..100000]</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
-<p>One command is missing in the help text. It makes a new body that holds only what was written up to a moment:</p>
-<div class="code" data-lang="text" data-title="text"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body fork &lt;body-dir&gt; &lt;new-body-dir&gt; --at MOMENT</code></pre></div>
-<p>It prints the time, the new folder and its status. The new folder must be empty or not exist, and a body that was
-shortened with <code>nxdb body trim</code> cannot be copied this way. The <a href="../learn/embodied-faculties.html">guide</a> has an example.</p>
 <h2 id="an-index-of-source-code">An index of source code</h2>
 <p>The index lists functions and where they are used, so that an agent reads or replaces one function instead of a whole
-file. Without <code>--index</code> a lookup reads the whole folder first. See the <a href="../learn/code-graph.html">code graph guide</a>.</p>
+file. Without <code>--index</code> a lookup reads the whole folder first. A file that is no index is never overwritten. See the
+<a href="../learn/code-graph.html">code graph guide</a>.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb code index &lt;root&gt; [--index FILE]
 nxdb code outline &lt;root&gt; &lt;path&gt; [--index FILE]
 nxdb code find|refs|callers &lt;root&gt; &lt;name&gt; [--index FILE] [--limit N]
@@ -696,17 +703,16 @@ nxdb route-calib --dir &lt;prepared-dataset-dir&gt; [--store STORE_DIR]
 nxdb store concurrency &lt;store-dir&gt; &lt;queries.jsonl&gt; [--threads 1..64] [--per-thread N] [--pool N] [--zipf 0..3] [--seed N] [--sketch-ram-mb N] [--cache-mb N] [--read-topics] [--k N] [--max-sketch N] [--sliced MODE]
 nxdb store edit-bench &lt;store-dir-copy&gt; &lt;corpus.jsonl&gt; [--n 1..10000] [--sketch-ram-mb N] [--sliced MODE]</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <h2 id="special-files">Special files</h2>
-<p><code>nxdb engram</code> keeps texts under a number, each with its own hash. <code>nxdb catdb-bridge</code> writes a list of a store's texts
-in the form of the older category database of NEXUS Engine, and searches such a list.</p>
+<p><code>nxdb engram</code> keeps texts under a number, each with its own hash (<a href="../reference/features/engram-table.html">how it works</a>).
+<code>nxdb catdb-bridge</code> writes a list of a store's texts, at most 64 MiB, in the form of the older category database of NEXUS
+Engine, and searches such a list.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb engram put &lt;store.nxengm&gt; &lt;key-hex-or-u64&gt; &lt;text-or-@file&gt;
 nxdb engram get &lt;store.nxengm&gt; &lt;key-hex-or-u64&gt;
 nxdb engram inspect &lt;store.nxengm&gt;
-nxdb catdb-bridge export &lt;store-dir&gt; &lt;out-manifest.json&gt; [--max-snippet 64..65536]
+nxdb catdb-bridge export &lt;store-dir&gt; &lt;out-manifest.json&gt; [--max-snippet 64..65536 (bytes)]
 nxdb catdb-bridge query &lt;manifest.json&gt; [--prefix CAT] [--keyword KW] [--store DIR]   (--store: check every entry against that verified store)</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <aside class="callout honest"><p class="callout-title">What to know before you rely on it</p><div class="callout-body">
 <ul>
-<li>The help text is one long list. <code>--help</code> after a command prints all of it, not only that command; this page and the
-guides fill that gap.</li>
 <li>A command in this list exists and runs. It does not mean that it was measured or tried on every system. Each guide
 says what was tested, and the <a href="../test-history/index.html">tests page</a> says how.</li>
 <li>Read the JSON, not only the exit code. <code>&quot;blocked&quot;: true</code> from <code>nxdb topic-guard eval</code> is a normal answer with exit code
@@ -727,7 +733,7 @@ says what was tested, and the <a href="../test-history/index.html">tests page</a
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (235)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

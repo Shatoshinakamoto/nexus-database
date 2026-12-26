@@ -4,7 +4,7 @@
  *          keeping them in their weights. It follows `ColdNvmeEngramStore` in
  *          crates/nxdb/src/engram_nvme_table.rs: every record starts on its own 4,096-byte page, a sorted index
  *          follows the records, a file over 512 MiB is refused, and one lookup searches the index and reads one
- *          record.
+ *          record. For a key that is not there it reads the two records beside the place where the key would be.
  * Inputs:  slider values (bytes in a record, number of records) cleaned by ../studio-model.js, and the case (key in
  *          the table, key not in the table, record changed on disk).
  * Outputs: plain numbers and text for the two lab views. No page access, no network, no imports.
@@ -13,6 +13,8 @@
  *          SHA-256 32), `MAX_FILE_BYTES` (512 << 20 = 512 MiB), `MAX_RECORDS` (1,000,000), the layout loop in
  *          `save_to_path` (one page for the header, `len.max(1)` rounded up to a page for each record), the 72
  *          header bytes read in `read_and_verify_header` and the binary search in `lookup_on_disk`.
+ *          `lookup_on_disk` answers "not found" only after the record below and the record above the place matched
+ *          their hashes (`checked_record`). At the start or the end of the table there is only one of them.
  *          The search needs at most floor(log2(records)) + 1 looks, the usual bound for this kind of search. Record
  *          sizes and counts are examples: the code fixes none. All records in this lab have the same size.
  *          The roadmap row for memory layers names another type, `MemoryLookupPartition` in tiers.rs. That one
@@ -44,7 +46,7 @@ export default {
   status: 'opt-in',
   statusNote: 'A separate command: nxdb engram put, nxdb engram get and nxdb engram inspect, each with a table file. No model in this repository reads such a file yet.',
   sources: [
-    { path: 'crates/nxdb/src/engram_nvme_table.rs', symbols: ['ColdNvmeEngramStore', 'PAGE_ALIGN_BYTES', 'INDEX_ENTRY_BYTES', 'MAX_FILE_BYTES', 'save_to_path', 'align_up', 'read_and_verify_header', 'lookup_on_disk'] },
+    { path: 'crates/nxdb/src/engram_nvme_table.rs', symbols: ['ColdNvmeEngramStore', 'PAGE_ALIGN_BYTES', 'INDEX_ENTRY_BYTES', 'MAX_FILE_BYTES', 'save_to_path', 'read_and_verify_header', 'lookup_on_disk', 'checked_record'] },
     { path: 'crates/nxdb/src/bin/nxdb.rs', symbols: ['cmd_engram'] },
   ],
   formula: 'pages per record = record bytes ÷ 4,096, rounded up;  file = 4,096 × (1 + records × pages) + 56 × records, rounded up to 4,096;  refused over 512 MiB',
@@ -81,8 +83,9 @@ export default {
     let looks = 0;
     for (let n = p.records; n > 0; n = Math.floor(n / 2)) looks += 1;
     const searchBytes = looks * INDEX_ENTRY;
-    const readsRecord = saved && mode !== 'missing';
-    const read = saved ? HEAD_READ + searchBytes + (readsRecord ? p.bytes : 0) : 0;
+    // One record when the key is there. Else the last one below the place and the first one above it: at most two.
+    const recordsRead = mode === 'missing' ? 2 : 1;
+    const read = saved ? HEAD_READ + searchBytes + recordsRead * p.bytes : 0;
     let endState = 'ok';
     if (!saved || mode === 'damaged') endState = 'bad';
     else if (mode === 'missing') endState = 'warn';
@@ -91,7 +94,7 @@ export default {
     let recordText = 'The record is read and hashed together with its key. The hash matches the one in the index, so the record is handed over.';
     let recordWord = 'Record returned';
     if (!saved) { recordText = 'There is no table to read, because the file was refused.'; recordWord = 'No table'; }
-    else if (mode === 'missing') { recordText = 'No index entry has this key, so no record is read. The answer is "not found". It is not an error.'; recordWord = 'Not found'; }
+    else if (mode === 'missing') { recordText = 'No index entry has this key. A damaged index could hide it, so the records on both sides of its place are read and checked, too. Both match their hashes. The answer is "not found". It is not an error.'; recordWord = 'Not found'; }
     else if (mode === 'damaged') { recordText = 'A byte of the record changed on disk. Its hash no longer matches the one in the index, so the lookup ends with an error and hands over nothing.'; recordWord = 'Refused, wrong hash'; }
 
     return {
@@ -140,7 +143,7 @@ export default {
             : [['Looks', 'none']],
         },
         {
-          title: 'Read one record and check it',
+          title: mode === 'missing' ? 'Check the two records beside the place' : 'Read one record and check it',
           text: recordText,
           node: 3,
           state: endState,
@@ -154,7 +157,8 @@ export default {
   // 1. 10,000 records of 1,024 bytes: 1 page each. 4,096 x 10,001 = 40,964,096. Index 560,000. Together 41,524,096,
   //    rounded up to 10,138 pages = 41,525,248 bytes = 39.6016 MiB. Fits.
   // 2. 10,000 records of 4,160 bytes: 2 pages each. 4,096 x 20,001 = 81,924,096 + 560,000 = 82,484,096, rounded up
-  //    to 20,138 pages = 82,485,248 bytes = 78.6641 MiB. Fits. The key is not there: "not found".
+  //    to 20,138 pages = 82,485,248 bytes = 78.6641 MiB. Fits. The key is not there: "not found". 10,000 records
+  //    take at most 14 looks, so at most 72 + 14 x 56 + 2 x 4,160 = 9,176 bytes are read.
   // 3. 130,000 records of 64 bytes: 4,096 x 130,001 = 532,484,096 + 7,280,000 = 539,764,096, rounded up to 131,779
   //    pages = 539,766,784 bytes = 514.7617 MiB. Over 512 MiB (536,870,912 bytes): refused.
   // 4. 129,000 records of 64 bytes: 4,096 x 129,001 = 528,388,096 + 7,224,000 = 535,612,096, rounded up to 130,765

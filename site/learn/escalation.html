@@ -37,7 +37,7 @@
 <details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
 <details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
 <details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
-<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">5</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li><li><a href="../learn/engram-tables.html">Engram tables</a></li></ul></details>
 <details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
 <details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
 <main id="main" class="main">
@@ -72,6 +72,11 @@ nxdb escalate fit practice.jsonl --model small-model --temps temps.json</code></
 <p>The answer names a <em>temperature</em> of about 2.68. That is the number by which the program divides the logarithms so that
 the certainty fits the facts. Above 1 means: this model is too sure of itself. It is stored in <code>temps.json</code>, for this
 model and this kind of decision.</p>
+<p>Learn from the answers of the small model only. <code>nexus-runtime decide</code> can ask a larger model by itself, with
+<code>--escalate-below</code>. Then every line has an <code>escalation</code> field, some answers are those of the larger model, and the
+number would look better than it is. <code>fit</code> refuses a file with such a line and stores nothing. This is what it said about
+the same twenty lines with one such line behind them:</p>
+<div class="code" data-lang="text" data-title="message, exit code 1"><div class="code-title">message, exit code 1</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: mixed.jsonl: line(s) 21 already carry an `escalation` field, so they are escalation output, not plain decisions. Fit on the decisions of one model only.</code></pre></div>
 <p>Now two new mails, one with 95 % and one with 99.9 %:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">cat</span> &gt; new.jsonl &lt;&lt;<span class="hljs-string">&#x27;END&#x27;</span>
 {<span class="hljs-string">&quot;id&quot;</span>:<span class="hljs-string">&quot;mail-21&quot;</span>,<span class="hljs-string">&quot;result&quot;</span>:{<span class="hljs-string">&quot;kind&quot;</span>:<span class="hljs-string">&quot;choice&quot;</span>,<span class="hljs-string">&quot;probs&quot;</span>:[0.95,0.05],<span class="hljs-string">&quot;logprobs&quot;</span>:[-0.0513,-2.9957],<span class="hljs-string">&quot;chosen&quot;</span>:0,<span class="hljs-string">&quot;total_ms&quot;</span>:1}}
@@ -131,6 +136,8 @@ step, and the command ends with exit code 1, also when a line could not be read 
 not remember requests: your own program must give <code>--attempt 1</code> for the second answer.</li>
 <li><code>temps.json</code> is written to a new file first and then renamed (CWE-367). On Linux only you can read it. Temperatures
 outside 0.05 to 20 are refused.</li>
+<li><code>nxdb escalate fit</code> takes no file from a run that could already ask the larger model, and names up to eight of the lines
+(CWE-1025).</li>
 </ul>
 </div></aside>
 <aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
@@ -140,6 +147,8 @@ outside 0.05 to 20 are refused.</li>
 answers are more often wrong.</li>
 <li>A temperature belongs to one model, one kind of decision and one way of asking. Fit it again when any of these change.</li>
 <li>Twenty practice answers are the minimum and give a rough number. Take a few hundred.</li>
+<li><code>fit</code> knows such a run only by the <code>escalation</code> field. Answers of the larger model in a plain file look like any
+others, so keep the files of two models apart. <code>nxdb escalate eval</code> does not look for the field.</li>
 <li>It works for choices, scores and yes or no, not for free text.</li>
 </ul>
 </div></aside>
@@ -166,7 +175,7 @@ answers are more often wrong.</li>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (235)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

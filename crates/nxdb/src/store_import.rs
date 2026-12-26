@@ -400,6 +400,11 @@ struct ImportRecord {
     /// Ids of `doc_ids` the committed edits had added when the import finished.
     added: Vec<u64>,
     unix_ms: u64,
+    /// Set together with `truncated` since 2026-12-26. Without it `truncated` is not to be trusted: before 2026-12-22 a
+    /// document of exactly the cap was called cut as well. Written only for cut documents, because an nxdb from before the
+    /// field does not read a file that has it (it then converts again, and starts the file anew).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    cut: bool,
 }
 
 /// NXDB-38b: the key of one import: SHA-256 over the topic, citation name, part size, format label, converter
@@ -466,7 +471,7 @@ fn read_imports(dir: &Path, router_root: &str) -> Option<ImportsFile> {
 /// never supplies text that is shown (CWE-20).
 pub fn import_unchanged(dir: &Path, key: &str, topic: &str, name: &str) -> Result<Option<ImportReport>, String> {
     let t0 = Instant::now();
-    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    let rr = super::open_router(dir)?;
     let m = rr.manifest();
     if m.attrs.get("store_format").map(String::as_str) != Some(super::STORE_FORMAT) {
         return Err("not an nxdb store".into());
@@ -480,9 +485,9 @@ pub fn import_unchanged(dir: &Path, key: &str, topic: &str, name: &str) -> Resul
     let Some(rec) = f.entries.get(key).filter(|r| r.topic == topic && r.source == name) else {
         return Ok(None);
     };
-    // Records made before 2026-12-22 call a document of exactly the cap cut. Splitting it again is the only way to know,
-    // writes no document that is there, and puts the record right.
-    if rec.truncated {
+    // Splitting the document again is the only way to know whether an older record is right; it writes no document that
+    // is there, and leaves a record that can be trusted.
+    if rec.truncated && !rec.cut {
         return Ok(None);
     }
     let edits = Edits::load_for(dir, &root, folded)?;
@@ -542,6 +547,7 @@ impl Store {
                 doc_ids: rep.doc_ids.clone(),
                 added,
                 unix_ms,
+                cut: rep.truncated,
             },
         );
         // SECURITY: bounded file: the oldest records go first (CWE-400).
@@ -592,7 +598,7 @@ pub struct ImportReport {
     /// True when the document had more parts than the cap (the rest was dropped).
     pub truncated: bool,
     /// Document bytes of the partitions rewritten (NXDB-38b: each changed partition once; edits file and sketches
-    /// not counted): the estimate a wear ledger is settled with.
+    /// not counted). A wear ledger is settled with [`Store::disk_bytes_written`], which counts whole files.
     pub bytes_written: u64,
     pub ms: f64,
 }
@@ -752,11 +758,21 @@ mod tests {
         // Every line fills one part of 500 characters.
         let text = |lines: usize| -> String { (0..lines).map(|i| format!("{i:0499}\n")).collect() };
         for (lines, cut) in [(MAX_DOC_CHUNKS, false), (MAX_DOC_CHUNKS + 1, true)] {
+            let (name, text) = (format!("{lines}.md"), text(lines));
+            let key = import_key("docs/long", &name, 500, "md", "text", text.as_bytes());
             let r = st
-                .import_document("docs/long", &format!("{lines}.md"), &text(lines), 500)
+                .import_document_keyed("docs/long", &name, &text, 500, Some(&key))
                 .unwrap();
             assert_eq!((r.parts, r.truncated), (MAX_DOC_CHUNKS, cut), "{lines} lines");
+            // Findings of 2026-12-26, 44: the record of a cut document is used too, so it is not converted each time.
+            let again = import_unchanged(&dir, &key, "docs/long", &name).unwrap().unwrap();
+            assert_eq!((again.parts, again.truncated, again.new), (MAX_DOC_CHUNKS, cut, 0), "{lines} lines");
         }
+        // The record of an older nxdb does not have the mark, so its `truncated` still leads to a new look.
+        let old = r#"{"topic":"a","source":"b","parts":1,"truncated":true,"doc_ids":[1],"added":[],"unix_ms":1}"#;
+        let old: ImportRecord = serde_json::from_str(old).unwrap();
+        assert!(old.truncated && !old.cut);
+        assert!(!serde_json::to_string(&old).unwrap().contains("cut"));
     }
 
     /// Mirrors catdb's `converted_markdown_is_taught_with_citable_sources` (nexus-engine crates/nexus-catdb/src/

@@ -22,7 +22,7 @@
 // Dependencies: safetensors.rs, partition.rs, vision.rs (magic sniff); serde, serde_json, sha2 (pinned).
 // =============================================================================
 
-use crate::partition::{hex, valid_name, PartitionReader, PartitionWriter, SegmentKind};
+use crate::partition::{hex, manifest_room, valid_name, PartitionReader, PartitionWriter, SegmentKind};
 use crate::safetensors::{self, Header, Limits, StPartition};
 use crate::vision;
 use serde::{Deserialize, Serialize};
@@ -167,7 +167,9 @@ impl KeyedCache {
         std::fs::create_dir_all(path.parent().expect("has parent"))
             .map_err(|_| err("cannot create the cache folder"))?;
         let chunk = if payload.len() >= 4 << 20 { 1 << 20 } else { 64 << 10 };
-        let mut w = PartitionWriter::create_replacing(&path, chunk, 4096).map_err(|e| e.to_string())?;
+        // Room for the hash of every chunk, so an entry of any size up to the cap fits.
+        let room = manifest_room(4096, payload.len() as u64, chunk);
+        let mut w = PartitionWriter::create_replacing(&path, chunk, room).map_err(|e| e.to_string())?;
         w.set_attr("cache_format", "nxdb-keyed-cache-v1");
         w.add_segment(
             DATA_SEG,

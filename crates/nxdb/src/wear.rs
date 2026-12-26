@@ -12,8 +12,10 @@
 //          parsed as untrusted input.
 // Outputs: Decision records (allowed / over budget); the ledger file (JSON, nxdb-wear-ledger-v1).
 // Security controls:
-//   - Fail safe: background writes over budget are refused; a crashed job keeps its planned bytes charged
-//     (pessimistic), so wear is over- rather than under-counted (NIST SC-5 resource protection).
+//   - Fail safe: background writes over budget are refused; a job that is killed keeps its planned bytes charged
+//     (pessimistic), so wear is over- rather than under-counted (NIST SC-5 resource protection). A job that ends with
+//     an error is settled to the bytes it had sent to the drive ([`bytes_sent`]), so refused commands cannot use up the
+//     day's budget (CWE-400).
 //   - Ledger parsing: size cap 1 MiB, strict JSON (unknown keys refused), drive keys and day keys allow-listed,
 //     ratings finite and in range, at most 256 drives and 31 days kept (CWE-20, CWE-400).
 //   - Ledger writes: a lock file created with create_new (stale after 10 minutes), new temp file (0600 on Unix),
@@ -521,6 +523,44 @@ impl Ledger {
             d.days
                 .retain(|k, _| day_number(k).is_some_and(|n| today - n < KEEP_DAYS));
         }
+    }
+}
+
+/// Bytes this process has handed to the drive through NXDB's writers of large files ([`count_sent`]).
+static SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Adds `n` bytes to [`bytes_sent`]. Called before the write, so a write that fails half-way is counted whole.
+pub(crate) fn count_sent(n: usize) {
+    SENT.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Bytes this process has written so far as partitions and exported model files, also of files that were given up later.
+/// Small records (journals, the ledger itself) are not in it. The difference between two calls is what a job that failed
+/// in between had written.
+pub fn bytes_sent() -> u64 {
+    SENT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A writer that adds what goes through it to [`bytes_sent`].
+pub(crate) struct Counted<W>(pub(crate) W);
+
+impl<W: Write> Write for Counted<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        count_sent(buf.len());
+        self.0.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+/// `b` bytes in the unit that shows it: a small budget or edit must not read as "0.00 GB".
+pub fn human_bytes(b: u64) -> String {
+    match b {
+        0..=999 => format!("{b} bytes"),
+        1_000..=999_999 => format!("{:.1} KB", b as f64 / 1e3),
+        1_000_000..=999_999_999 => format!("{:.2} MB", b as f64 / 1e6),
+        _ => format!("{:.2} GB", b as f64 / 1e9),
     }
 }
 

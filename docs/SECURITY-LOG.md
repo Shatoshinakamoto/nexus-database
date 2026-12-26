@@ -12,6 +12,71 @@
 - **Verification:** gitleaks 8.30.1 in the cloud. The old command found 1 value, the made-up token, on the branch of another
   change, and none in this one. That value is in `.gitleaksignore` by now; both new scans end without a finding.
 
+## 2026-12-26 — Damage that was silent is refused, and names, keys and approvals stay with their body
+- **Type:** patch and hardening
+- **CVE / CWE / advisory:** no CVE requested. CWE-354 and CWE-345 (journal records, bridge digest), CWE-359 (names from other
+  machines), CWE-862 (an approval copied with a body), CWE-190 (a length that wraps), CWE-770 (overlapping records),
+  CWE-345 with NIST SC-12 (vault key of another body), CWE-212 and CWE-459 (a forgotten text in an older copy), CWE-73 (a
+  file of the user overwritten), CWE-354 (bytes that no hash covers), CWE-400 (a budget used up by refused requests),
+  CWE-754 (a part left out without a word), CWE-362 (two programs with one skill run)
+- **Severity:** not scored; not listed in KEV (own code, no CVE)
+- **Affected:** `crates/nxdb/src/` `store_journal.rs`, `words.rs`, `families.rs`, `knowledge.rs`, `body.rs`, `body_atlas.rs`,
+  `body_fork.rs`, `body_vault.rs`, `body_pack.rs`, `body_skills.rs`, `body_runs.rs`, `mcp_body.rs`, `lessons.rs`, `serve_packs.rs`,
+  `serve_intents.rs`, `serve.rs`, `snapshot.rs`, `snapshot_server.rs`, `catdb_bridge.rs`,
+  `engram_nvme_table.rs`, `lineage.rs`, `store_tiers.rs`, `body_code.rs`, `partition.rs`, `wear.rs`, `adaptive_io_and_guards.rs`,
+  `store_import.rs`, `bin/nxdb.rs`, `Cargo.toml`. In the pre-releases v0.1.0-alpha.1 to alpha.5: the edit journal, the longest word, the
+  fractions, the bridge file, the blocks over 1 MiB, the code index over a file of the user, the bytes outside the segments, the
+  wear ledger, the guard without a word and the compiled skills that leave out typed text (alpha.5 also has the engram table). Vault, packs, fork, labels, snapshots, store tiers and runs that survive a restart were
+  never in a release
+- **What changed:**
+  - A journal record whose mark or length was changed is damage, not the end of the file. Only the traces of an interrupted
+    append (the file ends early, or a 512-byte sector was never written) count as one.
+  - A label counts as this machine's own only when the checkpoint or the journal says so. Unknown origin counts as another
+    machine's.
+  - A copy of a body takes no unused approval with it: one yes of the person stands for one action.
+  - The vault key must open one of the body's fields before it is used.
+  - The commons refuses a pack whose screen map holds a step that cannot be undone, as it did for skills.
+  - The longest word has a length of its own in the word index. A wrong path no longer becomes a new, empty server folder.
+  - The digest of a bridge file covers every field with its length. Overlapping records of an engram table are refused, so a
+    small file cannot ask for much memory.
+  - A store that was moved keeps its record of the copies on the warm drive until it owns that folder. Files there that no
+    record names are listed, and are removed or replaced only on the person's word (`apply --remove-unlisted`): after an older
+    backup was put back they can be the only copy of newer data. A file counts as an outdated copy only when its Merkle root is the
+    noted one. Every removal of a warm copy first checks the current file. Archives of another state of the store are listed, named by a
+    forget, and never replaced.
+  - The position of a skill run in the journal, with its time, is read again under the body's lock before a step is handed out, so two
+    servers cannot both hand out a step, for example one that cannot be undone, also when both stand at the same one.
+  - Only a person ends a step that sends, pays or deletes and that the screen does not show (`body skill step-done`, a command and no tool
+    for agents). It names the step by its number, so the same command given twice does not pass over the next one.
+  - A skill that would leave out typed text is not compiled until the person decides. A lesson whose text in the store cannot be
+    corrected, and a key that may hide behind a damaged record of an engram table, are said, not passed over.
+  - A pack holds both ends of every step, a snapshot is not made of a store with parts elsewhere, and a list of checksums is
+    not taken for the log of a code index.
+  - Damage in the old history of a body stops neither its use nor the command that removes that history; a name whose origin
+    lies behind the damage is not shared.
+  - A code index is written only over a free path, an empty file or an earlier code index.
+  - A check of a whole partition also covers the bytes outside its segments: they must be zero.
+  - A command that ends with an error is charged to the wear budget with what it had written, not with what it had planned.
+  - A topic guard that is on needs a word. Refused packs of a replica, and files that `compose --render` could not read, are
+    reported.
+- **Why it is secure now:** a changed byte of a committed record is either refused or named when it is used (NIST SI-7); a test
+  changes every byte of a journal in three ways. Names, keys and approvals fail closed (NIST AC-3, AC-6, SC-12; OWASP LLM06).
+  Waiting for a busy server is bound by the clock, and reading its errors has a fixed limit (CWE-400, CWE-835).
+- **Accepted risk:** a label check reads English words only. The P2P-AI gateway's commons checks the skills of a pack, not its map;
+  readers leave such steps out. Labels from before the last `body trim` of an older nxdb have no origin any more and are not
+  shared. The digests of bridge files and engram tables have no key: they find damage, not a person who changes both.
+  A pack stored before this version stays in the commons. The hash chain of `edits-log.jsonl` has no key: a person who can
+  write to the store folder can write the log anew, and only a copy kept elsewhere shows it (NIST AU-9 (2)); the pages
+  now say so. Zeros added to a partition file are not reported. A program that is killed stays charged with its
+  planned bytes.
+- **Dependencies:** no new package. `serde_json` 1.0.157 is built with its own feature `float_roundtrip`. `cargo audit --deny warnings`
+  on 2026-12-26 lists no advisory for the 89 packages of the lock file (1,691 advisories loaded). KEV and NVD were not asked.
+- **Verification:** locally on 2026-12-26 with the commands of `ci.yml` and Rust 1.97.0: `cargo clippy --locked -p nxdb --all-targets
+  -- -D warnings` clean; `cargo test --locked -p nxdb --tests --examples` 875 passed, 0 failed, 3 ignored (measurements) in 43
+  programs; gitleaks over the files and the history clean. Nearly every repair has a test of its own that failed before, among them
+  `two_servers_never_both_hand_out_the_steps_of_one_run`, `a_damaged_index_key_is_never_answered_as_not_found` and
+  `old_damage_does_not_stop_a_body_of_an_older_nxdb`. Not run on Windows yet
+
 ## 2026-12-26 — A pack cannot claim it closed a gap it has no signed skill for
 - **Type:** hardening (a new surface, built with its checks)
 - **CVE / CWE / advisory:** none. CWE-345 (insufficient verification of data authenticity), CWE-290 (spoofing), CWE-294 (replay), CWE-359 (privacy), CWE-770 (allocation without limits).
@@ -25,11 +90,11 @@
 ## 2026-12-26 — Fitting the escalation policy on its own output is refused
 - **Type:** hardening (an unusual input that nothing checked)
 - **CVE / CWE / advisory:** none. CWE-1025 (comparison with the wrong thing), CWE-754 (unusual condition not checked).
-- **Severity:** not scored; no CVE. It needs no attacker: the plain mistake of passing `escalate decide` output back to `escalate fit` was enough, and the result was a stored temperature that quietly looked better than it is.
+- **Severity:** not scored; no CVE. It needs no attacker: the plain mistake of passing the output of `nexus-runtime decide --escalate-below` to `escalate fit` was enough, and the result was a stored temperature that quietly looked better than it is.
 - **Affected:** `crates/nxdb/src/decision.rs`, `crates/nxdb/src/bin/nxdb.rs` (`nxdb escalate fit`); any `nxdb-temperatures-v1` file fitted from escalation output.
 - **What changed:** `decision::escalated_lines` reads each line of a decision file and reports the 1-based numbers of records that carry a top-level `escalation` field (at most `MAX_ESCALATED_REPORTED` = 8, only the top level, never more records than `parse_jsonl` itself reads). `escalate fit` calls it for every file before it fits, and ends with exit code 1, the file and the lines named, and the temperatures file untouched.
 - **Why it is secure now:** the command fails closed on input it cannot use, instead of using it (NIST SI-10 input validation, SA-11 developer testing; OWASP ASVS V5.1). The temperature a later decision trusts is now fitted on one model's own decisions only.
-- **Residual risk:** a record that came from the escalated model but carries no `escalation` field cannot be told apart; `escalate decide --attempt 1` exists for that case and is the caller's to pass. The field is read at the top level only, which is where `escalate decide` writes it.
+- **Residual risk:** a record that came from the escalated model but carries no `escalation` field cannot be told apart; `escalate decide --attempt 1` exists for that case and is the caller's to pass. The field is read at the top level only, which is where `nexus-runtime decide --escalate-below` writes it.
 - **Verification:** `cargo test -p nxdb --lib -- decision` 4 passed (new `escalation_output_is_found_by_line`: blank lines keep their place, a non-object line cannot carry the field, a nested `escalation` does not count, the cap holds) and `cargo test -p nxdb --test partial_results_cli` 10 passed (new `escalate_fit_refuses_a_file_that_was_already_escalated`: exit 1, the line named, no temperatures file written, and the same records without the field fit).
 
 ## 2026-12-26 — Checks that see a cut log, exit codes that fail closed, and approvals beside a running agent
