@@ -72,6 +72,12 @@ by it.
 * The cut keeps sentences that share question words. An answer that shares no word with the question and is not
   next to the run is not found this way.
 
+## Note of 2026-12-22
+
+The marks changed: ` ... ` now stands only where text was left out, also at the start and at the end of a cut document, and
+8 characters of the budget are kept for the last two. The numbers above were measured before; the sentences that are chosen
+are the same, except in a document whose choice filled the budget to the last characters.
+
 ## Reproduce
 
 ```bash

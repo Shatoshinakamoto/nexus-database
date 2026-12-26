@@ -28,8 +28,12 @@ graph LR
   (`"<topic>#<doc id>"` -> text digest). A partition that fails its check refuses the snapshot.
 - **Three-way merge:** the merge base is the common ancestor nearest to both heads. Per key: a side that did not
   change it takes the other side's version (including a delete); identical changes are kept; different changes are
-  conflicts. With `--strategy fail` (default) a conflict refuses the merge and writes nothing; `ours` / `theirs`
-  resolve it. A fast-forward moves the ref; merging an ancestor reports `up_to_date`.
+  conflicts. Two keys that no store can hold together are conflicts too: one document number in two topics, or the same
+  text under two numbers of one topic. That is normal when both sides taught something new, because `store teach` takes
+  the next free number on each side. With `--strategy fail` (default) a conflict refuses the merge and writes nothing;
+  `ours` / `theirs` resolve it: of such a pair the key of the other side is dropped, or goes back to the text it had. A document
+  that one side only moved to another topic or number keeps its old key when its new one loses, so a merge never drops a text
+  that no side deleted. A fast-forward moves the ref; merging an ancestor reports `up_to_date`.
 - **Ancestry proof:** a commit id hashes its parents' ids, so one id pins the whole history; `verify` re-checks it.
 
 ## How it is secure
@@ -82,3 +86,6 @@ the lock file clean on 2026-12-20 (`cargo audit --deny warnings`).
 | `branch … changed while this command ran` | run the command again |
 | `partition … failed its check` on snapshot | run `nxdb verify <store>/parts/<file>` on the file that is named, and restore it from a copy |
 | `nothing changed` | the commit would not change the catalog |
+| `N conflicting keys; nothing merged` | `conflicts` lists them. Keep one side with `--strategy ours` or `theirs`. To keep both of two new documents with the same number: forget one in its store, teach it again with another `--id`, take a new snapshot of that store, merge again |
+| `two catalog keys use id N` or `would hold the same text twice` on apply | a catalog merged before 2026-12-26 or written by hand; remove one of the two keys with `nxdb branch commit REPO BRANCH --delete KEY`. Keys like `notes#5` made by hand with `commit --put` count as document 5 of topic `notes` |
+| `no source store holds the text of KEY` on apply | add `--from STORE` with the store that branch was snapshotted from |

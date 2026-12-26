@@ -1294,3 +1294,103 @@ fn background_base_swaps_in_with_the_same_answers() {
     assert!(!da.exists() && l.lazy());
     assert_same(&mut l, &mut m, &files);
 }
+
+/// C13 of 2026-12-22: `nxdb code find ROOT NAME` without `--index` said `[]` with exit code 0, and so did a named index
+/// that was missing, damaged or of another folder. "No such symbol" must only be said by an index that was read.
+#[test]
+fn code_commands_without_a_usable_index_never_say_that_nothing_is_there() {
+    let t = tmp("cli");
+    let (root, other, empty) = (t.0.join("root"), t.0.join("other"), t.0.join("empty"));
+    write(
+        &root,
+        "src/lib.rs",
+        "pub fn add(a: u8) -> u8 {\n    a\n}\n\npub fn twice(a: u8) -> u8 {\n    add(a) + add(a)\n}\n",
+    );
+    write(&other, "b.py", "def other():\n    pass\n");
+    std::fs::create_dir_all(&empty).unwrap();
+    let at = |n: &str| t.0.join(n).to_str().unwrap().to_string();
+    let nxdb = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_nxdb"))
+            .arg("code")
+            .args(args)
+            .output()
+            .unwrap();
+        let text = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap();
+        (out.status.code().unwrap(), text(&out.stdout), text(&out.stderr))
+    };
+    let r = root.to_str().unwrap();
+    // Without an index the folder is read for this one answer, and nothing is written.
+    for (cmd, arg, want) in [
+        ("find", "add", "src/lib.rs"),
+        ("refs", "add", "src/lib.rs"),
+        ("callers", "add", "twice"),
+        ("outline", "src/lib.rs", "twice"),
+        ("read", "src/lib.rs:add", "pub fn add"),
+    ] {
+        let (code, out, err) = nxdb(&[cmd, r, arg]);
+        assert!(code == 0 && out.contains(want), "{cmd}: {code} {out} {err}");
+    }
+    let (code, out, _) = nxdb(&["bench", r]);
+    assert!(code == 0 && !out.contains("\"files\": 0"), "{out}");
+    assert_eq!(std::fs::read_dir(&t.0).unwrap().count(), 3, "no index was written");
+
+    // An index that cannot answer is an error that names the command to run.
+    std::fs::write(at("junk.idx"), [7u8; 5000]).unwrap();
+    assert_eq!(
+        nxdb(&["index", other.to_str().unwrap(), "--index", &at("other.idx")]).0,
+        0
+    );
+    for f in ["missing.idx", "junk.idx", "other.idx"] {
+        let (code, out, err) = nxdb(&["find", r, "add", "--index", &at(f)]);
+        assert!(code == 1 && out.is_empty(), "{f}: {code} {out}");
+        assert!(err.contains(f) && err.contains("nxdb code index"), "{f}: {err}");
+    }
+    // A usable one answers; for a folder without code an empty answer is right.
+    assert_eq!(nxdb(&["index", r, "--index", &at("root.idx")]).0, 0);
+    assert!(nxdb(&["find", r, "add", "--index", &at("root.idx")])
+        .1
+        .contains("src/lib.rs"));
+    let e = empty.to_str().unwrap();
+    assert_eq!(nxdb(&["index", e, "--index", &at("empty.idx")]).0, 0);
+    let (code, out, _) = nxdb(&["find", e, "add", "--index", &at("empty.idx")]);
+    assert_eq!((code, out.trim()), (0, "[]"));
+
+    // `undo` with a new index file must not leave a file that looks like the index of the whole folder.
+    let bd = at("body");
+    drop(Body::create(Path::new(&bd)).unwrap());
+    let shown: serde_json::Value = serde_json::from_str(&nxdb(&["read", r, "src/lib.rs:add"]).1).unwrap();
+    let sha = shown["symbol"]["sha256"].as_str().unwrap().to_string();
+    std::fs::write(at("new.txt"), "pub fn add(a: u8) -> u8 {\n    a + 0\n}").unwrap();
+    let (code, out, err) = nxdb(&[
+        "replace",
+        r,
+        "src/lib.rs:add",
+        "--sha",
+        &sha,
+        "--text-file",
+        &at("new.txt"),
+        "--body",
+        &bd,
+    ]);
+    assert!(code == 0, "{out} {err}");
+    // A named index that is missing or of another folder is refused before anything is undone, and stays as it is.
+    let other_idx = std::fs::read(at("other.idx")).unwrap();
+    let edited = std::fs::read(root.join("src/lib.rs")).unwrap();
+    for f in ["late.idx", "other.idx"] {
+        let (code, _, err) = nxdb(&["undo", r, "1", "--body", &bd, "--index", &at(f)]);
+        assert!(code == 1 && err.contains("nxdb code index"), "{f}: {code} {err}");
+    }
+    assert!(!Path::new(&at("late.idx")).exists());
+    assert_eq!(std::fs::read(at("other.idx")).unwrap(), other_idx);
+    assert_eq!(std::fs::read(root.join("src/lib.rs")).unwrap(), edited);
+    // With the right index, and without one, the undo is done.
+    let (code, _, err) = nxdb(&["undo", r, "1", "--body", &bd, "--index", &at("root.idx")]);
+    assert!(code == 0, "{err}");
+    assert!(std::fs::read(root.join("src/lib.rs")).unwrap() != edited);
+
+    // A file that was not read is named when the folder is indexed for one question.
+    std::fs::write(root.join("src/big.rs"), "// x\n".repeat(500_000)).unwrap();
+    let (code, out, err) = nxdb(&["find", r, "add"]);
+    assert!(code == 0 && out.contains("src/lib.rs"), "{out}");
+    assert!(err.contains("1 files were not read"), "{err}");
+}

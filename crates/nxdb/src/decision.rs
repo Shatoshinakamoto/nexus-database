@@ -94,21 +94,46 @@ fn finite_prob(p: f64) -> bool {
 
 /// Checks one record; returns false when it must not be used (NXDB-7 uses it too).
 pub fn is_valid(r: &Record) -> bool {
+    check(r).is_ok()
+}
+
+/// [`is_valid`] that names the first check a record fails.
+///
+/// # Errors
+/// A fixed text per check, never the record's own values (CWE-117).
+pub fn check(r: &Record) -> Result<(), &'static str> {
     let d = &r.result;
     let k = d.probs.len();
-    (2..=MAX_OPTIONS).contains(&k)
-        && d.logprobs.len() == k
-        && d.chosen < k
-        && d.probs.iter().all(|p| finite_prob(*p))
-        && (d.probs.iter().sum::<f64>() - 1.0).abs() < 1e-6
-        && d.logprobs.iter().all(|l| l.is_finite() && *l <= 1e-9)
-        && d.label_mass.is_none_or(finite_prob)
-        && d.total_ms.is_finite()
-        && d.total_ms >= 0.0
-        && r.answer.is_none_or(|a| a < k)
-        && r.generate
-            .as_ref()
-            .is_none_or(|g| g.total_ms.is_finite() && g.total_ms >= 0.0 && g.choice.is_none_or(|c| c < k))
+    let time = |ms: f64| ms.is_finite() && ms >= 0.0;
+    let checks = [
+        ((2..=MAX_OPTIONS).contains(&k), "a decision needs 2 to 255 options"),
+        (
+            d.logprobs.len() == k,
+            "there must be as many log-probabilities as probabilities",
+        ),
+        (
+            d.probs.iter().all(|p| finite_prob(*p)) && (d.probs.iter().sum::<f64>() - 1.0).abs() < 1e-6,
+            "probabilities must be 0 to 1 and add up to 1",
+        ),
+        (
+            d.logprobs.iter().all(|l| l.is_finite() && *l <= 1e-9),
+            "log-probabilities must be at most 0",
+        ),
+        (d.chosen < k, "chosen must name an option"),
+        (r.answer.is_none_or(|a| a < k), "answer must name an option"),
+        (d.label_mass.is_none_or(finite_prob), "label_mass must be 0 to 1"),
+        (time(d.total_ms), "total_ms must be 0 or more"),
+        (
+            r.generate
+                .as_ref()
+                .is_none_or(|g| time(g.total_ms) && g.choice.is_none_or(|c| c < k)),
+            "generate needs a choice that names an option and a total_ms of 0 or more",
+        ),
+    ];
+    match checks.iter().find(|(ok, _)| !ok) {
+        Some((_, why)) => Err(why),
+        None => Ok(()),
+    }
 }
 
 /// Softmax of `logprobs / t`.

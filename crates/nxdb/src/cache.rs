@@ -30,8 +30,77 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-/// Characters of each document kept as its snippet.
+/// Characters of a document shown as its snippet.
 pub const SNIPPET_CHARS: usize = 200;
+/// Characters shown before the match in a snippet that does not begin with the document; more when the document ends
+/// soon after the match.
+const SNIPPET_LEAD: usize = 60;
+/// Put before a snippet that does not begin with the document.
+const SNIPPET_CUT: &str = "... ";
+
+/// Byte range of the first place where `words` stand one after another in `text` (the word rule of `tokens`).
+fn find_words(text: &str, words: &[String]) -> Option<(usize, usize)> {
+    if words.is_empty() {
+        return None;
+    }
+    let mut at: Vec<(usize, usize)> = Vec::new();
+    let mut from = None;
+    for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        match (c.is_alphanumeric(), from) {
+            (true, None) => from = Some(i),
+            (false, Some(f)) => {
+                at.push((f, i));
+                from = None;
+            }
+            _ => {}
+        }
+    }
+    // One lower-case copy per word, as `tokens` compares them.
+    let low: Vec<String> = at.iter().map(|&(a, b)| text[a..b].to_lowercase()).collect();
+    let i = low.windows(words.len()).position(|w| w == words)?;
+    Some((at[i].0, at[i + words.len() - 1].1))
+}
+
+/// The part of `text` to show for a document in which `words` were found: its first `SNIPPET_CHARS` characters when the
+/// match lies in them, else as many characters around the match, with `... ` in front, beginning with a whole word.
+/// A text without the words gives its beginning.
+pub fn snippet_for(text: &str, words: &[String]) -> String {
+    let head = head_of(text);
+    if head.len() == text.len() {
+        return head.to_string();
+    }
+    match find_words(text, words) {
+        Some((start, end)) if end > head.len() => {
+            // Near the end of the document the room behind the match is given to the text before it.
+            let after = text[start..].chars().take(SNIPPET_CHARS).count();
+            let lead = text[..start]
+                .char_indices()
+                .rev()
+                .take(SNIPPET_LEAD.max(SNIPPET_CHARS - after))
+                .last()
+                .map_or(start, |(i, _)| i);
+            if lead == 0 {
+                return head.to_string(); // a match longer than the snippet that starts with the document
+            }
+            // Begin with a whole word: skip what is left of the word the cut went through.
+            let inside = text[..lead].chars().next_back().is_some_and(char::is_alphanumeric);
+            let skip = match inside {
+                true => text[lead..start]
+                    .find(|c: char| !c.is_alphanumeric())
+                    .unwrap_or(start - lead),
+                false => 0,
+            };
+            let from = &text[lead + skip..];
+            format!("{SNIPPET_CUT}{}", head_of(from.trim_start()))
+        }
+        _ => head.to_string(),
+    }
+}
+
+/// The first `SNIPPET_CHARS` characters of `text`.
+fn head_of(text: &str) -> &str {
+    text.char_indices().nth(SNIPPET_CHARS).map_or(text, |(i, _)| &text[..i])
+}
 
 /// One document, ready for phrase matching.
 #[derive(Debug, Clone, PartialEq)]
@@ -42,6 +111,20 @@ pub struct CachedDoc {
     norm: String,
     /// First `SNIPPET_CHARS` characters of the original text.
     pub snippet: String,
+    /// Place of the document's line in the segment (byte offset and length without the line end). The whole text is
+    /// not kept, so a match behind the snippet is shown from the file.
+    pub line: (u64, u64),
+}
+
+impl CachedDoc {
+    /// The snippet for `words`, when the kept beginning of the text is enough to say so; None when the match lies
+    /// (or may lie) behind it, and the document's line has to be read for [`snippet_for`].
+    pub fn snippet_of(&self, words: &[String]) -> Option<&str> {
+        let whole = self.snippet.chars().count() < SNIPPET_CHARS;
+        // A match that ends exactly where the kept text ends may be a word cut in two: the line decides.
+        let inside = || find_words(&self.snippet, words).is_some_and(|(_, end)| end < self.snippet.len());
+        (whole || inside()).then_some(&self.snippet[..])
+    }
 }
 
 /// A verified, parsed partition (its `docs/jsonl` segment).
@@ -70,7 +153,11 @@ impl ParsedPart {
     pub fn parse(data: &[u8]) -> ParsedPart {
         let mut docs = Vec::new();
         let mut mem = 0usize;
-        for line in data.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let mut next = 0u64;
+        for line in data.split(|b| *b == b'\n') {
+            let at = (next, line.len() as u64);
+            next += at.1 + 1;
+            // An empty line is not JSON either.
             let Ok(d) = serde_json::from_slice::<DocLine>(line) else {
                 continue;
             };
@@ -80,12 +167,13 @@ impl ParsedPart {
                 norm.push_str(&t);
                 norm.push(' ');
             }
-            let snippet: String = d.text.chars().take(SNIPPET_CHARS).collect();
+            let snippet = head_of(&d.text).to_string();
             mem += norm.capacity() + snippet.capacity() + std::mem::size_of::<CachedDoc>();
             docs.push(CachedDoc {
                 id: d.id,
                 norm,
                 snippet,
+                line: at,
             });
         }
         ParsedPart {
@@ -348,6 +436,69 @@ mod tests {
             .map(|i| format!("{{\"id\":{i},\"text\":\"Doc {i}: the Red-Apple orchard\"}}\n"))
             .collect();
         ParsedPart::parse(lines.as_bytes())
+    }
+
+    #[test]
+    fn snippets_show_the_match() {
+        let w = |s: &str| tokens(s);
+        // A short text is shown whole, a match in the first 200 characters shows the beginning.
+        assert_eq!(snippet_for("Red apple.", &w("apple")), "Red apple.");
+        let long = format!(
+            "Red apple. {} The Zebra, crossing slowly. {}",
+            "Fill words. ".repeat(30),
+            "End. ".repeat(80)
+        );
+        let head: String = long.chars().take(SNIPPET_CHARS).collect();
+        assert_eq!(snippet_for(&long, &w("red apple")), head);
+        assert_eq!(snippet_for(&long, &w("not there")), head);
+        assert_eq!(snippet_for(&long, &[]), head);
+        // A match behind it: cut in front, beginning with a whole word, with the match and its spelling in it.
+        let s = snippet_for(&long, &w("zebra crossing"));
+        assert!(s.starts_with("... Fill") || s.starts_with("... words"), "{s}");
+        assert!(s.contains("The Zebra, crossing slowly."), "{s}");
+        assert_eq!(s.chars().count(), SNIPPET_CHARS + SNIPPET_CUT.len());
+        // A match in the last sentence: the room behind it is used for the sentences before it.
+        let last = format!("{}The valve opens at 3 bar.", "Some earlier sentence. ".repeat(40));
+        let s = snippet_for(&last, &w("3 bar"));
+        assert!(s.ends_with("sentence. The valve opens at 3 bar."), "{s}");
+        assert!(
+            (SNIPPET_CHARS - 10..=SNIPPET_CHARS + 4).contains(&s.chars().count()),
+            "{s}"
+        );
+        // Characters of several bytes, a match at the very end, one word longer than the snippet.
+        let ru = format!(
+            "{} \u{442}\u{438}\u{445}\u{438}\u{439} \u{41c}\u{418}\u{420}",
+            "\u{436}\u{43e}\u{43a} ".repeat(90)
+        );
+        assert!(snippet_for(&ru, &w("\u{43c}\u{438}\u{440}")).ends_with("\u{41c}\u{418}\u{420}"));
+        let one = format!("{} tail", "x".repeat(500));
+        assert_eq!(snippet_for(&one, &w("tail")), "... tail");
+        assert_eq!(snippet_for(&one, &w(&"x".repeat(500))), "x".repeat(SNIPPET_CHARS));
+
+        // The cached document says when its kept beginning is not enough; a word cut in two never counts.
+        let cut = format!("{}whales sing", "a ".repeat(97)); // the kept text ends exactly after "whales"
+        let part = ParsedPart::parse(serde_json::json!({"id": 1, "text": cut}).to_string().as_bytes());
+        assert_eq!(part.docs[0].snippet.chars().count(), SNIPPET_CHARS);
+        assert!(part.docs[0].snippet_of(&w("a a")).is_some());
+        assert!(part.docs[0].snippet_of(&w("whales")).is_none());
+        assert!(part.docs[0].snippet_of(&w("sing")).is_none());
+    }
+
+    #[test]
+    fn cached_documents_know_their_line() {
+        let lines = [
+            serde_json::json!({"id": 1, "text": "one"}).to_string(),
+            String::new(),
+            "not json".to_string(),
+            serde_json::json!({"id": 2, "text": "zwei \u{fc}"}).to_string(),
+        ];
+        let data = lines.join("\n") + "\n";
+        let part = ParsedPart::parse(data.as_bytes());
+        assert_eq!(part.docs.len(), 2);
+        for d in &part.docs {
+            let l = &data.as_bytes()[d.line.0 as usize..(d.line.0 + d.line.1) as usize];
+            assert_eq!(serde_json::from_slice::<DocLine>(l).unwrap().id, d.id);
+        }
     }
 
     #[test]

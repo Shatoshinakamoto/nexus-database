@@ -2795,6 +2795,10 @@ struct Writer {
     journal: File,
 }
 
+/// The error of [`lock`] when another program keeps the lock for the whole wait.
+pub(crate) const BODY_BUSY: &str = "another process is writing this body; wait for it and try again (reading commands \
+    such as `nxdb body status` work meanwhile)";
+
 /// Takes the body's writer lock, waiting up to 5 s (also used by the catalog to capture a body consistently).
 pub(crate) fn lock(dir: &Path) -> Result<File, String> {
     let p = dir.join(LOCK_FILE);
@@ -2814,7 +2818,7 @@ pub(crate) fn lock(dir: &Path) -> Result<File, String> {
         match f.try_lock() {
             Ok(()) => return Ok(f),
             Err(TryLockError::WouldBlock) if t0.elapsed() < LOCK_WAIT => std::thread::sleep(Duration::from_millis(2)),
-            Err(TryLockError::WouldBlock) => return Err("another process is writing this body".into()),
+            Err(TryLockError::WouldBlock) => return Err(BODY_BUSY.into()),
             Err(TryLockError::Error(_)) => return Err("cannot lock the body".into()),
         }
     }
@@ -2844,6 +2848,10 @@ pub struct VerifyReport {
     /// readers ignore it); `damaged` (a block fails its hash: readers drop it when they reach that block). An index
     /// that checks but disagrees with the journal is an error, not a status.
     pub tail_index: String,
+    /// Whether the journal holds the record with the head that was asked for ([`Body::verify_with`]). None: no head
+    /// given; then nothing vouches for the records after the latest checkpoint being all there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_found: Option<bool>,
 }
 
 /// Counts for a status display.
@@ -2852,9 +2860,10 @@ pub struct BodyStatus {
     pub format: String,
     pub seq: u64,
     pub head: String,
+    /// The last record of the latest checkpoint. In a view of an earlier moment it can be larger than `seq`.
     pub folded_seq: u64,
     pub base_seq: u64,
-    /// Records after the latest checkpoint (replayed on every open).
+    /// Records after the latest checkpoint (replayed on every open); 0 in a view of a moment before that checkpoint.
     pub tail_records: u64,
     pub journal_bytes: u64,
     pub checkpoint_bytes: u64,
@@ -3085,6 +3094,106 @@ impl Body {
         Ok(b)
     }
 
+    /// Lets go of the writer lock and keeps the state in memory, so that other programs can write this body until
+    /// [`Body::wake`]. Until then every write answers `read_only`. For a server that waits for its next request
+    /// (`nxdb mcp --allow-write`): the person approves an irreversible step with `nxdb body journal approve` while the
+    /// agent that asked is still running.
+    ///
+    /// Security: session ends that were kept back are written first. A failed write (a full disk) poisons the body, as
+    /// always: its memory may be ahead of the disk. The lock is given back then too, else every other program would be
+    /// kept out until this one ends (CWE-667); [`Body::wake`] reads a poisoned body again from the disk, and without the
+    /// lock nothing can be written before that.
+    pub(crate) fn rest(&mut self) {
+        if self.writer.is_none() {
+            return;
+        }
+        if !self.poisoned {
+            // The only errors are those of a write, which poisons the body.
+            let _ = self.flush_ends();
+        }
+        // Closing the file releases the lock of the operating system.
+        self.writer = None;
+    }
+
+    /// Takes the writer lock back after [`Body::rest`]. When another program wrote meanwhile, the body is read again.
+    /// The settings stay, and so do the open runs of skills whose steps are still the same.
+    ///
+    /// # Errors
+    /// [`BODY_BUSY`] when another writer keeps the lock for 5 s, and the errors of [`Body::open_rw`]. The body stays
+    /// without the lock then, so it cannot write.
+    ///
+    /// Security: the lock is taken before the files are compared, so nothing can change in between (CWE-367). The
+    /// checkpoint's root covers every byte of it. The journal must have the same length and end with the same record,
+    /// whose hash covers every record before it: a folder that was put back from a copy may have a journal of the same
+    /// length and other records (CWE-345). A poisoned body is always read again.
+    pub(crate) fn wake(&mut self) -> Result<(), String> {
+        if self.writer.is_some() {
+            return Ok(());
+        }
+        check_plain(&self.dir, true)?;
+        let l = lock(&self.dir)?;
+        let (c, _, _) = read_checkpoint(&self.dir.join(CHECKPOINT_FILE))?;
+        if c == self.ckpt && !self.poisoned {
+            let (journal, len) = open_plain(&self.dir.join(c.journal_name()), true)?;
+            if len == self.journal_len && self.ends_with_my_record(&journal) {
+                self.writer = Some(Writer { _lock: l, journal });
+                return Ok(());
+            }
+        }
+        let mut b = Body::open_inner(&self.dir, Some(l), false)?;
+        b.cleanup()?;
+        b.auto_fold = self.auto_fold;
+        b.undo_budget = self.undo_budget;
+        b.half_life_ms = self.half_life_ms;
+        b.tail_on = self.tail_on;
+        b.durable_ends = self.durable_ends;
+        b.history_keep = self.history_keep;
+        if !self.runs.0.is_empty() {
+            // SECURITY: a skill that the person removed or replaced meanwhile is not replayed any further (OWASP LLM06).
+            let (old, new) = (self.fac.0.skills()?, b.fac.0.skills()?);
+            let same = |n: &str| match (old.skills.get(n), new.skills.get(n)) {
+                (Some(x), Some(y)) => {
+                    (&x.start_state, &x.goal_state, &x.steps, &x.params)
+                        == (&y.start_state, &y.goal_state, &y.steps, &y.params)
+                }
+                _ => false,
+            };
+            b.runs.0 = std::mem::take(&mut self.runs.0);
+            b.runs.0.retain(|_, r| same(&r.name));
+        }
+        if b.fold_due() {
+            b.fold()?;
+        }
+        *self = b;
+        Ok(())
+    }
+
+    /// True when `journal`, a file of [`Body::journal_len`] bytes, ends with the last record this body knows: same number
+    /// and same hash, as the line states them. (Every later open computes the hashes again, so a line that states a false
+    /// one is found there.) At most [`MAX_RECORD_BYTES`] are read; a read error or a line that is no record counts as "no".
+    fn ends_with_my_record(&self, journal: &File) -> bool {
+        if self.seq == self.ckpt.seq {
+            // No record after the checkpoint, and the caller has compared the checkpoints.
+            return true;
+        }
+        let len = self.journal_len.min(MAX_RECORD_BYTES as u64) as usize;
+        let mut end = vec![0u8; len];
+        match read_up_to_at(journal, &mut end, self.journal_len - len as u64) {
+            Ok(n) if n == len && end.pop() == Some(b'\n') => {}
+            _ => return false,
+        }
+        let line = &end[end.iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1)..];
+        let mut part = line.split(|&c| c == b' ');
+        let (seq, third) = (part.next().unwrap_or_default(), part.nth(1).unwrap_or_default());
+        // A v2 line holds the hash once in base64url, a v1 line the previous hash and then its own in hex (`parse_line`).
+        let same = if third.len() == HASH_B64_LEN {
+            hash_from_b64(third).is_some_and(|d| hex_is(&self.head, &d))
+        } else {
+            part.next() == Some(self.head.as_bytes())
+        };
+        same && seq == self.seq.to_string().as_bytes()
+    }
+
     /// Opens a body: a writer with `lock`, else a reader, which uses a valid tail index when `use_tail`
     /// (NXDB-58.11d) and otherwise scans the whole tail.
     fn open_inner(dir: &Path, lock: Option<File>, use_tail: bool) -> Result<Body, String> {
@@ -3269,7 +3378,7 @@ impl Body {
     /// the body holds keyed data (NXDB-58.5d; NXDB-58.5b: a tail of big records otherwise grew to many times the state
     /// before 20,000 records and every open replayed it).
     fn fold_due(&self) -> bool {
-        let records = self.seq - self.ckpt.seq;
+        let records = self.seq.saturating_sub(self.ckpt.seq);
         if self.auto_fold == 0 || records == 0 {
             return false;
         }
@@ -5123,7 +5232,9 @@ impl Body {
             head: self.head.clone(),
             folded_seq: self.ckpt.seq,
             base_seq: self.ckpt.base_seq,
-            tail_records: self.seq - self.ckpt.seq,
+            // A body read at a past moment (`history_at`) can sit before the latest checkpoint: then no record it holds
+            // comes after that checkpoint. SECURITY: saturating, so a past moment never aborts (CWE-191).
+            tail_records: self.seq.saturating_sub(self.ckpt.seq),
             journal_bytes: self.journal_len,
             checkpoint_bytes: self.checkpoint_bytes,
             last_t: self.last_t,
@@ -5214,6 +5325,18 @@ impl Body {
     /// # Errors
     /// The first problem found.
     pub fn verify(dir: &Path) -> Result<VerifyReport, String> {
+        Self::verify_with(dir, None)
+    }
+
+    /// [`Body::verify`], and whether the journal still holds the record whose hash is `head` (`head_found`): a head that
+    /// `status` or `verify` printed earlier and that was kept elsewhere. A head from before the last `trim` is not kept.
+    ///
+    /// Security: records cut off the end after the latest checkpoint leave a journal that checks; only a head kept
+    /// elsewhere shows them (NIST AU-9, AU-10, CWE-345).
+    ///
+    /// # Errors
+    /// As [`Body::verify`]. A head that is not there is no error: it is reported.
+    pub fn verify_with(dir: &Path, head: Option<&str>) -> Result<VerifyReport, String> {
         check_plain(dir, true)?;
         let cp = dir.join(CHECKPOINT_FILE);
         let mut r = PartitionReader::open(&cp).map_err(|_| "the body checkpoint does not open".to_string())?;
@@ -5267,6 +5390,7 @@ impl Body {
         }
         let (mut facs, mut prev_end, mut prev_head) = (0 as Facs, 0u64, c.base_head.clone());
         let mut tail_checked: Option<Result<&str, String>> = None;
+        let mut head_found = head.map(|h| c.base_head == h);
         let end = scan(&jf, 0, None, c.base_seq, &c.base_head, c.base_t, |rec, end| {
             let op = parse_op(rec.op, rec.seq)?;
             fac.apply(&op, rec.t)
@@ -5305,6 +5429,9 @@ impl Body {
                         Err("the body tail index does not equal a replay of the journal".to_string())
                     }
                 });
+            }
+            if head == Some(rec.h()) {
+                head_found = Some(true);
             }
             prev_end = end;
             prev_head.clear();
@@ -5354,6 +5481,7 @@ impl Body {
             undo_files_checked: checked,
             undo_files_expired: expired,
             tail_index: tail_state.to_string(),
+            head_found,
         })
     }
 }
@@ -5638,6 +5766,67 @@ mod tests {
         assert!(serde_json::from_str::<Op>(r#"{"k":"drop_all"}"#).is_err());
     }
 
+    /// A writer that rests gives its lock back even after a failed write, and what the disk never got is gone when it
+    /// goes on: else no other program could write this body until the server ends.
+    #[test]
+    fn a_poisoned_writer_rests_and_reads_the_disk_again() {
+        let d = tmp("restpoison");
+        let mut b = Body::create(&d).unwrap();
+        b.task_add(None, "one", None, 3).unwrap();
+        // What a failed write leaves: the change in memory, the body poisoned, half a line in the journal.
+        b.task_add(None, "never written", None, 3).unwrap();
+        let half = b.ckpt.journal_len + (b.journal_len - b.ckpt.journal_len) / 2 + 40;
+        b.poisoned = true;
+        let j = d.join(b.ckpt.journal_name());
+        std::fs::OpenOptions::new().write(true).open(&j).unwrap().set_len(half).unwrap();
+        b.rest();
+        assert_eq!(b.task_add(None, "two", None, 3).unwrap_err(), "read_only");
+        let mut other = Body::open_rw(&d).unwrap();
+        other.task_add(None, "by hand", None, 3).unwrap();
+        drop(other);
+        b.wake().unwrap();
+        b.task_add(None, "three", None, 3).unwrap();
+        assert_eq!(b.status().unwrap().seq, 3);
+        drop(b);
+        assert_eq!(Body::verify(&d).unwrap().records, 3);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The same checkpoint and a journal of the same length do not mean the same records: a folder put back from a copy.
+    #[test]
+    fn a_body_put_back_from_a_copy_is_read_again() {
+        for reopened in [false, true] {
+            let (d, copy) = (tmp("restcopy"), tmp("restcopy2"));
+            let mut b = Body::create(&d).unwrap();
+            b.task_add(None, "base", None, 3).unwrap();
+            std::fs::create_dir_all(&copy).unwrap();
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                std::fs::copy(e.path(), copy.join(e.file_name())).unwrap();
+            }
+            b.task_add(None, "wrong", None, 3).unwrap();
+            if reopened {
+                b.set_auto_fold(0);
+                drop(b);
+                b = Body::open_rw(&d).unwrap();
+            }
+            b.rest();
+            let len = b.journal_len;
+            std::fs::remove_dir_all(&d).unwrap();
+            std::fs::rename(&copy, &d).unwrap();
+            let mut other = Body::open_rw(&d).unwrap();
+            other.task_add(None, "right", None, 3).unwrap();
+            assert_eq!(other.journal_len, len, "the case needs journals of one length");
+            drop(other);
+            b.wake().unwrap();
+            b.task_add(None, "next", None, 3).unwrap();
+            drop(b);
+            assert_eq!(Body::verify(&d).unwrap().records, 3);
+            let list = Body::open(&d).unwrap().ledger().unwrap().render_checklist();
+            assert!(list.contains("right") && !list.contains("wrong"), "{list}");
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+    }
+
     #[test]
     fn writes_survive_reopen_and_verify() {
         let d = tmp("reopen");
@@ -5774,6 +5963,9 @@ mod tests {
             (1, 0)
         );
         assert_eq!(then.ledger().unwrap().list().len(), 0);
+        // C4 of the findings of 2026-12-22: the counts of a moment before the last fold ended in a panic.
+        let st = then.status().unwrap();
+        assert_eq!((st.seq, st.folded_seq, st.tail_records), (3, 5, 0));
         let now = Body::open(&d).unwrap();
         assert_eq!(
             now.atlas()

@@ -520,7 +520,14 @@ impl StPartition {
     pub fn open(path: &Path, limits: &Limits) -> Result<StPartition, String> {
         let mut reader = PartitionReader::open(path).map_err(|e| e.to_string())?;
         if reader.manifest().attrs.get("st_format").map(String::as_str) != Some(ST_FORMAT) {
-            return Err(err("not a safetensors partition"));
+            // `nxdb convert import` keeps the same file under other segment names, so say what helps.
+            let converted = reader.manifest().attrs.get("source_format").map(String::as_str) == Some("safetensors");
+            return Err(err(if converted {
+                "made by `nxdb convert import`, not by an image store: rebuild the file with `nxdb convert export` and \
+                 import that"
+            } else {
+                "not a safetensors partition"
+            }));
         }
         let sha256 = reader
             .manifest()

@@ -16,7 +16,8 @@ It is **off by default** and turned on with `--cache-mb N` on `nxdb store query 
 | Known-item lookups (1.5 partitions per query), queries per second | 1,053 | 3,190 (3.0x) | 3,265 (3.1x) |
 | Topical searches reading their topics (187 partitions per query), queries per second | 8.9 | 14.8 (1.7x) | 72.5 (8.1x) |
 
-Answers are identical with the cache on or off (same matches, same misses, same partitions read).
+Answers are identical with the cache on or off (same matches, same misses, same partitions read). The table was measured
+before 2026-12-22. Since then a match behind the first 200 characters of its document costs one more read (section 6).
 
 ## 2. How it works
 
@@ -36,7 +37,7 @@ Code: `crates/nxdb/src/cache.rs` (the cache), `crates/nxdb/src/store.rs` (`read_
 | Piece | What it does |
 |---|---|
 | `ParsedPart::parse` | turns a verified `docs/jsonl` segment into documents with their words joined as `" w1 w2 ... "` and a 200-character snippet |
-| `ParsedPart::find` | a phrase match is a substring search for `" w1 w2 "` (same answer as the word-by-word match, because words never contain spaces) |
+| `ParsedPart::find` | a phrase match is a substring search for `" w1 w2 "` (same answer as the word-by-word match, because words never contain spaces). The file is opened only to show a match that stands behind the first 200 characters of its document |
 | `PartCache::get_or_load` | returns `Hit`, `Loaded`, `Bypass` or `Unreadable`; the loader runs outside the lock |
 | Single flight | while one thread reads a partition, others asking for it wait on a condition variable and then take the same value |
 | Byte cap + LRU | entries are counted by their heap bytes; the least recently used entries are evicted until the total fits; an entry larger than the whole cap is used once and not kept |
@@ -66,6 +67,7 @@ may have been changed on disk; one agent must not be able to change what another
 | A poisoned lock is recovered (plain maps and counters stay consistent between statements) instead of turning into a panic in every agent | `cache.rs` | CWE-755 |
 | Evicted partitions are freed after the lock is released, so one agent's eviction never stalls the others | `cache.rs` | CWE-400 |
 | Use counts can be pushed by an agent that asks for some partitions on purpose: this only changes which partitions stay cached (speed), never which results are returned | `cache.rs` | accepted, bounded |
+| A text that another program forgot does not stay readable in a server's cache: the cache starts empty when the store is opened again after an outside edit (`Store::refresh`) | `store.rs` | CWE-212, CWE-524 |
 | The cache never writes to disk (no wear, no leftover files) | `cache.rs` | CWE-459 |
 
 ## 4. How to use it
@@ -108,7 +110,10 @@ standard library only.
 
 * All benchmark runs had the store files in the operating system's page cache, so "cache off" never waited for a
   drive: the measured gain is CPU (chunk hashing, JSON parsing, word splitting). On a cold NVMe or HDD the cache also
-  saves the reads, so the gain should be larger; that is part of PC check NXDB-PC-6.
+  saves the reads (but see the next point), so the gain should be larger; that is part of PC check NXDB-PC-6.
+* The cache keeps the first 200 characters of each text to show them. For a match further behind, the file is opened on
+  every query, also on a hit, and the 64 KiB chunks that hold the document are read and checked. In a check on one small
+  store of 560-character documents this took most of the cache's gain for such matches.
 * The byte count is the strings' capacities plus struct sizes; allocator overhead is not counted, so the process can
   use somewhat more RAM than the cap.
 * One cache per process and per store. Separate processes do not share it, and peers on other machines do not share

@@ -93,6 +93,35 @@ pub fn pick_fastest_fitting_tier(devices: &[TierDevice], required_gb: f64) -> Op
         .max_by(|a, b| a.bandwidth_gb_s.total_cmp(&b.bandwidth_gb_s))
 }
 
+/// What to do when no single device holds `required_gb`: how much goes on which of the given devices, fastest first, or
+/// how much room is missing. `ranked` is sorted by bandwidth, highest first; its capacities are the ones the caller
+/// named (not free space).
+fn split_text(ranked: &[TierDevice], required_gb: f64) -> String {
+    let total: f64 = ranked.iter().map(|d| d.capacity_gb).sum();
+    // 23.9 + 7.9 is a little less than 31.8 as floating point numbers: such a rest is neither missing room nor a part for
+    // one more device.
+    let rest = required_gb * 1e-9;
+    if total < required_gb - rest {
+        return format!(
+            "{required_gb:.2} GB do not fit: the {} listed devices hold {total:.2} GB together. Add at least {:.2} GB \
+             or use a smaller working set.",
+            ranked.len(),
+            required_gb - total
+        );
+    }
+    // Fill the fastest device first, then the next one, until everything has a place.
+    let (mut left, mut parts) = (required_gb, Vec::new());
+    for d in ranked {
+        if left <= rest {
+            break;
+        }
+        let take = left.min(d.capacity_gb);
+        parts.push(format!("{take:.2} GB on '{}'", d.id));
+        left -= take;
+    }
+    format!("No single tier holds {required_gb:.2} GB. Split it, fastest first: {}.", parts.join(", "))
+}
+
 /// Build a full bandwidth-first placement plan report for CLI / MCP callers.
 pub fn plan_bandwidth_tiers(devices: &[TierDevice], required_gb: f64) -> Result<BandwidthPlanReport, String> {
     if !required_gb.is_finite() || required_gb <= 0.0 {
@@ -112,10 +141,7 @@ pub fn plan_bandwidth_tiers(devices: &[TierDevice], required_gb: f64) -> Result<
             d.bandwidth_gb_s,
             estimated_scan_ms.unwrap_or(0.0)
         ),
-        None => format!(
-            "No single tier holds {:.2} GB; split across 3-tier Hot-GPU / Warm-RAM / Cold-NVMe-Engram.",
-            required_gb
-        ),
+        None => split_text(&ranked, required_gb),
     };
     Ok(BandwidthPlanReport {
         required_gb,
@@ -144,6 +170,39 @@ mod tests {
         let err = load_devices_json(&path).unwrap_err();
         assert!(err.contains("1 MiB cap"), "oversized devices JSON must be refused, got: {err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// B7 of the findings of 2026-12-22: the text named a GPU and three tiers whatever the person had listed.
+    #[test]
+    fn no_fit_text_follows_the_given_devices() {
+        let dev = |id: &str, gb: f64, bw: f64| TierDevice {
+            id: id.into(),
+            capacity_gb: gb,
+            bandwidth_gb_s: bw,
+        };
+        let text = |devices: &[TierDevice], gb: f64| plan_bandwidth_tiers(devices, gb).unwrap().recommendation;
+        let one = text(&[dev("stick", 8.0, 0.1)], 500.0);
+        assert!(one.contains("do not fit") && one.contains("8.00 GB") && one.contains("492.00 GB"), "{one}");
+        assert!(!one.contains("GPU"), "{one}");
+        let four = [
+            dev("disk", 1000.0, 7.0),
+            dev("card", 8.0, 400.0),
+            dev("ram", 16.0, 50.0),
+            dev("box", 100.0, 20.0),
+        ];
+        let split = text(&four, 1100.0);
+        let at = |id: &str| split.find(id).unwrap_or_else(|| panic!("{id} is missing: {split}"));
+        assert!(at("'card'") < at("'ram'") && at("'ram'") < at("'box'") && at("'box'") < at("'disk'"), "{split}");
+        assert!(split.contains("976.00 GB on 'disk'"), "{split}");
+        let short = text(&four, 1200.0);
+        assert!(short.contains("do not fit") && short.contains("76.00 GB"), "{short}");
+        // Decimal capacities that add up exactly are not called too small by 0.00 GB.
+        let exact = text(&[dev("card", 23.9, 400.0), dev("ram", 7.9, 50.0)], 31.8);
+        assert!(exact.contains("Split it") && exact.contains("7.90 GB on 'ram'"), "{exact}");
+        // And no further device is given a rest of 0.00 GB.
+        let three = [dev("card", 23.9, 400.0), dev("ram", 7.9, 50.0), dev("disk", 20.0, 3.0)];
+        let exact = text(&three, 31.8);
+        assert!(exact.contains("7.90 GB on 'ram'.") && !exact.contains("disk"), "{exact}");
     }
 
     #[test]

@@ -384,3 +384,35 @@ fn cli_done_commands() {
     );
     assert!(Body::verify(&d.0).unwrap().checkpoint_matches);
 }
+
+/// C13 of 2026-12-22: a step started without a length got 10 minutes on the command line and 30 over MCP.
+#[test]
+fn a_step_gets_the_same_time_from_the_command_line_and_over_mcp() {
+    let t = tmp("lease");
+    let dir = t.0.clone();
+    let mut b = Body::create(&dir).unwrap();
+    for title in ["one", "two"] {
+        b.task_add(None, title, None, 3).unwrap();
+    }
+    drop(b);
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+    };
+    let want = nxdb::body_ledger::DEFAULT_LEASE_SECS * 1000;
+    let before = now();
+    let over_mcp = call(&server(&dir, true), "task_start", json!({"id": 1}));
+    let out = Command::new(env!("CARGO_BIN_EXE_nxdb"))
+        .args(["body", "task", "start", dir.to_str().unwrap(), "2"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let from_cli: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let after = now();
+    for lease in [over_mcp, from_cli] {
+        let until = lease["until_ms"].as_u64().unwrap();
+        assert!((before + want..=after + want).contains(&until), "{lease}");
+    }
+}

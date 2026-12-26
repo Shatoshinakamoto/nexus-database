@@ -76,6 +76,9 @@ This follows the project rule for supporting files.
    own tokens for reuse, as `serve` will.
 5. Restart `nxdb serve`. The file is read at start only.
 
+The server's own folder may be empty when it only serves tenants (a warning on stderr). A store in it that does not open, or
+whose router file fails its check, stops the start and so all tenants; a damaged store of a tenant does not stop the others.
+
 To revoke a token, remove its digest and restart.
 
 ## Risks of misconfiguring it

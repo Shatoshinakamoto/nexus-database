@@ -27,7 +27,8 @@ flowchart LR
 * `nxdb escalate fit` fits one temperature per (model, kind) by negative log-likelihood on answered decisions
   (at least 20) and stores it in an `nxdb-temperatures-v1` file ([format](../files/nxdb-temperatures.md)).
 * `nxdb escalate decide` applies the policy to decision records: per record `chosen`, `confidence`, `temperature`
-  and `step` (`accept`, `escalate`, `uncertain`). `--attempt 1` marks answers that already came from the escalated
+  and `step` (`accept`, `escalate`, `uncertain`). A record whose numbers cannot be true gets `{id, kind, error}` and no
+  step, so a caller sees that this question was not decided. `--attempt 1` marks answers that already came from the escalated
   model, so they can only be accepted or marked uncertain.
 * `nxdb escalate eval` measures the policy: per kind a temperature is fitted on the first half, the second halves
   are pooled, and escalation precision / recall / kept accuracy are reported at fixed rates and thresholds, raw vs
@@ -45,6 +46,7 @@ Code: `crates/nxdb/src/escalate.rs`; CLI in `crates/nxdb/src/bin/nxdb.rs` (`esca
 | Malformed or hostile temperatures file | 1 MiB cap, 1,024 entries, unknown fields refused, names allow-listed, temperature 0.05..=20, duplicates refused | CWE-20, CWE-400 |
 | Half-written or hijacked file on save | new temp file with create_new (0600 on Unix), fsync, rename | CWE-367 |
 | Log injection through model names | names allow-listed `[A-Za-z0-9._:/-]`, 1..128; output is JSON-escaped | CWE-117 |
+| Impossible numbers in a decision record (a probability of 5, a sum that is not 1, an option that does not exist) read as "confident" | the record is never used: `fit` and `eval` leave it out, `decide` answers with an error for it, and all three count it in `invalid_records` (`decision::is_valid`) | CWE-20, CWE-754, NIST SI-10 |
 | Decision files | 64 MiB each, at most 16, records validated (decision.rs) | CWE-400 |
 
 The bootstrap uses a fixed-seed splitmix64 generator for statistics only; no secret depends on it.

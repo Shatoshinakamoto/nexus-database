@@ -148,6 +148,16 @@ fn mcp_store_writes_over_stdio() {
     // Audit: one done line and one refused line, store name and ids only, never the taught text.
     assert!(audit.contains("\"event\":\"nxdb_mcp_store_write\""));
     assert!(audit.contains("\"refused\":\"write_budget_spent\""));
+    // One line for the write and one for the refusal: a refusal used to leave a second, general line (C16).
+    assert_eq!(audit.lines().count(), 2, "{audit}");
+    // The same holds for arguments that do not fit, where the store name is checked before it is logged.
+    let mut bad = teach(3, "words");
+    bad["params"]["arguments"]["store"] = json!("no/such store");
+    let (_, _, audit) = run(&["--allow-store-write"], &[bad]);
+    assert!(
+        audit.lines().count() == 1 && audit.contains("\"refused\":\"bad_arguments\"") && audit.contains("\"unknown\""),
+        "{audit}"
+    );
     assert!(!audit.contains("secret"));
     std::fs::remove_dir_all(&d).unwrap();
 }

@@ -430,8 +430,8 @@ pub struct ResearchReport {
     pub expires_at: Option<i64>,
     /// Hits kept from the earlier entry of this link.
     pub hits: u64,
-    /// Document bytes of the partitions rewritten (forgets and new documents) plus research.nxdbp: the estimate a
-    /// wear ledger is settled with.
+    /// Document bytes of the partitions rewritten (forgets and new documents) plus the bytes written to the research
+    /// cache. A wear ledger is settled with [`Store::disk_bytes_written`], which counts whole files.
     pub bytes_written: u64,
     pub ms: f64,
 }
@@ -1023,11 +1023,15 @@ impl Store {
         let sha = sha_hex(content);
         // SECURITY: one writer for the whole remember: forgets, teaches and the cache file (CWE-362).
         let _lock = lock_once(&self.dir)?;
+        // `written` is the report's number (document bytes and cache); `count_bytes` is for the wear ledger, which already
+        // has the partition files.
         let mut written = 0u64;
         // NXDB-38g: one entry is read (index + journal), not the whole cache; a v1 / v2 file is folded into v3 once.
         let mut v = View::open(&self.dir)?;
         if v.is_legacy() {
-            written += fold(&self.dir)?;
+            let folded = fold(&self.dir)?;
+            written += folded;
+            self.count_bytes(folded);
             v = View::open(&self.dir)?;
         }
         // Counted hits since the last fold stay in the hit log (same epoch); the report adds them.
@@ -1186,9 +1190,13 @@ impl Store {
             }
         };
         let count = v.len() + usize::from(old.is_none());
-        written += v.append(&self.dir, &write, &state, count)?;
+        let appended = v.append(&self.dir, &write, &state, count)?;
+        written += appended;
+        self.count_bytes(appended);
         if v.fold_due() {
-            written += fold(&self.dir)?;
+            let folded = fold(&self.dir)?;
+            written += folded;
+            self.count_bytes(folded);
         }
         Ok(ResearchReport {
             url: norm,
