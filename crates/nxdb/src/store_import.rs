@@ -480,6 +480,11 @@ pub fn import_unchanged(dir: &Path, key: &str, topic: &str, name: &str) -> Resul
     let Some(rec) = f.entries.get(key).filter(|r| r.topic == topic && r.source == name) else {
         return Ok(None);
     };
+    // Records made before 2026-12-22 call a document of exactly the cap cut. Splitting it again is the only way to know,
+    // writes no document that is there, and puts the record right.
+    if rec.truncated {
+        return Ok(None);
+    }
     let edits = Edits::load_for(dir, &root, folded)?;
     let added: std::collections::HashSet<u64> = rec.added.iter().copied().collect();
     // A document an edit added is there while the edits still name it; one from the id index is there unless an
@@ -567,6 +572,7 @@ impl Store {
         )
         .map_err(|e| e.to_string())?;
         w.finish().map_err(|e| e.to_string())?;
+        self.count_file(&path);
         Ok(())
     }
 }

@@ -91,8 +91,8 @@ pub use research::{
 pub const MAX_TEACH_BYTES: usize = edit::MAX_TEXT_BYTES;
 pub use edit::MAX_SOURCE_BYTES;
 pub use edit::{
-    compact, edit_bench, history_at, index_ids, missing_edits_text, parse_moment, read_log, CompactReport, EditBench,
-    EditReport, EditStore, HistoryAt, IdsReport, LogEntry, LogReport, EDITS_FILE,
+    compact, edit_bench, history_at, index_ids, log_fault, parse_moment, read_log, CompactReport, EditBench,
+    EditReport, EditStore, HistoryAt, IdsReport, LogEntry, LogReport, EDITS_FILE, IDS_FILE,
 };
 
 use crate::cache::{self, CacheStats, Lookup, ParsedPart, PartCache};
@@ -974,6 +974,10 @@ pub struct Store {
     /// NXDB-38e: bytes this handle wrote to edits.journal and edits.nxdbp (commits and folds), for the CLI's wear
     /// accounting (`--wear-ledger`).
     edits_written: u64,
+    /// Bytes of the other files this handle wrote in the store: rewritten partition files, the research cache and the
+    /// import record, whole files as they lie on the disk. With `edits_written` this is what a wear ledger charges
+    /// ([`Store::disk_bytes_written`]). Atomic because a partition is written through `&self`.
+    files_written: std::sync::atomic::AtomicU64,
     /// NXDB-38g: edit-only handle whose edited partitions have no sketch in RAM: `find_duplicate` adds the edited
     /// partitions holding a taught document with the text's key (the edits' `text_keys`) to the sliced candidates.
     dup_keys: bool,
@@ -1161,6 +1165,7 @@ impl Store {
         st.set_cache_mb(self.cache_mb);
         st.fetcher = self.fetcher.clone();
         st.edits_written = self.edits_written;
+        st.files_written = std::mem::take(&mut self.files_written);
         st.uses = self.uses.take();
         *self = st;
         Ok(())
@@ -1555,6 +1560,7 @@ impl Store {
             models,
             ids_max: None,
             edits_written: 0,
+            files_written: Default::default(),
             dup_keys: dup_keys && index_uses_sliced,
             fetcher: None,
             stamp: None, // set by `open_inner`
@@ -1649,6 +1655,21 @@ impl Store {
     /// query falls back to the topic router (`path` = `sketch+topics`). Topic-path partitions are listed but only
     /// read when `read_topics` is set (the composer, NXDB-6, decides what to read there). At most `limit` matches.
     pub fn query(&self, q: &str, max_sketch: usize, k: usize, limit: usize, read_topics: bool) -> QueryReport {
+        let (rep, used) = self.query_uncounted(q, max_sketch, k, limit, read_topics);
+        self.note_use(used);
+        rep
+    }
+
+    /// [`Store::query`] without noting a use ([`Store::count_uses`]); also gives the index positions of the partitions
+    /// it selected, for a caller that asks several times for one question and notes one use.
+    pub(crate) fn query_uncounted(
+        &self,
+        q: &str,
+        max_sketch: usize,
+        k: usize,
+        limit: usize,
+        read_topics: bool,
+    ) -> (QueryReport, Vec<usize>) {
         let t0 = Instant::now();
         // One sketch pass decides both the selection and the path (NXDB-5c: a pass may read sliced rows).
         let (mut sel, sketch_path) = router::select_hybrid(&self.index, q, max_sketch, k);
@@ -1731,7 +1752,7 @@ impl Store {
                 }
             }
         }
-        self.note_use(sel.iter().map(|x| x.0));
+        let used: Vec<usize> = sel.iter().map(|x| x.0).collect();
         let cost = |p: usize| read_cost(self.class, self.index.partitions[p].bytes);
         // SECURITY: a word table block that failed its read or check made some lookups read as "absent"; the result
         // is withheld and the failure reported (fail closed, NIST SI-7).
@@ -1739,7 +1760,7 @@ impl Store {
         if router_error.is_some() {
             acc.matches.clear();
         }
-        QueryReport {
+        let rep = QueryReport {
             router_error,
             path: path.to_string(),
             span_words,
@@ -1764,7 +1785,8 @@ impl Store {
                 .take(64)
                 .map(|p| self.index.partitions[*p].name.clone())
                 .collect(),
-        }
+        };
+        (rep, used)
     }
 
     /// Sorts by probability / read cost, highest first (all partitions share one drive class here, so this is

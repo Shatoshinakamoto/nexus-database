@@ -617,18 +617,26 @@ fn role_source(p: &RoleProfile) -> String {
 /// `roster:<path>`. The same text again changes nothing (teach's duplicate rule: `unchanged`).
 ///
 /// A profile the store refuses is listed in `skipped` with a fixed code; the others are kept (each teach is a
-/// whole, committed edit).
+/// whole, committed edit). `store_busy`: another program holds the store's edit lock. Then this role and all after it are
+/// listed without a further try, because each try would wait the same 5 seconds again.
 pub fn teach_roster(store: &mut EditStore, roster: &Roster) -> Result<TeachSummary, String> {
     let t0 = std::time::Instant::now();
     let mut out = TeachSummary {
         cut: cut_roles(roster),
         ..Default::default()
     };
-    for p in &roster.profiles {
+    for (i, p) in roster.profiles.iter().enumerate() {
         let src = role_source(p);
         match store.teach_with_source(&role_topic(p), &routing_text(p), None, Some(&src)) {
             Ok(r) if r.duplicate_of.is_none() => out.taught += 1,
             Ok(_) => out.unchanged += 1,
+            Err(e) if e == crate::store::edit::STORE_BUSY => {
+                out.skipped.extend(roster.profiles[i..].iter().map(|p| ImportError {
+                    path: p.source.clone(),
+                    code: "store_busy".into(),
+                }));
+                break;
+            }
             Err(_) => out.skipped.push(ImportError {
                 path: p.source.clone(),
                 code: "teach_refused".into(),

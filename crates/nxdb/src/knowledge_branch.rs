@@ -514,6 +514,10 @@ impl Repo {
     /// written) or are resolved by `Ours` / `Theirs`. Two keys that each side alone may hold but no store can hold
     /// together (one document number in two topics, or one text under two numbers of a topic) are conflicts too
     /// ([`cannot_live_together`]): without this the merge would report success and `branch apply` refuse the result.
+    ///
+    /// A document that one side moved to another key is two changes, a delete and a new key. When the new key loses, the
+    /// delete is not taken either ([`moved_and_lost`]): else the text would be under no key, although neither side gave
+    /// it up.
     pub fn merge(&self, src: &str, dst: &str, strategy: Strategy, message: &str) -> Result<MergeReport, String> {
         if message.len() > MAX_MESSAGE || message.chars().any(|c| c.is_control() && c != '\n') {
             return Err(format!(
@@ -561,23 +565,29 @@ impl Repo {
                 merged.insert(k.clone(), v.clone());
             }
         }
+        let (winner, loser) = match strategy {
+            Strategy::Theirs => (&theirs, &ours),
+            Strategy::Fail | Strategy::Ours => (&ours, &theirs),
+        };
         // Each key above is fine by itself; some pairs are not. The losing key goes back to the winner's version, which
         // may be another text, so the check is repeated. It ends: every round leaves fewer keys of the losing side.
         loop {
             let pairs = cannot_live_together(&merged, &ours, &theirs);
-            if pairs.is_empty() {
+            for (from_ours, from_theirs) in &pairs {
+                let losing = if strategy == Strategy::Theirs { from_ours } else { from_theirs };
+                match winner.get(losing) {
+                    Some(v) => merged.insert(losing.clone(), v.clone()),
+                    None => merged.remove(losing),
+                };
+                conflicts.extend([from_ours.clone(), from_theirs.clone()]);
+            }
+            let lost = moved_and_lost(&merged, &base, winner, loser);
+            if pairs.is_empty() && lost.is_empty() {
                 break;
             }
-            for (from_ours, from_theirs) in pairs {
-                let (loser, winner) = match strategy {
-                    Strategy::Theirs => (&from_ours, &theirs),
-                    Strategy::Fail | Strategy::Ours => (&from_theirs, &ours),
-                };
-                match winner.get(loser) {
-                    Some(v) => merged.insert(loser.clone(), v.clone()),
-                    None => merged.remove(loser),
-                };
-                conflicts.extend([from_ours, from_theirs]);
+            for (k, v) in lost {
+                conflicts.push(k.clone());
+                merged.insert(k, v);
             }
         }
         conflicts.sort();
@@ -711,6 +721,30 @@ fn cannot_live_together(
         }
     }
     pairs.into_iter().collect()
+}
+
+/// Documents that the `loser` moved to another key and that `merged` holds under no key at all, because the new key went
+/// to the `winner`: (key, text digest) as the winner holds them.
+///
+/// A text that the loser holds only where the merge `base` had it already was not moved, so a delete on each side of two
+/// copies of one text stays what both asked for.
+fn moved_and_lost(
+    merged: &BTreeMap<String, String>,
+    base: &BTreeMap<String, String>,
+    winner: &BTreeMap<String, String>,
+    loser: &BTreeMap<String, String>,
+) -> Vec<(String, String)> {
+    let kept: BTreeSet<&String> = merged.values().collect();
+    let moved: BTreeSet<&String> = loser
+        .iter()
+        .filter(|(k, v)| base.get(*k) != Some(*v))
+        .map(|(_, v)| v)
+        .collect();
+    winner
+        .iter()
+        .filter(|(k, v)| !merged.contains_key(*k) && !kept.contains(v) && moved.contains(v))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
 }
 
 fn diff_keys(a: &BTreeMap<String, String>, b: &BTreeMap<String, String>) -> Vec<String> {
@@ -887,6 +921,32 @@ mod tests {
         assert_eq!(docs(&m.head)["t/a#1"], digest(b"one"));
         r.verify().unwrap();
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A document that one side moved keeps a key when its new key loses the merge: else its text would be gone, although
+    /// neither side deleted it. The same for both directions, and a plain delete stays a delete.
+    #[test]
+    fn a_moved_document_is_not_lost_when_its_new_key_loses() {
+        for (mover, teacher, strategy) in [
+            ("side", "main", Strategy::Ours),
+            ("main", "side", Strategy::Theirs),
+        ] {
+            let d = tmp("moved");
+            let r = Repo::init(&d).unwrap();
+            r.commit_changes("main", &puts(&[("t/a#0", "zero"), ("t/a#1", "one")]), &del(&[]), "base")
+                .unwrap();
+            r.create_branch("side", "main").unwrap();
+            r.commit_changes(mover, &puts(&[("t/z#4", "zero")]), &del(&["t/a#0", "t/a#1"]), "move")
+                .unwrap();
+            r.commit_changes(teacher, &puts(&[("t/a#4", "other")]), &del(&[]), "teach")
+                .unwrap();
+            let m = r.merge("side", "main", strategy, "").unwrap();
+            assert_eq!(m.conflicts, ["t/a#0", "t/a#4", "t/z#4"]);
+            let docs = r.commit(&m.head).unwrap().docs;
+            assert_eq!(docs.keys().collect::<Vec<_>>(), ["t/a#0", "t/a#4"], "{mover}");
+            assert_eq!(docs["t/a#0"], digest(b"zero"));
+            fs::remove_dir_all(&d).unwrap();
+        }
     }
 
     #[test]

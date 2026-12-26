@@ -979,9 +979,22 @@ fn witness_route(req: &Req, cfg: &ServeConfig, role: Role) -> Resp {
 
 /// `GET /v1/partitions/<name>/meta` and `/range`: the partition files directly in the folder.
 ///
-/// Security: the document partitions of a store lie in `parts/` and are not served here, so a reader token gets search
-/// results and not the whole text of a store; `nxdb snapshot` copies a store (least privilege, NIST AC-6).
+/// Security: a reader token gets search results and not the whole text of a store (least privilege, NIST AC-6,
+/// CWE-200). The document partitions of a store lie in `parts/` and are not served here, and the store's own files
+/// beside them ([`crate::snapshot::PRIVATE_FILES`]: lesson memory, research cache, import list, edits, id index) answer
+/// 404, as if they were not there. `nxdb snapshot` copies a store.
 fn partition_route(rest: &str, query: &str, root: &Path) -> Resp {
+    let name = rest.strip_suffix("/meta").or_else(|| rest.strip_suffix("/range"));
+    // Upper and lower case are the same file on some file systems (CWE-178).
+    let private = |n: &str| {
+        let file = format!("{n}.nxdbp");
+        crate::snapshot::PRIVATE_FILES
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(&file))
+    };
+    if name.is_some_and(private) {
+        return Resp::err(404, "partition not found");
+    }
     if let Some(name) = rest.strip_suffix("/meta") {
         if !valid_part_name(name) {
             return Resp::err(400, "invalid partition name");
@@ -2242,6 +2255,23 @@ mod tests {
         fs::remove_file(root.join("router.nxdbp")).unwrap();
         assert!(root.join("ids.nxdbp").exists());
         assert!(no(check_root(&root, false)).contains("missing or empty"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// The files a store keeps for its owner are not handed out, however they are spelt; other partitions are.
+    #[test]
+    fn a_stores_own_files_are_not_served() {
+        let d = tmp("private");
+        sample_partition(&d);
+        let status = |path: &str| partition_route(path, "offset=0&len=8", &d).status;
+        for f in crate::snapshot::PRIVATE_FILES {
+            fs::copy(d.join("sample.nxdbp"), d.join(f)).unwrap();
+            let n = f.strip_suffix(".nxdbp").unwrap();
+            for name in [n.to_string(), n.to_uppercase()] {
+                assert_eq!((status(&format!("{name}/meta")), status(&format!("{name}/range"))), (404, 404), "{name}");
+            }
+        }
+        assert_eq!((status("sample/meta"), status("sample/range")), (200, 200));
         let _ = fs::remove_dir_all(&d);
     }
 

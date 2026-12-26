@@ -678,14 +678,20 @@ pub(crate) fn publish_no_clobber(tmp: &Path, dest: &Path) -> Result<()> {
 }
 
 /// Temp-file path next to `dest`: `.<name>.tmp-<pid>` (same folder, so the final link/rename stays on one
-/// filesystem).
+/// filesystem). A name so long that the addition would pass the limit of 255 bytes, which `dest` itself keeps, is
+/// replaced by its hash.
 pub(crate) fn temp_path_for(dest: &Path) -> Result<PathBuf> {
     let file_name = dest
         .file_name()
         .ok_or_else(|| invalid("destination has no file name"))?;
+    let end = format!(".tmp-{}", std::process::id());
     let mut tmp_name = std::ffi::OsString::from(".");
-    tmp_name.push(file_name);
-    tmp_name.push(format!(".tmp-{}", std::process::id()));
+    if 1 + file_name.len() + end.len() <= 255 {
+        tmp_name.push(file_name);
+    } else {
+        tmp_name.push(hex(&Sha256::digest(file_name.as_encoded_bytes())));
+    }
+    tmp_name.push(end);
     Ok(dest.with_file_name(tmp_name))
 }
 

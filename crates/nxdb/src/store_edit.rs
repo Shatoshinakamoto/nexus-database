@@ -179,6 +179,9 @@ pub(crate) fn lock_once_within(dir: &Path, wait: Duration) -> Result<Option<Edit
     }
 }
 
+/// What an edit answers when another program still holds the edit lock after the wait. Nothing was changed.
+pub(crate) const STORE_BUSY: &str = "another process is editing this store; try again";
+
 /// Takes the store's edit lock, waiting up to 5 s for another editor.
 pub(crate) fn lock(dir: &Path) -> Result<EditLock, String> {
     lock_within(dir, LOCK_WAIT)
@@ -203,7 +206,7 @@ fn lock_within(dir: &Path, wait: Duration) -> Result<EditLock, String> {
                 return Ok(EditLock { _file: f });
             }
             Err(TryLockError::WouldBlock) if t0.elapsed() < wait => std::thread::sleep(Duration::from_millis(5)),
-            Err(TryLockError::WouldBlock) => return Err("another process is editing this store; try again".into()),
+            Err(TryLockError::WouldBlock) => return Err(STORE_BUSY.into()),
             Err(TryLockError::Error(_)) => return Err("cannot lock the store for editing".into()),
         }
     }
@@ -480,38 +483,68 @@ fn first_taught_since_compact(dir: &Path, text: &str) -> bool {
     seen
 }
 
-/// Edits generation in force in the store at `dir`, read light. None: no store, or its state cannot be read.
-fn generation_in_force(dir: &Path) -> Option<u64> {
-    let read = || {
-        let r = PartitionReader::open(&dir.join("router.nxdbp")).ok()?;
-        let folded = r
-            .manifest()
-            .attrs
-            .get("edits_generation")
-            .and_then(|g| g.parse::<u64>().ok());
-        edits_state(dir, &r.manifest().root, folded).ok().map(|(_, g)| g)
-    };
-    // Several files make up one state: read again when another program changed them meanwhile (bounded, CWE-400).
-    for _ in 0..3 {
-        let before = super::state_stamp(dir);
-        let g = read();
-        if super::state_stamp(dir) == before {
-            return g;
+/// The state of a store that its edit log is compared with.
+struct InForce {
+    /// Edits the store has had.
+    generation: u64,
+    /// Root of router.nxdbp.
+    router_root: String,
+    /// The generation the last compaction folded into the router. None: never compacted.
+    folded: Option<u64>,
+    /// New root of every partition that an edit since the last compaction changed.
+    parts: BTreeMap<String, String>,
+    stamp: Option<super::StateStamp>,
+}
+
+impl InForce {
+    /// Reads the state of the store at `dir`. None: no store, or its state cannot be read.
+    fn read(dir: &Path) -> Option<InForce> {
+        let read = |stamp| {
+            let r = PartitionReader::open(&dir.join("router.nxdbp")).ok()?;
+            let folded = r
+                .manifest()
+                .attrs
+                .get("edits_generation")
+                .and_then(|g| g.parse::<u64>().ok());
+            let router_root = r.manifest().root.clone();
+            let edits = Edits::load_for(dir, &router_root, folded).ok()?;
+            Some(InForce {
+                generation: edits.as_ref().map_or(folded.unwrap_or(0), |e| e.generation),
+                router_root,
+                folded,
+                parts: edits.map_or_else(BTreeMap::new, |e| {
+                    e.parts.into_iter().map(|(name, p)| (name, p.root)).collect()
+                }),
+                stamp,
+            })
+        };
+        // Several files make up one state: read again when another program changed them meanwhile (bounded, CWE-400).
+        for _ in 0..3 {
+            let before = super::state_stamp(dir);
+            let state = read(before);
+            if super::state_stamp(dir) == before {
+                return state;
+            }
         }
+        None
     }
-    None
 }
 
 /// Follows the generations that the log's entries name. A teach or a forget names the one it makes, one more than
 /// before; a compaction names the one it folded. So a jump shows edits without an entry, and a step back shows an edit
 /// that never took effect: its number was used again.
 ///
-/// Security: the hash chain covers only the lines that are there. The store knows how many edits it has had, and that
-/// shows lines cut off the end, or a deleted log (NIST AU-9, CWE-778).
+/// Security: the hash chain covers only the lines that are there. The store knows how many edits it has had, which root
+/// the last one gave its partition and which root the last compaction gave the router. That shows lines cut off the end, or
+/// a deleted log (NIST AU-9, CWE-778).
 #[derive(Default)]
 struct Logged {
+    /// The store, read BEFORE the log: an entry is written before its edit takes effect, so a program that edits meanwhile
+    /// never looks like a missing entry. None: it could not be read.
+    state: Option<InForce>,
     entries: u64,
-    last: u64,
+    /// Generation that the last compaction named (0: none yet).
+    folded: u64,
     /// Edits made before the first entry.
     before: u64,
     /// Edits after the first entry that no entry names.
@@ -520,43 +553,104 @@ struct Logged {
     live: Vec<(u64, u64)>,
     /// Places of the entries whose edit never took effect.
     dropped: Vec<u64>,
+    /// Partition and root in the last entry that names the generation the store has now.
+    newest: Option<(String, String)>,
+    /// The log names the compaction that wrote the router in force.
+    router_named: bool,
 }
 
 impl Logged {
+    fn new(dir: &Path) -> Logged {
+        Logged {
+            state: InForce::read(dir),
+            ..Default::default()
+        }
+    }
+
+    /// Entries above generation `g` did not take effect.
+    fn drop_above(&mut self, g: u64) {
+        while let Some((at, _)) = self.live.pop_if(|(_, x)| *x > g) {
+            self.dropped.push(at);
+        }
+    }
+
+    /// The generation the entries read so far lead to.
+    fn last(&self) -> u64 {
+        self.live.last().map_or(0, |(_, g)| *g).max(self.folded)
+    }
+
     fn entry(&mut self, e: &LogEntry) {
         let edit = e.op != "compact";
-        let jump = e.generation.saturating_sub(self.last.saturating_add(u64::from(edit)));
+        // The store was at this generation when the entry was written: an entry that names a higher one was the entry of an
+        // edit that a crash cut short.
+        let at = e.generation.saturating_sub(u64::from(edit));
+        self.drop_above(at);
+        self.folded = self.folded.min(at);
+        let jump = at - self.last();
         match self.entries {
             0 => self.before = jump,
             _ => self.missing = self.missing.saturating_add(jump),
         }
         if edit {
-            while let Some((at, _)) = self.live.pop_if(|(_, g)| *g >= e.generation) {
-                self.dropped.push(at);
-            }
             self.live.push((self.entries, e.generation));
+            if self.state.as_ref().is_some_and(|s| s.generation == e.generation) {
+                self.newest = e.partition.clone().map(|p| (p, e.root.clone()));
+            }
+        } else {
+            self.folded = e.generation;
+            self.router_named |= self.state.as_ref().is_some_and(|s| s.router_root == e.root);
         }
-        self.last = e.generation;
         self.entries += 1;
     }
 
-    /// (edits before the first entry, edits that should have an entry and have none), once the whole log is read.
+    /// (edits before the first entry, edits and compactions that should have an entry and have none), once the whole log
+    /// is read. The second is None when the state of the store could not be read, so that there was nothing to compare.
     ///
-    /// `store` is the generation of the store, read BEFORE the log: an entry is written before its edit takes effect, so
-    /// a program that edits meanwhile never looks like a missing entry. A store pulled from a snapshot comes without a
-    /// log, so there the edits before the first entry are not missing.
-    fn finish(&self, dir: &Path, store: Option<u64>) -> (u64, u64) {
-        let (mut before, mut missing) = (self.before, self.missing);
-        if let Some(g) = store {
-            match self.entries {
-                0 => before = g,
-                _ => missing = missing.saturating_add(g.saturating_sub(self.last)),
+    /// A store that came from a snapshot has no log of the edits made before: those are not missing.
+    fn finish(&mut self, dir: &Path) -> (u64, Option<u64>) {
+        let Some(s) = self.state.take() else {
+            return (self.before, None);
+        };
+        // An edit that took effect while the log was read is no crash.
+        let now = match super::state_stamp(dir) == s.stamp {
+            true => s.generation,
+            false => InForce::read(dir).map_or(u64::MAX, |n| n.generation),
+        };
+        self.drop_above(now);
+        let origin = crate::snapshot::origin(dir);
+        let mut missing = self.missing;
+        if self.entries == 0 {
+            self.before = s.generation;
+        } else {
+            let gap = s.generation.saturating_sub(self.last());
+            missing = missing.saturating_add(gap);
+            // The numbers fit, but the entry with the store's number is not the edit the store has: entries of a crash took
+            // the place of lines that were cut off.
+            let other = |(p, root): &(String, String)| s.parts.get(p) != Some(root);
+            if gap == 0 && s.generation > s.folded.unwrap_or(0) && self.newest.as_ref().is_some_and(other) {
+                missing = missing.saturating_add(1);
             }
-            if !dir.join(crate::snapshot::MANIFEST_FILE).is_file() {
-                missing = missing.saturating_add(before);
+            let from_snapshot = origin.as_ref().is_some_and(|o| o.router_root == s.router_root);
+            if s.folded.is_some() && !self.router_named && !from_snapshot {
+                missing = missing.saturating_add(1);
             }
         }
-        (before, missing)
+        // SECURITY: only what the snapshot itself vouches for is excused. A file of that name that does not open, or that is
+        // of another state, excuses nothing (CWE-345).
+        let excused = match origin {
+            None => 0,
+            Some(o) => match o.generation {
+                Some(g) => g,
+                // A snapshot made before 2026-12-26 does not name its generation. Its router does, while it is in force.
+                None if o.router_root == s.router_root => s.folded.unwrap_or(0),
+                None if self.entries == 0 => 0,
+                None => self.before,
+            },
+        };
+        (
+            self.before,
+            Some(missing.saturating_add(self.before.saturating_sub(excused))),
+        )
     }
 }
 
@@ -583,14 +677,22 @@ fn open_log(dir: &Path) -> Result<Option<File>, String> {
     Ok(Some(f))
 }
 
-/// What to say when the store has had more edits than its log names; None when nothing is missing.
-pub fn missing_edits_text(missing: Option<u64>) -> Option<String> {
-    missing.filter(|n| *n > 0).map(|n| {
-        format!(
-            "{n} edit(s) of this store have no entry in {LOG_FILE}: lines were cut off, or the log was deleted, or the \
-             edits are older than the log; compare it with a backup"
-        )
-    })
+/// What is wrong with an edit log, from the fields of a [`LogReport`] or a [`HistoryAt`]; None when nothing is.
+///
+/// * `bad_line`: `first_bad_line`.
+/// * `missing`: `missing_edits`.
+pub fn log_fault(bad_line: Option<u64>, missing: Option<u64>) -> Option<String> {
+    match (bad_line, missing) {
+        (Some(l), _) => Some(format!("the edit log's hash chain breaks at line {l}")),
+        (None, None) => Some(format!(
+            "the state of the store cannot be read, so nobody can say if lines are missing from {LOG_FILE}"
+        )),
+        (None, Some(0)) => None,
+        (None, Some(n)) => Some(format!(
+            "{n} edit(s) or compaction(s) of this store have no entry in {LOG_FILE}: lines were cut off, or the log was \
+             deleted, or the edits are older than the log; compare it with a backup"
+        )),
+    }
 }
 
 /// What `read_log` found.
@@ -601,14 +703,15 @@ pub struct LogReport {
     pub chain_ok: bool,
     /// First entry (line number from 1) that breaks the chain.
     pub first_bad_line: Option<u64>,
-    /// Entries whose edit did not commit (a crash between log and commit): a later entry uses their generation again.
+    /// Entries whose edit did not commit (a crash between log and commit): a later entry uses their generation again, or
+    /// the store never reached it.
     pub uncommitted: u64,
     /// Edits the store has had (its generation). None: no store here, or its state cannot be read.
     pub store_generation: Option<u64>,
     /// Edits made before the first entry. A store pulled from a snapshot starts without a log.
     pub edits_before_log: u64,
-    /// Edits of the store that should have an entry and have none (lines cut off, a deleted log). None when the chain
-    /// breaks: what comes after the break is not believed.
+    /// Edits and compactions of the store that should have an entry and have none (lines cut off, a deleted log). None
+    /// when the chain breaks, because what comes after the break is not believed, and when the store cannot be read.
     pub missing_edits: Option<u64>,
     pub teach: u64,
     pub forget: u64,
@@ -631,8 +734,7 @@ pub fn read_log(dir: &Path, last: usize) -> Result<LogReport, String> {
         chain_ok: true,
         first_bad_line: None,
         uncommitted: 0,
-        // Before the log is opened, see `Logged::finish`.
-        store_generation: generation_in_force(dir),
+        store_generation: None,
         edits_before_log: 0,
         missing_edits: None,
         teach: 0,
@@ -640,9 +742,11 @@ pub fn read_log(dir: &Path, last: usize) -> Result<LogReport, String> {
         compact: 0,
         tail: Vec::new(),
     };
+    // The store first, then the log, see `Logged::state`.
+    let mut logged = Logged::new(dir);
+    rep.store_generation = logged.state.as_ref().map(|s| s.generation);
     let f = open_log(dir)?;
     let mut prev = LOG_GENESIS.to_string();
-    let mut logged = Logged::default();
     let mut tail = std::collections::VecDeque::new();
     for (i, line) in f.into_iter().flat_map(|f| std::io::BufReader::new(f).lines()).enumerate() {
         let line = line.map_err(|_| "the edit log is not valid UTF-8".to_string())?;
@@ -669,10 +773,10 @@ pub fn read_log(dir: &Path, last: usize) -> Result<LogReport, String> {
         }
     }
     rep.tail = tail.into();
+    let (before, missing) = logged.finish(dir);
     rep.uncommitted = logged.dropped.len() as u64;
-    let (before, missing) = logged.finish(dir, rep.store_generation);
     rep.edits_before_log = before;
-    rep.missing_edits = rep.chain_ok.then_some(missing);
+    rep.missing_edits = missing.filter(|_| rep.chain_ok);
     Ok(rep)
 }
 
@@ -701,10 +805,10 @@ pub struct HistoryAt {
     pub taught_since: u64,
     pub forgotten_since: u64,
     pub compactions_since: u64,
-    /// Entries skipped because their edit did not commit (a later entry uses their generation again).
+    /// Entries skipped because their edit did not commit (as in [`LogReport`]).
     pub uncommitted: u64,
-    /// As in [`LogReport`]: edits the store has had, edits before the first entry, and edits without an entry. With
-    /// missing edits the counts above are too low.
+    /// As in [`LogReport`]: edits the store has had, edits before the first entry, and edits and compactions without an
+    /// entry. With missing ones the counts above are too low.
     pub store_generation: Option<u64>,
     pub edits_before_log: u64,
     pub missing_edits: Option<u64>,
@@ -737,14 +841,15 @@ pub fn history_at(dir: &Path, at_unix_ms: u64) -> Result<HistoryAt, String> {
         forgotten_since: 0,
         compactions_since: 0,
         uncommitted: 0,
-        // Before the log is opened, see `Logged::finish`.
-        store_generation: generation_in_force(dir),
+        store_generation: None,
         edits_before_log: 0,
         missing_edits: None,
     };
+    // The store first, then the log, see `Logged::state`.
+    let mut logged = Logged::new(dir);
+    h.store_generation = logged.state.as_ref().map(|s| s.generation);
     let f = open_log(dir)?;
     let mut entries: Vec<LogEntry> = Vec::new();
-    let mut logged = Logged::default();
     let mut prev = LOG_GENESIS.to_string();
     for (i, line) in f.into_iter().flat_map(|f| std::io::BufReader::new(f).lines()).enumerate() {
         let line = line.map_err(|_| "the edit log is not valid UTF-8".to_string())?;
@@ -764,11 +869,11 @@ pub fn history_at(dir: &Path, at_unix_ms: u64) -> Result<HistoryAt, String> {
         logged.entry(&e);
         entries.push(e);
     }
-    let (before, missing) = logged.finish(dir, h.store_generation);
+    let (before, missing) = logged.finish(dir);
     h.edits_before_log = before;
-    h.missing_edits = h.chain_ok.then_some(missing);
+    h.missing_edits = missing.filter(|_| h.chain_ok);
     h.log_started_unix_ms = entries.first().map(|e| e.unix_ms);
-    // An edit whose generation a later entry uses again did not commit: it changed nothing and is skipped.
+    // An edit that did not commit changed nothing and is skipped.
     let mut committed = vec![true; entries.len()];
     for at in &logged.dropped {
         committed[*at as usize] = false;
@@ -2172,6 +2277,26 @@ impl Store {
         self.edits_written
     }
 
+    /// Every byte this handle wrote into the store so far: [`Store::edits_bytes_written`] plus the partition files, the
+    /// research cache and the import record as whole files. The bytes of the documents are only a part of it: a
+    /// partition file also holds its sketch, its text hashes and its alignment, and is rewritten whole. A wear ledger is
+    /// settled with this number (NXDB-25, NIST SC-5).
+    pub fn disk_bytes_written(&self) -> u64 {
+        self.edits_written
+            .saturating_add(self.files_written.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Adds the size of the file `path`, which this handle has just written, to [`Store::disk_bytes_written`].
+    pub(super) fn count_file(&self, path: &Path) {
+        let n = std::fs::metadata(path).map_or(0, |m| m.len());
+        self.count_bytes(n);
+    }
+
+    /// Adds `n` bytes written to a file of the store to [`Store::disk_bytes_written`].
+    pub(super) fn count_bytes(&self, n: u64) {
+        self.files_written.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn begin_edit(&mut self) -> Result<Option<EditLock>, String> {
         let l = lock_once(&self.dir)?;
         let rr = PartitionReader::open(&self.dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
@@ -2258,6 +2383,7 @@ impl Store {
         full.ids = self.ids.take();
         full.ids_max = self.ids_max;
         full.edits_written = self.edits_written;
+        full.files_written = std::mem::take(&mut self.files_written);
         *self = full;
         Ok(())
     }
@@ -2273,8 +2399,9 @@ impl Store {
         let path = self.dir.join("parts").join(name);
         clear_next(&path)?;
         let (grams, hashes) = grams_and_hashes(jsonl)?;
-        write_part(
-            &next_of(&path),
+        let next = next_of(&path);
+        let w = write_part(
+            &next,
             shard,
             leaf,
             jsonl,
@@ -2282,7 +2409,9 @@ impl Store {
             &hashes,
             self.sketch_bits,
             self.docs_codec,
-        )
+        )?;
+        self.count_file(&next);
+        Ok(w)
     }
 
     /// NXDB-38b: `write_next` for an append: `old` is the partition's sketch before the append with its item count,
@@ -2319,8 +2448,9 @@ impl Store {
         };
         let path = self.dir.join("parts").join(name);
         clear_next(&path)?;
-        write_part_sketched(
-            &next_of(&path),
+        let next = next_of(&path);
+        let w = write_part_sketched(
+            &next,
             shard,
             leaf,
             jsonl,
@@ -2329,7 +2459,9 @@ impl Store {
             &hashes,
             self.sketch_bits,
             self.docs_codec,
-        )
+        )?;
+        self.count_file(&next);
+        Ok(w)
     }
 
     /// Updates the in-memory partition after its file was replaced.
@@ -3019,6 +3151,11 @@ impl EditStore {
         self.st.edits_bytes_written()
     }
 
+    /// [`Store::disk_bytes_written`].
+    pub fn disk_bytes_written(&self) -> u64 {
+        self.st.disk_bytes_written()
+    }
+
     /// [`Store::teach_with_source`].
     pub fn teach_with_source(
         &mut self,
@@ -3595,7 +3732,7 @@ mod tests {
         let cut = read_log(&dir, 9).unwrap();
         assert_eq!((cut.chain_ok, cut.entries, cut.missing_edits), (true, 2, Some(2)));
         assert_eq!((at_end(&dir).taught_until, at_end(&dir).missing_edits), (2, Some(2)));
-        assert!(missing_edits_text(cut.missing_edits).unwrap().starts_with("2 edit(s)"));
+        assert!(log_fault(None, cut.missing_edits).unwrap().starts_with("2 edit(s)"));
         // More edits do not hide the gap, and neither does a compaction.
         Store::open(&dir, 64)
             .unwrap()
@@ -3607,35 +3744,156 @@ mod tests {
         std::fs::remove_file(&log).unwrap();
         let gone = read_log(&dir, 9).unwrap();
         assert_eq!((gone.chain_ok, gone.entries, gone.missing_edits), (true, 0, Some(5)));
-        // A pulled snapshot never had the log: nothing is missing, and the edits made since are followed.
-        std::fs::write(dir.join(crate::snapshot::MANIFEST_FILE), b"x").unwrap();
-        let pulled = read_log(&dir, 9).unwrap();
-        assert_eq!((pulled.edits_before_log, pulled.missing_edits), (5, Some(0)));
+        // A file with the name of a snapshot's manifest excuses nothing.
+        std::fs::write(dir.join(crate::snapshot::MANIFEST_FILE), b"").unwrap();
+        let named = read_log(&dir, 9).unwrap();
+        assert_eq!((named.edits_before_log, named.missing_edits), (5, Some(5)));
         // A folder that is no store is an error, not a store without edits.
         assert!(read_log(&dir.join("nothing"), 9).unwrap_err().contains("no nxdb store"));
         assert!(history_at(&dir.join("nothing"), 9).is_err());
+    }
+
+    /// A pulled store has no log of the edits before the pull. Only those are excused, whatever happens to the log later.
+    #[test]
+    fn a_pulled_store_excuses_only_the_edits_before_the_pull() {
+        let dir = store("log-pulled");
+        let mut st = Store::open(&dir, 64).unwrap();
+        for i in 0..3 {
+            st.teach("A/X/x1", &format!("plum number {i}"), None).unwrap();
+        }
+        drop(st);
+        compact(&dir, false).unwrap();
+        let snap = dir.with_extension("snap");
+        let _ = std::fs::remove_dir_all(&snap);
+        crate::snapshot::create(&dir, &snap, "", None).unwrap();
+        let state = |n: usize| {
+            let r = read_log(&snap, n).unwrap();
+            (r.entries, r.edits_before_log, r.missing_edits)
+        };
+        assert_eq!(state(9), (0, 3, Some(0)));
+        index_ids(&snap).unwrap();
+        let mut st = Store::open(&snap, 64).unwrap();
+        st.teach("A/X/x1", "a pear after the pull", None).unwrap();
+        drop(st);
+        assert_eq!(state(9), (1, 3, Some(0)));
+        compact(&snap, false).unwrap();
+        Store::open(&snap, 64).unwrap().teach("A/X/x1", "a second pear", None).unwrap();
+        assert_eq!(state(9), (3, 3, Some(0)));
+        // The log of the edits made here is deleted: they are missing, also when edits go on.
+        std::fs::remove_file(snap.join(LOG_FILE)).unwrap();
+        assert_eq!(state(9), (0, 5, Some(2)));
+        assert_eq!(history_at(&snap, u64::MAX).unwrap().missing_edits, Some(2));
+        Store::open(&snap, 64).unwrap().teach("A/X/x1", "a third pear", None).unwrap();
+        assert_eq!(state(9), (1, 5, Some(3)), "two edits and the compaction");
+        let _ = std::fs::remove_dir_all(&snap);
+    }
+
+    /// Nothing was compared when the store cannot be read, and that is not "nothing is missing".
+    #[test]
+    fn a_log_beside_a_damaged_store_is_not_called_whole() {
+        let dir = store("log-damaged");
+        Store::open(&dir, 64).unwrap().teach("A/X/x1", "a plum", None).unwrap();
+        let router = dir.join("router.nxdbp");
+        let whole = std::fs::read(&router).unwrap();
+        std::fs::write(&router, &whole[..whole.len() / 2]).unwrap();
+        let r = read_log(&dir, 9).unwrap();
+        assert_eq!((r.chain_ok, r.store_generation, r.missing_edits), (true, None, None));
+        assert_eq!(history_at(&dir, u64::MAX).unwrap().missing_edits, None);
+        assert!(log_fault(None, None).unwrap().contains("cannot be read"));
+        assert!(log_fault(Some(3), None).unwrap().contains("line 3"));
+        assert_eq!(log_fault(None, Some(0)), None);
+    }
+
+    /// The entry of a compaction carries no new number, so its line is missed by the router's root.
+    #[test]
+    fn a_compaction_line_that_was_cut_off_is_missed() {
+        let dir = store("log-compact-line");
+        let log = dir.join(LOG_FILE);
+        let teach = |t: &str| {
+            Store::open(&dir, 64).unwrap().teach("A/X/x1", t, None).unwrap();
+        };
+        teach("first plum");
+        teach("second plum");
+        let short = std::fs::read(&log).unwrap();
+        compact(&dir, false).unwrap();
+        assert_eq!(read_log(&dir, 9).unwrap().missing_edits, Some(0));
+        std::fs::write(&log, &short).unwrap();
+        assert_eq!(read_log(&dir, 9).unwrap().missing_edits, Some(1));
+        teach("third plum");
+        assert_eq!(read_log(&dir, 9).unwrap().missing_edits, Some(1));
+        // The next compaction writes the router again, and its entry is there.
+        compact(&dir, false).unwrap();
+        assert_eq!(read_log(&dir, 9).unwrap().missing_edits, Some(0));
+    }
+
+    /// The files of a store but for its log, to put an earlier state back under the log as a crash would leave it.
+    fn state_files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let list = |d: &Path| std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>();
+        [list(dir), list(&dir.join("parts"))]
+            .concat()
+            .into_iter()
+            .filter(|p| p.is_file() && !p.ends_with(LOG_FILE))
+            .map(|p| (p.clone(), std::fs::read(&p).unwrap()))
+            .collect()
+    }
+
+    /// Puts back what [`state_files`] read.
+    fn put_back(dir: &Path, files: &[(PathBuf, Vec<u8>)]) {
+        for (p, _) in state_files(dir) {
+            std::fs::remove_file(p).unwrap();
+        }
+        for (p, bytes) in files {
+            std::fs::write(p, bytes).unwrap();
+        }
+    }
+
+    /// The end of a crash in an import, before anything was learned again: its entries are above the store's number. When
+    /// the real edits made after it are cut off, the numbers of the crash hide the gap, but not the root of the last edit.
+    #[test]
+    fn entries_of_a_crash_do_not_count_and_do_not_hide_a_cut_end() {
+        let dir = store("log-crash-end");
+        let log = dir.join(LOG_FILE);
+        Store::open(&dir, 64).unwrap().teach("A/X/x1", "first plum", None).unwrap();
+        let before = state_files(&dir);
+        let mut st = Store::open(&dir, 64).unwrap();
+        for i in 0..5 {
+            st.teach("A/X/x1", &format!("lost plum {i}"), None).unwrap();
+        }
+        drop(st);
+        put_back(&dir, &before);
+        let r = read_log(&dir, 9).unwrap();
+        assert_eq!((r.entries, r.uncommitted, r.missing_edits), (6, 5, Some(0)));
+        let h = history_at(&dir, u64::MAX).unwrap();
+        assert_eq!((h.taught_until, h.uncommitted, h.missing_edits), (1, 5, Some(0)));
+        assert_eq!(h.learned_live, BTreeMap::from([("A/X/x1".to_string(), 1)]));
+        let crash = std::fs::read(&log).unwrap();
+        let mut st = Store::open(&dir, 64).unwrap();
+        st.forget(104).unwrap();
+        st.teach("B/Z/z1", "lake shore water", None).unwrap();
+        drop(st);
+        let r = read_log(&dir, 9).unwrap();
+        assert_eq!((r.entries, r.uncommitted, r.missing_edits), (8, 5, Some(0)));
+        std::fs::write(&log, &crash).unwrap();
+        assert_eq!(read_log(&dir, 9).unwrap().missing_edits, Some(1));
+        // The crash alone, then a compaction: the entries above its number never took effect.
+        put_back(&dir, &before);
+        compact(&dir, false).unwrap();
+        let r = read_log(&dir, 9).unwrap();
+        assert_eq!((r.uncommitted, r.missing_edits), (5, Some(0)), "{r:?}");
+        assert_eq!(history_at(&dir, u64::MAX).unwrap().taught_until, 1);
     }
 
     /// A store put back to an earlier state under a log that was kept, as after a crash in the middle of an import.
     #[test]
     fn entries_of_edits_that_never_took_effect_are_counted_all() {
         let dir = store("log-crash");
-        let files = || {
-            let list = |d: &Path| std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>();
-            [list(&dir), list(&dir.join("parts"))].concat().into_iter().filter(|p| p.is_file())
-        };
-        let before: Vec<(PathBuf, Vec<u8>)> = files().map(|p| (p.clone(), std::fs::read(&p).unwrap())).collect();
+        let before = state_files(&dir);
         let mut st = Store::open(&dir, 64).unwrap();
         for i in 0..3 {
             st.teach("A/X/x1", &format!("plum number {i}"), None).unwrap();
         }
         drop(st);
-        for p in files().filter(|p| !p.ends_with(LOG_FILE)) {
-            std::fs::remove_file(p).unwrap();
-        }
-        for (p, bytes) in before {
-            std::fs::write(p, bytes).unwrap();
-        }
+        put_back(&dir, &before);
         let mut st = Store::open(&dir, 64).unwrap();
         st.teach("A/X/x1", "the only plum that counts", None).unwrap();
         let r = read_log(&dir, 9).unwrap();

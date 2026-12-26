@@ -1719,7 +1719,8 @@ impl Lessons {
     ///
     /// * `source`: who said so (`agent`, `person`, `test`, `peer`), `[a-z]{1,16}`.
     ///
-    /// Errors: `bad_signature`, `empty_text`, `bad_label`, `not_found`.
+    /// Errors: `bad_signature`, `empty_text`, `text_too_long` (over [`MAX_FIX_BYTES`] after secrets were replaced),
+    /// `bad_label`, `not_found`.
     ///
     /// Security: the fix is scrubbed and stored as reference text, never executed (OWASP LLM06). Agent fixes start
     /// at confidence 0.3, a person's at 0.6, a peer's at 0.2; at most 8 candidates per lesson (CWE-400).
@@ -1738,7 +1739,12 @@ impl Lessons {
             "peer" => 0.2,
             _ => 0.3,
         };
-        let fix = cut(&scrub(fix), MAX_FIX_BYTES);
+        // Refused, not cut: the end of a fix is often the step that makes it safe, and half a fix would be shown as the
+        // known one. Measured after `scrub`, which may replace a secret by a longer mark.
+        let fix = scrub(fix);
+        if fix.len() > MAX_FIX_BYTES {
+            return Err(LessonError("text_too_long"));
+        }
         self.write(|s| {
             let mut r = s.st.lessons.get(sig).cloned().ok_or(LessonError("not_found"))?;
             let had_fix = r.fix.is_some();
@@ -2131,7 +2137,7 @@ impl Lessons {
                             let commit: String = field("commit").chars().take(12).collect();
                             self.lesson_record_fix(
                                 &sig,
-                                &format!("passed again in run {id} (commit {commit}): {}", field("title")),
+                                &format!("passed again in run {id} (commit {commit}): {}", cut(&field("title"), 512)),
                                 "test",
                                 at,
                             )?;

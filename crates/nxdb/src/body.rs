@@ -3099,11 +3099,17 @@ impl Body {
     /// (`nxdb mcp --allow-write`): the person approves an irreversible step with `nxdb body journal approve` while the
     /// agent that asked is still running.
     ///
-    /// Security: session ends that were kept back are written first, so nothing is lost. A poisoned writer keeps the
-    /// lock, because its memory may be ahead of the disk (fail closed, CWE-667).
+    /// Security: session ends that were kept back are written first. A failed write (a full disk) poisons the body, as
+    /// always: its memory may be ahead of the disk. The lock is given back then too, else every other program would be
+    /// kept out until this one ends (CWE-667); [`Body::wake`] reads a poisoned body again from the disk, and without the
+    /// lock nothing can be written before that.
     pub(crate) fn rest(&mut self) {
-        if self.writer.is_none() || self.poisoned || self.flush_ends().is_err() {
+        if self.writer.is_none() {
             return;
+        }
+        if !self.poisoned {
+            // The only errors are those of a write, which poisons the body.
+            let _ = self.flush_ends();
         }
         // Closing the file releases the lock of the operating system.
         self.writer = None;
@@ -3117,8 +3123,9 @@ impl Body {
     /// without the lock then, so it cannot write.
     ///
     /// Security: the lock is taken before the files are compared, so nothing can change in between (CWE-367). The
-    /// checkpoint's root covers every byte of it, and the journal only grows: the same root and the same length mean
-    /// that nothing was written.
+    /// checkpoint's root covers every byte of it. The journal must have the same length and end with the same record,
+    /// whose hash covers every record before it: a folder that was put back from a copy may have a journal of the same
+    /// length and other records (CWE-345). A poisoned body is always read again.
     pub(crate) fn wake(&mut self) -> Result<(), String> {
         if self.writer.is_some() {
             return Ok(());
@@ -3126,9 +3133,9 @@ impl Body {
         check_plain(&self.dir, true)?;
         let l = lock(&self.dir)?;
         let (c, _, _) = read_checkpoint(&self.dir.join(CHECKPOINT_FILE))?;
-        if c == self.ckpt {
+        if c == self.ckpt && !self.poisoned {
             let (journal, len) = open_plain(&self.dir.join(c.journal_name()), true)?;
-            if len == self.journal_len {
+            if len == self.journal_len && self.ends_with_my_record(&journal) {
                 self.writer = Some(Writer { _lock: l, journal });
                 return Ok(());
             }
@@ -3159,6 +3166,32 @@ impl Body {
         }
         *self = b;
         Ok(())
+    }
+
+    /// True when `journal`, a file of [`Body::journal_len`] bytes, ends with the last record this body knows: same number
+    /// and same hash, as the line states them. (Every later open computes the hashes again, so a line that states a false
+    /// one is found there.) At most [`MAX_RECORD_BYTES`] are read; a read error or a line that is no record counts as "no".
+    fn ends_with_my_record(&self, journal: &File) -> bool {
+        if self.seq == self.ckpt.seq {
+            // No record after the checkpoint, and the caller has compared the checkpoints.
+            return true;
+        }
+        let len = self.journal_len.min(MAX_RECORD_BYTES as u64) as usize;
+        let mut end = vec![0u8; len];
+        match read_up_to_at(journal, &mut end, self.journal_len - len as u64) {
+            Ok(n) if n == len && end.pop() == Some(b'\n') => {}
+            _ => return false,
+        }
+        let line = &end[end.iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1)..];
+        let mut part = line.split(|&c| c == b' ');
+        let (seq, third) = (part.next().unwrap_or_default(), part.nth(1).unwrap_or_default());
+        // A v2 line holds the hash once in base64url, a v1 line the previous hash and then its own in hex (`parse_line`).
+        let same = if third.len() == HASH_B64_LEN {
+            hash_from_b64(third).is_some_and(|d| hex_is(&self.head, &d))
+        } else {
+            part.next() == Some(self.head.as_bytes())
+        };
+        same && seq == self.seq.to_string().as_bytes()
     }
 
     /// Opens a body: a writer with `lock`, else a reader, which uses a valid tail index when `use_tail`
@@ -5731,6 +5764,67 @@ mod tests {
         assert!(serde_json::from_str::<Op>(r#"{"k":"task_dep","task":1,"needs":2}"#).is_ok());
         assert!(serde_json::from_str::<Op>(r#"{"k":"task_dep","task":1,"needs":2,"x":1}"#).is_err());
         assert!(serde_json::from_str::<Op>(r#"{"k":"drop_all"}"#).is_err());
+    }
+
+    /// A writer that rests gives its lock back even after a failed write, and what the disk never got is gone when it
+    /// goes on: else no other program could write this body until the server ends.
+    #[test]
+    fn a_poisoned_writer_rests_and_reads_the_disk_again() {
+        let d = tmp("restpoison");
+        let mut b = Body::create(&d).unwrap();
+        b.task_add(None, "one", None, 3).unwrap();
+        // What a failed write leaves: the change in memory, the body poisoned, half a line in the journal.
+        b.task_add(None, "never written", None, 3).unwrap();
+        let half = b.ckpt.journal_len + (b.journal_len - b.ckpt.journal_len) / 2 + 40;
+        b.poisoned = true;
+        let j = d.join(b.ckpt.journal_name());
+        std::fs::OpenOptions::new().write(true).open(&j).unwrap().set_len(half).unwrap();
+        b.rest();
+        assert_eq!(b.task_add(None, "two", None, 3).unwrap_err(), "read_only");
+        let mut other = Body::open_rw(&d).unwrap();
+        other.task_add(None, "by hand", None, 3).unwrap();
+        drop(other);
+        b.wake().unwrap();
+        b.task_add(None, "three", None, 3).unwrap();
+        assert_eq!(b.status().unwrap().seq, 3);
+        drop(b);
+        assert_eq!(Body::verify(&d).unwrap().records, 3);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The same checkpoint and a journal of the same length do not mean the same records: a folder put back from a copy.
+    #[test]
+    fn a_body_put_back_from_a_copy_is_read_again() {
+        for reopened in [false, true] {
+            let (d, copy) = (tmp("restcopy"), tmp("restcopy2"));
+            let mut b = Body::create(&d).unwrap();
+            b.task_add(None, "base", None, 3).unwrap();
+            std::fs::create_dir_all(&copy).unwrap();
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                std::fs::copy(e.path(), copy.join(e.file_name())).unwrap();
+            }
+            b.task_add(None, "wrong", None, 3).unwrap();
+            if reopened {
+                b.set_auto_fold(0);
+                drop(b);
+                b = Body::open_rw(&d).unwrap();
+            }
+            b.rest();
+            let len = b.journal_len;
+            std::fs::remove_dir_all(&d).unwrap();
+            std::fs::rename(&copy, &d).unwrap();
+            let mut other = Body::open_rw(&d).unwrap();
+            other.task_add(None, "right", None, 3).unwrap();
+            assert_eq!(other.journal_len, len, "the case needs journals of one length");
+            drop(other);
+            b.wake().unwrap();
+            b.task_add(None, "next", None, 3).unwrap();
+            drop(b);
+            assert_eq!(Body::verify(&d).unwrap().records, 3);
+            let list = Body::open(&d).unwrap().ledger().unwrap().render_checklist();
+            assert!(list.contains("right") && !list.contains("wrong"), "{list}");
+            std::fs::remove_dir_all(&d).unwrap();
+        }
     }
 
     #[test]

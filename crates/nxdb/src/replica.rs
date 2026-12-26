@@ -17,6 +17,7 @@ use crate::partition::{PartitionReader, MAX_MANIFEST_BYTES};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -33,6 +34,13 @@ pub struct SyncReport {
     pub reused_partitions: usize,
     pub removed_partitions: usize,
     pub bytes_copied: u64,
+    /// The replica's own list was damaged, so every partition was checked against the primary as if it were new.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub damaged_catalog_replaced: bool,
+    /// Partition files in the replica folder that the primary does not list and that this sync did not put there as far
+    /// as it knows. They are left alone; the person decides.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_listed: Vec<String>,
 }
 
 pub struct ReadReq<'a> {
@@ -111,20 +119,31 @@ pub fn build_primary_catalog(primary_dir: &Path, generation: u64) -> Result<Repl
     }
     let cat = ReplicaCatalog { partitions, generation };
     let bytes = serde_json::to_vec_pretty(&cat).map_err(|e| e.to_string())?;
-    let tmp = primary_dir.join(format!("catalog.json.tmp.{}", std::process::id()));
-    fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, primary_dir.join("catalog.json")).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        e.to_string()
-    })?;
+    write_catalog(primary_dir, &bytes)?;
     Ok(cat)
+}
+
+/// Writes `catalog.json` of `dir` whole: a temporary file beside it, synced, then renamed over the old one. Without the
+/// sync a power loss could leave an empty list under the final name (CWE-662).
+fn write_catalog(dir: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = dir.join(format!("catalog.json.tmp.{}", std::process::id()));
+    let done = fs::File::create(&tmp)
+        .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
+        .and_then(|()| fs::rename(&tmp, dir.join("catalog.json")));
+    done.map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("write {}: {e}", dir.join("catalog.json").display())
+    })
 }
 
 /// NXDB-65: Syncs `replica_dir` from `primary_dir`: copies only missing/changed partitions,
 /// verifies every partition's Merkle root + chunks before switching `catalog.json`. A store folder is refused on both
 /// sides before anything is written ([`refuse_store`]).
 ///
-/// Every call reads all files of the replica, because damage that keeps the size shows in no other way.
+/// Every call reads all files of the replica, because damage that keeps the size shows in no other way. A damaged
+/// `catalog.json` of the replica stops nothing: it only says what is there already, so every partition is checked and
+/// copied again. Partitions that the primary dropped meanwhile are then unknown to it; they stay and are named
+/// ([`SyncReport::not_listed`]).
 pub fn sync_replica(primary_dir: &Path, replica_dir: &Path) -> Result<SyncReport, String> {
     refuse_store(primary_dir)?;
     refuse_store(replica_dir)?;
@@ -137,14 +156,16 @@ pub fn sync_replica(primary_dir: &Path, replica_dir: &Path) -> Result<SyncReport
     let primary_cat: ReplicaCatalog =
         serde_json::from_slice(&cat_bytes).map_err(|e| format!("parse primary catalog: {e}"))?;
 
-    let local_cat: ReplicaCatalog = {
-        let lp = replica_dir.join("catalog.json");
-        if lp.is_file() {
-            let raw = fs::read(&lp).map_err(|e| e.to_string())?;
-            serde_json::from_slice(&raw).map_err(|e| e.to_string())?
-        } else {
+    let lp = replica_dir.join("catalog.json");
+    let mut damaged_catalog_replaced = false;
+    let local_cat = if lp.is_file() {
+        let raw = fs::read(&lp).map_err(|e| format!("read {}: {e}", lp.display()))?;
+        serde_json::from_slice(&raw).unwrap_or_else(|_| {
+            damaged_catalog_replaced = true;
             ReplicaCatalog::default()
-        }
+        })
+    } else {
+        ReplicaCatalog::default()
     };
 
     let mut copied = 0usize;
@@ -198,12 +219,16 @@ pub fn sync_replica(primary_dir: &Path, replica_dir: &Path) -> Result<SyncReport
         }
     }
 
-    let tmp_cat = replica_dir.join(format!("catalog.json.tmp.{}", std::process::id()));
-    fs::write(&tmp_cat, &cat_bytes).map_err(|e| e.to_string())?;
-    fs::rename(&tmp_cat, replica_dir.join("catalog.json")).map_err(|e| {
-        let _ = fs::remove_file(&tmp_cat);
-        e.to_string()
-    })?;
+    write_catalog(replica_dir, &cat_bytes)?;
+    let mut not_listed: Vec<String> = fs::read_dir(replica_dir)
+        .map_err(|e| format!("read replica dir: {e}"))?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| {
+            n.strip_suffix(".nxdbp")
+                .is_some_and(|p| !primary_cat.partitions.contains_key(p))
+        })
+        .collect();
+    not_listed.sort();
 
     Ok(SyncReport {
         generation: primary_cat.generation,
@@ -211,6 +236,8 @@ pub fn sync_replica(primary_dir: &Path, replica_dir: &Path) -> Result<SyncReport
         reused_partitions: reused,
         removed_partitions: removed,
         bytes_copied,
+        damaged_catalog_replaced,
+        not_listed,
     })
 }
 
@@ -284,6 +311,19 @@ mod tests {
         let s3 = sync_replica(&pri, &rep).unwrap();
         assert_eq!((s3.copied_partitions, s3.reused_partitions), (1, 1));
         assert_eq!(fs::read(&p1).unwrap(), good);
+
+        // A damaged list of the replica (a power loss) is no dead end: all is checked again, and a file that the primary
+        // does not list stays and is named.
+        make_part(&rep.join("mine.nxdbp"), b"my own");
+        for bad in ["", "{\n"] {
+            fs::write(rep.join("catalog.json"), bad).unwrap();
+            let s = sync_replica(&pri, &rep).unwrap();
+            assert!(s.damaged_catalog_replaced && s.copied_partitions == 2, "{s:?}");
+            assert_eq!(s.not_listed, ["mine.nxdbp"]);
+        }
+        let s = sync_replica(&pri, &rep).unwrap();
+        assert_eq!((s.damaged_catalog_replaced, s.reused_partitions), (false, 2));
+        assert!(rep.join("mine.nxdbp").is_file());
 
         // Tampering a primary partition after catalog build is refused on sync.
         let mut bad = fs::read(pri.join("p2.nxdbp")).unwrap();

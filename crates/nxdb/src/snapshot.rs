@@ -62,6 +62,20 @@ pub const SIG_FILE: &str = "snapshot.nxdbp.sig";
 pub const FORMAT: &str = "nxdb-snapshot-v1";
 /// The JSON segment inside the manifest partition.
 const SEGMENT: &str = "snapshot/json";
+/// Partition files that a store keeps beside `parts/` for its owner only: the edits (texts), the id index, the lesson
+/// memory (texts), the research cache (links and texts) and the import list (names). A snapshot never carries them, and
+/// `nxdb serve` never hands them out. A new file of that kind belongs in this list.
+pub const PRIVATE_FILES: [&str; 5] = [
+    store::EDITS_FILE,
+    store::IDS_FILE,
+    crate::lessons::LESSONS_FILE,
+    store::RESEARCH_FILE,
+    store::IMPORTS_FILE,
+];
+/// Attribute of the manifest partition (since 2026-12-26): how many edits the store had had when the snapshot was made. A
+/// snapshot carries no edit log, so `store log` in a pulled store needs it to know which edits have no entry. Older nxdb
+/// programs ignore it.
+const GENERATION_ATTR: &str = "edits_generation";
 /// Top-level store files a snapshot carries (allow-list; everything else of a store stays private).
 pub const TOP_FILES: [&str; 2] = ["router.nxdbp", crate::sliced::SLICED_FILE];
 /// Largest manifest JSON.
@@ -220,6 +234,27 @@ pub fn read_manifest(path: &Path) -> Result<(Manifest, String), String> {
     Ok((m, root))
 }
 
+/// Where the store in a folder came from, when the folder is a snapshot or was pulled from one.
+pub(crate) struct Origin {
+    /// Edits the store had had when the snapshot was made. None: a snapshot made before 2026-12-26, which does not say.
+    pub generation: Option<u64>,
+    /// Root of the router in the snapshot.
+    pub router_root: String,
+}
+
+/// Reads [`Origin`] from the manifest in `dir`. None: no manifest there, or one that does not pass its checks.
+pub(crate) fn origin(dir: &Path) -> Option<Origin> {
+    let path = dir.join(MANIFEST_FILE);
+    let (m, root) = read_manifest(&path).ok()?;
+    // SECURITY: the attribute is covered by the manifest's root like the list of files (CWE-345).
+    let r = PartitionReader::open(&path).ok().filter(|r| r.manifest().root == root)?;
+    let generation = r.manifest().attrs.get(GENERATION_ATTR).and_then(|g| g.parse().ok());
+    Some(Origin {
+        generation,
+        router_root: m.router_root,
+    })
+}
+
 /// Streams `src` to the new file `dest` (create_new), returning (bytes, SHA-256 hex). The file is synced.
 fn copy_hashing(src: &Path, dest: &Path) -> Result<(u64, String), String> {
     let mut i = File::open(src).map_err(|_| format!("cannot read {}", src.display()))?;
@@ -268,8 +303,8 @@ fn regular_file(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_file())
 }
 
-/// Writes the manifest partition to the new path `dest`; returns its root.
-fn write_manifest(dest: &Path, m: &Manifest) -> Result<String, String> {
+/// Writes the manifest partition to the new path `dest`; returns its root. `generation`: the edits the store has had.
+fn write_manifest(dest: &Path, m: &Manifest, generation: u64) -> Result<String, String> {
     let json = serde_json::to_vec(m).map_err(|e| e.to_string())?;
     if json.len() as u64 > MAX_MANIFEST_JSON {
         return Err("snapshot manifest larger than 256 MiB".into());
@@ -277,6 +312,7 @@ fn write_manifest(dest: &Path, m: &Manifest) -> Result<String, String> {
     let reserve = 16 * 1024 + (json.len() as u64 >> 20) * 80;
     let mut w = PartitionWriter::create(dest, 1 << 20, reserve).map_err(|e| e.to_string())?;
     w.set_attr("snapshot_format", FORMAT);
+    w.set_attr(GENERATION_ATTR, &generation.to_string());
     w.add_segment(
         SEGMENT,
         SegmentKind::Meta,
@@ -377,8 +413,9 @@ pub fn create(store_dir: &Path, out: &Path, label: &str, key_dir: Option<&Path>)
             .map(|f| f.root.clone())
             .ok_or("no router")?;
         // Self-check: the copy opens as a store with the sliced sketch and without reading a partition.
-        Store::open_with(out, 1024, crate::sliced::SlicedUse::Ram)
-            .map_err(|e| format!("the copy does not open: {e}"))?;
+        let generation = Store::open_with(out, 1024, crate::sliced::SlicedUse::Ram)
+            .map_err(|e| format!("the copy does not open: {e}"))?
+            .generation();
         let m = Manifest {
             format: FORMAT.into(),
             label: label.to_string(),
@@ -387,7 +424,7 @@ pub fn create(store_dir: &Path, out: &Path, label: &str, key_dir: Option<&Path>)
             files,
         };
         check(&m)?;
-        let snapshot_root = write_manifest(&out.join(MANIFEST_FILE), &m)?;
+        let snapshot_root = write_manifest(&out.join(MANIFEST_FILE), &m, generation)?;
         let signed_by = match key_dir {
             None => None,
             Some(k) => {

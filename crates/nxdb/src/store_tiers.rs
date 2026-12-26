@@ -1631,7 +1631,8 @@ pub fn plan(dir: &Path) -> Result<ApplyReport, String> {
 }
 
 /// Plans moves from the use counts and does them (charging the wear ledger; refused over budget), then resets the
-/// `recent` counts so a promotion needs fresh use.
+/// `recent` counts so a promotion needs fresh use. A partition whose move was refused (the budget of the day, a folder
+/// that is not connected) keeps its count, so the next apply tries again.
 pub fn apply(dir: &Path, opts: &MoveOptions) -> Result<ApplyReport, String> {
     let _lock = edit::lock(dir)?;
     let mut cx = Ctx::load(dir)?;
@@ -1645,8 +1646,11 @@ pub fn apply(dir: &Path, opts: &MoveOptions) -> Result<ApplyReport, String> {
     rep.uses_counted = Some(USES_COUNTED);
     if !opts.dry_run {
         let mut u = uses;
-        for r in u.parts.values_mut() {
-            r.recent = 0;
+        let refused: BTreeSet<&str> = rep.moves.iter().filter(|m| !m.done).map(|m| m.file.as_str()).collect();
+        for (file, r) in u.parts.iter_mut() {
+            if !refused.contains(file.as_str()) {
+                r.recent = 0;
+            }
         }
         rep.state_bytes_written += u.save(dir)?;
     }

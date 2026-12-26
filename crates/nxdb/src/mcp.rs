@@ -219,7 +219,7 @@ impl Server {
                 // NIST AU-2: an import from another node is security-relevant; counts and publisher only.
                 let line = json!({"ts_ms": sign::now_ms(), "event": "nxdb_pack_imported", "publisher": rep.publisher,
                                   "post_quantum": rep.post_quantum});
-                eprintln!("{line}");
+                crate::audit_chain::stderr_line(format_args!("{line}"));
                 json!({"report": rep})
             }
             Err(code) => {
@@ -233,7 +233,7 @@ impl Server {
                     "refused".to_string()
                 };
                 let line = json!({"ts_ms": sign::now_ms(), "event": "nxdb_pack_import_refused", "code": code});
-                eprintln!("{line}");
+                crate::audit_chain::stderr_line(format_args!("{line}"));
                 json!({"error": code})
             }
         })
@@ -837,7 +837,7 @@ fn audit_write(tool: &'static str, store: &str, detail: Option<&Value>, refused:
         Some(code) => line["refused"] = json!(code),
         None => line["done"] = detail.cloned().unwrap_or(Value::Null),
     }
-    eprintln!("{line}");
+    crate::audit_chain::stderr_line(format_args!("{line}"));
 }
 
 /// Checks `args` against a tool's input schema (the subset used here: object properties with type, enum, minimum,
@@ -977,7 +977,7 @@ fn check_value(p: &Value, v: &Value, depth: usize) -> Result<(), McpError> {
 /// reserved for protocol messages as MCP's stdio transport requires.
 fn audit_refusal(tool: &'static str, code: &'static str) {
     let line = json!({"ts_ms": sign::now_ms(), "event": "nxdb_mcp_tool_refused", "tool": tool, "code": code});
-    eprintln!("{line}");
+    crate::audit_chain::stderr_line(format_args!("{line}"));
 }
 
 /// Serves MCP over a line-based reader / writer until end of input.
