@@ -87,8 +87,8 @@ nxdb body pack import other-agent --file notes.pack.json --trust-file trusted-ke
 | Skills with their names, and your names for screens if you add `--labels` | Your private key |
 | Your public key and the time the pack was made | Steps in the map on buttons such as Send, Pay or Delete, or into apps you did not choose |
 
-A skill that also uses another app stays here, unless you name that app with `--app` too. The answer lists such skills under
-`skills_left_out`. An older `nxdb` put them in, and the import then skipped them (`unknown_state`).
+A skill with a step on a button such as Send, Pay or Delete stays here. So does a skill that also uses another app, unless you
+name that app with `--app` too. The answer lists both kinds under `skills_left_out`. An older `nxdb` put them in, and the import then skipped them.
 Button names can tell something. If an agent clicked an entry with a person's name, that name is in the step.
 A pack is a readable text file, so read it before you give it away.
 

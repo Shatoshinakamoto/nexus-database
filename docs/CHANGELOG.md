@@ -2,6 +2,17 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — Public site: a guide for tables, and skills that send stay here
+
+### Added
+- Guide "Tables with formulas and units" (`site/content/learn/tables.page`): sheets, table files, views over CSV and Parquet files, where a
+  value comes from, and tables in a store. Every command was run with a program built from main
+  ([features/tables.md](features/tables.md)).
+
+### Changed
+- The pages on skills and on sharing say that a pack leaves out skills that send, pay or delete, and that text typed on the last
+  screen is named. The library, command and MCP pages are built from the current source.
+
 ## 2026-12-26 — Skills hold what was shown, and skills that send stay here
 
 ### Changed

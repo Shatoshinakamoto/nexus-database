@@ -44,7 +44,7 @@
 
 <aside class="callout plain"><p class="callout-title">What this page is</p><div class="callout-body">
 <p><code>nxdb</code> is one program with many commands. You type <code>nxdb</code>, then what you want, then a folder or a file. The answer
-comes back as text that people can read and scripts can take apart. This page lists all 200 entries of the
+comes back as text that people can read and scripts can take apart. This page lists all 208 entries of the
 program's own help text. The help blocks are copied from its source, so they say the same as <code>nxdb help</code>.</p>
 </div></aside>
 <h2 id="build-it">Build it</h2>
@@ -387,7 +387,7 @@ not stand in the command line, where other users of the computer could read them
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build &lt;corpus.jsonl&gt; &lt;new-store-dir&gt; [--sketch-bits 1..32] [--compress zstd[:1..19]]
 nxdb store teach &lt;store-dir&gt; --leaf TOPIC (1-6 levels, a/b/c) --file TEXT-FILE|- [--id N] [--source LINK-OR-NAME] [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
 nxdb store forget &lt;store-dir&gt; &lt;id&gt; [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
-nxdb store import &lt;store-dir&gt; &lt;document | - (Markdown on stdin, needs --name)&gt; --leaf TOPIC [--name NAME] [--chunk-chars 500..12000] [--timeout 1..600] [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
+nxdb store import &lt;store-dir&gt; &lt;document, sheet.nxs or table.nxdbp | - (Markdown on stdin, needs --name)&gt; --leaf TOPIC [--name NAME] [--chunk-chars 500..12000] [--timeout 1..600] [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
 nxdb store compact &lt;store-dir&gt; [--no-slice] [--wear-ledger FILE]
 nxdb store index-ids &lt;store-dir&gt;</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <p>Pages from the web can be kept with their link, a title and an age limit, so that you do not fetch them twice. See the
@@ -404,6 +404,8 @@ why these were chosen. <code>nxdb store query</code> looks for the words you typ
              [--sliced auto|off|ram|disk|one-shot] [--span-reads 0..64] [--min-overlap 0..1] [--count-uses]
 nxdb compose-batch &lt;store-dir&gt; &lt;questions.jsonl&gt; [flags of compose, but not render and chat]
 nxdb explain &lt;store-dir&gt; &lt;question | -&gt; [flags of compose, but not render and chat]
+nxdb explain &lt;sheet.nxs | table.nxdbp&gt; &lt;Sheet.Column[row] | constant&gt; --table [--depth 1..8]
+             (which cells a value was made from; rows count from 0)
 nxdb store query &lt;store-dir&gt; &lt;text&gt; [--k N] [--max-sketch N] [--limit N] [--read-topics] [--variants 0..32] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
 nxdb store batch &lt;store-dir&gt; &lt;known-queries.jsonl&gt; [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <p><code>nxdb sweep-slices</code> is for a program that wants to read a whole store piece by piece, the most likely pieces first.</p>
@@ -664,7 +666,7 @@ nxdb topic-guard toggle &lt;guards.json&gt; &lt;topic-id&gt; (--enable | --disab
      define only adds words to it)
 nxdb topic-guard eval &lt;guards.json&gt; &lt;query&gt;
 nxdb topic-guard list &lt;guards.json&gt;
---wear-ledger FILE [--enforce-wear]: pack, gguf import, gguf export, store build, store slice and probe-write take it
+--wear-ledger FILE [--enforce-wear]: pack, gguf import, gguf export, import, store build, store slice and probe-write take it
                too; --enforce-wear (not for store tiers) refuses a job over the day's budget instead of warning
 An option that a command does not have, an option without its value or a word too many stops the command (exit 2)</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb safeguards card &lt;README.md&gt; [--template FILE] [--repo ORG/NAME] [--sign KEYDIR --out FILE [--label L]]
@@ -733,7 +735,7 @@ says what was tested, and the <a href="../test-history/index.html">tests page</a
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (235)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (239)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tables with formulas and units · NEXUS Database</title>
+<meta name="description" content="Keep a plain-text sheet with its results in one checked file, put formulas over a CSV or Parquet file, see where a value came from, and give a model numbers that keep their units.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Tables with formulas and units">
+<meta property="og:description" content="Keep a plain-text sheet with its results in one checked file, put formulas over a CSV or Parquet file, see where a value came from, and give a model numbers that keep their units.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="learn">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html" aria-current="true">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">7</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/tables.html" aria-current="page">Tables with formulas and units</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">5</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li><li><a href="../learn/engram-tables.html">Engram tables</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Tables with formulas and units</span></p>
+<article class="content prose">
+<h1 id="tables-with-formulas-and-units">Tables with formulas and units</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">New since 26 December 2026 and not in a published release yet. Every command on this page was run on Linux with a program built from main; Windows and macOS were not tried for this page.</span></p><p class="meta-links"><a class="pill" href="../reference/features/tables.html">Full document: Tables with formulas, units and exact numbers (nxdb table, nxdb view; OMS-D1 to D6)</a><a class="pill" href="../reference/files/nxdb-table-format.html">Full document: Table files (nxdb-table-v1)</a><a class="pill" href="../reference/commands/nxdb-tables-bench.html">Full document: scripts/bench/nxdb_tables.py and scripts/bench/make_table_fixtures.py</a></p></div>
+
+<aside class="callout plain"><p class="callout-title">The idea</p><div class="callout-body">
+<p>You write a list of measurements on paper and work out the averages beside it. Later you find the paper and ask: seconds or minutes? And how did I get this number? A table in <code>nxdb</code> keeps the unit with each number and the way to each result, and it notices when somebody adds seconds to bytes.</p>
+</div></aside>
+<p>A <strong>sheet</strong> is a text file that ends in <code>.nxs</code>. It looks like a Markdown table, with a type for each column and formulas below. The <a href="https://nexus-engine-docs-sigma.vercel.app/learn/sheets.html" rel="noopener noreferrer" class="ext">sheet guide of NEXUS Engine</a> explains how to write one. <code>nxdb</code> has its own reader for the same format.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>You want to</th>
+<th>Command</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>See a sheet with its results</td>
+<td><code>nxdb table show</code></td>
+</tr>
+<tr>
+<td>Find mistakes in it</td>
+<td><code>nxdb table check</code></td>
+</tr>
+<tr>
+<td>Ask for one number</td>
+<td><code>nxdb table eval</code></td>
+</tr>
+<tr>
+<td>Keep sheet and results in one checked file</td>
+<td><code>nxdb import --nxs</code></td>
+</tr>
+<tr>
+<td>Get the sheet back</td>
+<td><code>nxdb export --nxs</code></td>
+</tr>
+<tr>
+<td>Know where a value comes from</td>
+<td><code>nxdb explain --table</code></td>
+</tr>
+<tr>
+<td>Put formulas over a CSV or Parquet file</td>
+<td><code>nxdb view new</code></td>
+</tr>
+<tr>
+<td>Teach a table to a store</td>
+<td><code>nxdb store import</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>All of it works when you type the command. Nothing has to be switched on.</p>
+<h2 id="your-first-table">Your first table</h2>
+<p>Save this as <code>runs.nxs</code>. The numbers are made up:</p>
+<div class="code" data-lang="text" data-title="runs.nxs"><div class="code-title">runs.nxs</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">const Target = 20tok/s
+
+sheet Runs
+
+Seconds : Number s
+Tokens  : Number tok
+Rate    : Number tok/s
+
+| Machine | Tokens | Seconds | Rate | Fast | Total |
+| ------- | ------ | ------- | ---- | ---- | ----- |
+| laptop  | 256    | 16      | *    | *    | *     |
+| desktop | 256    | 10      | *    | *    | *     |
+| server  | 256    | 4       | *    | *    | *     |
+
+Rate  := Tokens / Seconds
+Fast  := Rate &gt;= Target
+Total := prev(Total, 0s) + Seconds</code></pre></div>
+<p>A <code>*</code> stands for a cell that <code>nxdb</code> works out. <code>prev</code> reads the row above, so <code>Total</code> is a running total.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb table show runs.nxs</code></pre></div>
+<div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">sheet Runs
+
+| Machine | Tokens  | Seconds | Rate       | Fast  | Total |
+| ------- | ------- | ------- | ---------- | ----- | ----- |
+| laptop  | 256 tok | 16 s    | 16 tok/s   | false | 16 s  |
+| desktop | 256 tok | 10 s    | 25.6 tok/s | true  | 26 s  |
+| server  | 256 tok | 4 s     | 64 tok/s   | true  | 30 s  |</code></pre></div>
+<p>Numbers are kept as exact fractions, so <code>0.1 + 0.2</code> is <code>0.3</code>. A result that no longer fits is rounded, and the answers count it as <code>rounded</code>.</p>
+<h2 id="keep-it-and-ask-it">Keep it, and ask it</h2>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb import runs.nxs runs.nxdbp --nxs
+nxdb table <span class="hljs-built_in">eval</span> runs.nxdbp <span class="hljs-string">&quot;Runs.Rate.max()&quot;</span>
+nxdb table check runs.nxdbp
+nxdb <span class="hljs-built_in">export</span> runs.nxdbp back.nxs --nxs</code></pre></div>
+<p>The second line answers <code>64 tok/s</code>. The third works out all nine stored results again and compares them. The last one gives you the same sheet back, byte for byte. The import says so before: <code>&quot;byte_identical&quot;: true</code>. If your rows were not lined up, it says <code>false</code>, and the exported sheet has the same values in tidy columns.</p>
+<p>A new file never replaces an old one. Choose a new name each time.</p>
+<h2 id="where-does-this-number-come-from">Where does this number come from?</h2>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb explain runs.nxdbp <span class="hljs-string">&quot;Runs.Total[2]&quot;</span> --table</code></pre></div>
+<p>Rows count from 0, so this is the third row. The answer, shortened:</p>
+<div class="code" data-lang="json" data-title="json"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;cell&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Runs.Total[2]&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;30 s&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;formula&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;prev(Total, 0s) + Seconds&quot;</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;from&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;cell&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Runs.Total[1]&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;26 s&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+          <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;cell&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Runs.Seconds[2]&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;value&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;4 s&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
+<h2 id="mistakes-are-named-with-their-place">Mistakes are named with their place</h2>
+<p>We changed the first formula to <code>Tokens + Seconds</code> and ran <code>nxdb table check</code> on the sheet:</p>
+<div class="code" data-lang="text" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">"at": "Runs.Rate[0]", "error": "cannot add tok and s: they measure Tokens and Time"
+nxdb: 3 errors, 0 differences between the view and its rows</code></pre></div>
+<p>All mistakes come at once, and the exit code is 1, so a script notices.</p>
+<h2 id="formulas-over-a-csv-or-parquet-file">Formulas over a CSV or Parquet file</h2>
+<p>With many rows you do not want to copy them into a sheet. A <strong>view</strong> is a small sheet whose rows stay in their own file. Take this file:</p>
+<div class="code" data-lang="text" data-title="ops.csv"><div class="code-title">ops.csv</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Host,Latency (ms),Size (MB)
+laptop,21.3,4
+server,3.5,120</code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb view new ops.csv ops.nxs --sheet Ops
+nxdb view check ops.nxs</code></pre></div>
+<p><code>nxdb</code> takes the units from the names in the first line. Open <code>ops.nxs</code> in an editor to add columns and formulas. The first time a view is opened, <code>nxdb</code> packs the rows into a copy beside it, <code>ops.nxs.cache.nxdbp</code>. Later it reads the copy, until the view or the rows change. You can delete the copy at any time.</p>
+<p>When we added a column <code>Extra</code> to the CSV file, <code>view check</code> said: &quot;the row file has <code>Extra</code>, the view does not&quot;.</p>
+<h2 id="give-a-table-to-a-model">Give a table to a model</h2>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store import mystore runs.nxs --leaf bench/runs/may
+nxdb compose mystore <span class="hljs-string">&quot;What is the rate of the desktop?&quot;</span> --budget 200 --render</code></pre></div>
+<p>The <a href="../tutorials/quickstart-store.html">store</a> must exist already. Each row becomes one sentence:</p>
+<div class="code" data-lang="text" data-title="text"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Runs row 1: Machine = desktop; Tokens = 256 tok; Seconds = 10 s; Rate = 25.6 tok/s; Fast = true; Total = 26 s.</code></pre></div>
+<p>Why not simply the Markdown table? A long table is cut into parts, and most parts lose the first line with the units. In <a href="../reference/features/tables.html">one recorded comparison</a>, a small model answered 40 questions about made-up values. Number, uncertainty and unit were right 37 times with sentences and 7 times with a Markdown table.</p>
+<h2 id="how-fast-is-it">How fast is it?</h2>
+<p>Measured once on a rented Linux computer with 4 cores:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>What</th>
+<th>Time</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Answer from a stored table with 100,000 rows</td>
+<td>0.047 s, against 0.274 s from the sheet</td>
+</tr>
+<tr>
+<td>First open of a view on a CSV file with 1,000,000 rows</td>
+<td>0.403 s</td>
+</tr>
+<tr>
+<td>The next open, from the copy</td>
+<td>0.121 s</td>
+</tr>
+</tbody>
+</table></div>
+<p>These are the best of five runs, while other programs used the computer too.</p>
+<h2 id="how-it-is-kept-safe">How it is kept safe</h2>
+<ul>
+<li><strong>A cell is never a program.</strong> Text such as <code>=cmd()</code> in a CSV file stays text (CWE-1236). The formulas have no way to files, the network or programs.</li>
+<li><strong>A view reads only its own folder.</strong> Its row file must lie beside it or below. Links are followed first, and the place is checked again (CWE-22, CWE-59).</li>
+<li><strong>Hostile files are stopped.</strong> There are limits for size, rows, columns and depth, and every length in a Parquet file is checked before memory is taken (CWE-400, CWE-789).</li>
+<li><strong>Damage is found.</strong> Every part of a table file has a hash. Somebody who may write the file could still make a valid one with wrong results. <code>nxdb table check</code> finds those, and a <a href="integrity-and-signatures.html">signature</a> shows who made a file.</li>
+</ul>
+<aside class="callout honest"><p class="callout-title">What this does not do</p><div class="callout-body">
+<ul>
+<li>Parquet files must be flat, and not compressed or compressed with Snappy or Zstandard. Nested columns, gzip, Brotli and LZ4 are refused by name.</li>
+<li>A view notices a changed row file by its size and time. A change that keeps both is found only with <code>nxdb view check --verify</code>, which reads the whole file.</li>
+<li>The copy of a view keeps the rows a second time on your disk. <code>--no-cache</code> does without it.</li>
+<li>An uncertainty such as <code>21.3(4)</code> goes through formulas in a simple way that takes all inputs as independent.</li>
+<li>Text with a full stop and a space inside a cell can split the sentence of a row in an answer.</li>
+<li>There is no window for tables in <code>nxdb</code>. The <a href="https://nexus-p2p-ide-docs.vercel.app/docs/sheets-and-checkers.html" rel="noopener noreferrer" class="ext">IDE has a grid</a> for the same files.</li>
+</ul>
+</div></aside>
+<h2 id="go-on">Go on</h2>
+<ul>
+<li><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/table/mod.rs" rel="noopener noreferrer" class="src-link">Code of the tables</a> and <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/tests/table_cli.rs" rel="noopener noreferrer" class="src-link">the tests with the commands</a></li>
+<li><a href="../reference/files/nxdb-table-format.html">How a table file is built</a></li>
+<li><a href="../tutorials/quickstart-store.html">Build a store from your notes</a></li>
+</ul>
+
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/tables.page"><code>site/content/learn/tables.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/research-cache.html"><span>Previous</span>Importing documents and keeping answers</a><a class="pager-next" href="../learn/notebook-and-roles.html"><span>Next</span>Answers with checked citations</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#your-first-table">Your first table</a></li><li class="toc-l2"><a href="#keep-it-and-ask-it">Keep it, and ask it</a></li><li class="toc-l2"><a href="#where-does-this-number-come-from">Where does this number come from?</a></li><li class="toc-l2"><a href="#mistakes-are-named-with-their-place">Mistakes are named with their place</a></li><li class="toc-l2"><a href="#formulas-over-a-csv-or-parquet-file">Formulas over a CSV or Parquet file</a></li><li class="toc-l2"><a href="#give-a-table-to-a-model">Give a table to a model</a></li><li class="toc-l2"><a href="#how-fast-is-it">How fast is it?</a></li><li class="toc-l2"><a href="#how-it-is-kept-safe">How it is kept safe</a></li><li class="toc-l2"><a href="#go-on">Go on</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (239)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>
