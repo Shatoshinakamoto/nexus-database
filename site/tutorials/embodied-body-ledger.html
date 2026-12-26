@@ -85,8 +85,9 @@ nxdb body task next my-agent</code></pre></div>
   <span class="hljs-attr">&quot;until_ms&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1797956126081</span>
 <span class="hljs-punctuation">}</span></code></pre></div>
 <p>The <em>token</em> is a random word that says &quot;this run holds the task&quot;. Yours is different and longer. Copy it, you need it to
-finish. <code>until_ms</code> is the time at which the hold ends, ten minutes from now. If the program dies before that, wait until
-then and run <code>nxdb body task recover my-agent</code>. It puts the task back on the list.</p>
+finish. <code>until_ms</code> is the time at which the hold ends, thirty minutes from now; <code>--lease-secs</code> sets another length. If
+the program dies before that, wait until then and run <code>nxdb body task recover my-agent</code>. It puts the task back on the
+list.</p>
 <p>Now be a second agent that wants the same task:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body task start my-agent 1</code></pre></div>
 <div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: not_ready</code></pre></div>
@@ -155,14 +156,16 @@ nxdb body verify my-agent</code></pre></div>
 <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;records&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">14</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;checkpoint_matches&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;torn_tail&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span> <span class="hljs-punctuation">}</span></code></pre></div>
 <p><code>verify</code> reads all 14 entries of the journal again. Each holds the hash of the one before, so a changed entry in the
 middle shows up. Refused attempts are not among the 14.</p>
+<p>A cut at the end is harder to see. Both answers contain a long number called <code>head</code>, which names the newest entry. Note
+it somewhere else. Later, <code>nxdb body verify my-agent --head THAT-NUMBER</code> ends with an error when that entry is gone.</p>
 </div></section>
 <aside class="callout honest"><p class="callout-title">What this tutorial leaves out</p><div class="callout-body">
 <ul>
 <li><strong>The proof is what the agent says.</strong> <code>nxdb</code> checks that a hash and a &quot;yes&quot; are there. It does not open the bill or
 the mail program.</li>
 <li>A real agent does not type these commands. It gets the folder as tools with
-<code>nxdb mcp --body my-agent --allow-write</code>. While that server runs, it holds the folder, and commands that change the
-same folder fail after a few seconds.</li>
+<code>nxdb mcp --body my-agent --allow-write</code>. You can go on using the commands of this page while that server runs: each
+side holds the folder only for the moment in which it writes, and sees what the other one wrote.</li>
 <li>A skill is run over MCP only, one step at a time, and <code>nxdb</code> does not click. The program that controls the screen
 does, and tells <code>nxdb</code> which screen came.</li>
 <li>Two agents that share a list must reach the same folder on one computer.</li>

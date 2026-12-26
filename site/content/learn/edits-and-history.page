@@ -108,6 +108,7 @@ nxdb store log notes --last 3
 {
   "entries": 3,
   "chain_ok": true,
+  "missing_edits": 0,
   "teach": 1,
   "forget": 1,
   "compact": 1,
@@ -119,8 +120,9 @@ nxdb store log notes --last 3
 }
 ```
 
-`prev` repeats the `hash` of the line before. If a line inside the log is changed, `chain_ok` becomes `false` and the
-command ends with an error. The log holds a hash of each text, never the text itself.
+`prev` repeats the `hash` of the line before. If a line inside the log is changed, `chain_ok` becomes `false`. The store
+also counts its edits itself. If lines were cut off the end of the log, or the whole log is gone, `missing_edits` is
+higher than 0. In both cases the command ends with an error. The log holds a hash of each text, never the text itself.
 
 `nxdb store history` answers a different question: what had this store learned at some moment? Give a time in UTC, or
 leave `--at` away for now. Put in a moment between your own teach and your own forget:
@@ -140,6 +142,9 @@ At our moment the note was taught and not yet forgotten:
   "forgotten_since": 1
 }
 ```
+
+`history` makes the same two checks of the log. If one fails, it still prints its numbers, but it ends with an error: do
+not rely on them then.
 
 And `nxdb store stats notes` counts what is there today, while `nxdb explain notes "your question"` shows why a question
 led to certain topics: which words the store knew, which topics were weighed and how close they were.
@@ -166,7 +171,8 @@ All of this ran on a Linux computer with 4 cores and the files already in memory
 - Only one edit runs at a time (CWE-362). A question never sees half an edit: a file has either its old or its new
   content (CWE-367).
 - An edited file must have exactly the root hash that the journal names. A swapped file is refused (NIST SI-7).
-- The log and the journal are chains of hashes, so a changed line shows (NIST AU-10).
+- The log and the journal are chains of hashes, so a changed line shows (NIST AU-10). The store counts its edits, so a cut
+  or deleted log shows too (CWE-778).
 - Texts are limited in size, and topic names may hold only certain characters (CWE-20, CWE-400).
 - A source that is a link with a secret in it is refused, because the source is shown with every answer (CWE-522). The
   check goes by the names and the look of the parts after `?` and `#`. It does not see a secret in the path of a link or
@@ -174,8 +180,10 @@ All of this ran on a Linux computer with 4 cores and the files already in memory
 :::
 
 :::honest What it does not do
-- The log has no signature. Someone who can write to the folder can cut lines off its end or write a new log. Keep a
-  copy elsewhere if that matters to you.
+- The log has no signature. Someone who can write to the folder and knows the format can write the whole log anew, with
+  other times and topics in it, and make all the hashes fit again. As long as the number of edits is the same, both
+  checks pass. Someone who replaces the store together with its log can hide an edit completely. Keep a copy of the log
+  on another machine if that matters to you.
 - *Forget* changes the live file of this store and deletes an older copy in the store's own
   [warm folder](storage-physics.html). A sealed archive is never changed. The answer lists under `text_may_remain_in`
   each archive, and a warm copy that could not be deleted, and the program prints what to do about them. Backups, other
@@ -183,8 +191,8 @@ All of this ran on a Linux computer with 4 cores and the files already in memory
   keeps the hash and the topic of the forgotten text.
 - `nxdb store history` gives numbers, not old texts. Texts that were in the store when it was built are not counted as
   learned.
-- A program that already has the store open must open it again after an edit. Until then its answers can lack the texts
-  of the changed file.
+- `nxdb serve` and `nxdb mcp` see an edit by another program at the next question. A Rust program of your own that keeps a
+  store open has to call `Store::refresh` for that. Until then its answers can lack the texts of the changed file.
 - `nxdb` does not check whether a text you teach is true.
 :::
 

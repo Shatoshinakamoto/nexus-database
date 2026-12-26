@@ -46,7 +46,7 @@
 <h1 id="nxdb-store-tiers-nxdb-56"><code>nxdb store tiers</code> (NXDB-56)</h1>
 <div class="code" data-lang="text" data-title="text"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store tiers &lt;store-dir&gt; &lt;init|claim|policy|status|plan|apply|move|detach|attach|deleted|verify&gt; [options]</code></pre></div>
 <p>Runs as the normal user; needs write access to the store and tier folders only. JSON on stdout; exit 1 runtime
-error or a refused <code>move</code>, 2 usage error.</p>
+error, a refused <code>move</code>, an <code>apply</code> that could move nothing, or a <code>verify</code> that found an error; 2 usage error.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -74,17 +74,17 @@ error or a refused <code>move</code>, 2 usage error.</p>
 <tr>
 <td><code>status</code></td>
 <td></td>
-<td>tiers, bytes per tier, seals; <code>warm_folder</code> and <code>archive_folder</code> say whose files lie there: <code>own</code>, <code>unclaimed</code>, <code>not connected</code> or <code>belongs to PATH</code></td>
+<td>tiers, bytes per tier, seals; <code>uses_counted</code> says which programs count uses; <code>warm_folder</code> and <code>archive_folder</code> say whose files lie there: <code>own</code>, <code>unclaimed</code>, <code>not connected</code> or <code>belongs to PATH</code></td>
 </tr>
 <tr>
 <td><code>plan</code></td>
 <td></td>
-<td>the moves <code>apply</code> would make (dry run)</td>
+<td>the moves <code>apply</code> would make (dry run), with <code>uses_counted</code>: a partition that only an uncounted program reads looks unused (<a href="../features/tiers.html#which-readers-count">which readers count</a>)</td>
 </tr>
 <tr>
 <td><code>apply</code></td>
 <td><code>--wear-ledger FILE</code> or <code>--dry-run</code></td>
-<td>make the planned moves; <code>not_removed</code> (only when there are any) lists outdated copies that could not be deleted, with their paths; <code>left_in_place</code> says how many copies were left because the folder is not this store's own, and what to do</td>
+<td>make the planned moves. Exit 1 when a planned move was refused, also when others were made; the next <code>apply</code> tries it again; <code>not_removed</code> (only when there are any) lists outdated copies that could not be deleted, with their paths; <code>left_in_place</code> says how many copies were left because the folder is not this store's own, and what to do</td>
 </tr>
 <tr>
 <td><code>move</code></td>
@@ -109,7 +109,7 @@ error or a refused <code>move</code>, 2 usage error.</p>
 <tr>
 <td><code>verify</code></td>
 <td></td>
-<td>check warm copies and every archive and the seal chain; <code>outdated_warm</code> (only when there are any) names partitions whose warm copy is older than the hot one, which is not an error</td>
+<td>check warm copies and every archive and the seal chain; exit 1 when <code>errors</code> is not empty; <code>outdated_warm</code> (only when there are any) names partitions whose warm copy is older than the hot one, which is not an error</td>
 </tr>
 </tbody>
 </table></div>
@@ -119,6 +119,33 @@ error or a refused <code>move</code>, 2 usage error.</p>
 writes). A store that is a copy of another one (<code>cp -r</code>) never writes to or deletes from the other's tier folders.
 <code>attach</code> reads untrusted media and refuses any changed byte. <code>not_removed</code> prints full paths, so that you can
 delete the files: do not paste the report where the folder names are private.</p>
+<h2 id="messages">Messages</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Meaning and what to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>the store has no tiers: run ...</code></td>
+<td>every sub-command except <code>init</code> needs tiers; run the <code>init</code> line that the message shows</td>
+</tr>
+<tr>
+<td><code>N of M moves were refused (see &quot;refused&quot; above)</code></td>
+<td>the report names the reason for each: the wear budget of the day, a folder that is not connected, or one that belongs to another store</td>
+</tr>
+<tr>
+<td><code>N problems were found (see &quot;errors&quot; above)</code></td>
+<td><code>verify</code> found a damaged or missing copy or a broken seal chain; restore the file from a copy and run it again</td>
+</tr>
+<tr>
+<td><code>this use is missing in the counts of the tiers: ...</code></td>
+<td>a warning of the asking command: its answer stands, but another program was editing the store or the folder cannot be written</td>
+</tr>
+</tbody>
+</table></div>
 
 </article>
 <p class="page-source">Rendered from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/commands/nxdb-store-tiers.md"><code>docs/commands/nxdb-store-tiers.md</code></a> in the repository.</p>

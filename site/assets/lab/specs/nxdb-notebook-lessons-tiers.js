@@ -2,8 +2,8 @@
  * File: site/assets/lab/specs/nxdb-notebook-lessons-tiers.js
  * Purpose: Visual Lab spec for the citation check of the notebook (questions answered from sources a person
  *          picked). It follows `attribute` in crates/nxdb/src/notebook.rs: the labels a model wrote are removed,
- *          and each sentence of the answer gets a label only when one shown passage holds its numbers and quotes
- *          as written and at least SUPPORT_SHARE of its claim words.
+ *          and each sentence of the answer gets a label only when one shown passage holds all its values (numbers,
+ *          dates, names with a digit, quotes, code) and at least SUPPORT_SHARE of its claim words.
  * Scope:   one sentence and two passages (the code shows up to SHOWN = 6). The lab covers the citation rule only,
  *          not the lessons and archive features that once shared this lab's name. It shows no measured result.
  * Inputs:  slider values (claim words in the sentence, how many of them each passage holds) cleaned by
@@ -12,9 +12,12 @@
  * Security: pure arithmetic on bounded numbers (CWE-20 handled by the caller); text only (CWE-79).
  * Source of every constant: SUPPORT_SHARE (0.6), SHOWN (6), `attribute` (claim words = words of the sentence minus
  *          words of the question; share = claim words found / claim words; with no claim word the share is 1 when
- *          the sentence has an exact part and 0 when it has none; the first passage with the highest share wins),
- *          `exact_spans` (numbers with their unit, quoted text, text in backticks). The start values (5, 3 and 2
- *          words) are an example.
+ *          the sentence has a value and 0 when it has none; the first passage with the highest share wins). What
+ *          counts as a value and when a passage holds it is in notebook_spans.rs (`spans`, `Passage::holds`): both
+ *          texts are read in the same way, and the values must be equal. Other spellings of one value are equal, and a
+ *          piece of a longer number or name never counts. The start values (5, 3 and 2 words) are an example.
+ * Not modelled: a sentence that only says "not in the sources" (`is_refusal`; it is left out of the answer), and a
+ *          sentence that names a label without its brackets ("according to S1"; that word does not count).
  */
 
 /** notebook.rs SUPPORT_SHARE: share of a sentence's claim words a passage must hold to be cited. */
@@ -27,14 +30,15 @@ const pc = (x) => `${(x * 100).toFixed(1)} %`;
 export default {
   id: 'nxdb-notebook-lessons-tiers',
   title: 'When a sentence of an answer gets a source label',
-  summary: 'A model answers a question from documents you picked. NXDB does not trust the source labels the model writes. It removes them and checks each sentence itself. A sentence gets a label only if one passage shown to the model holds its numbers and quotes as written and at least 60 % of its own words.',
+  summary: 'A model answers a question from documents you picked. NXDB does not trust the source labels the model writes. It removes them and checks each sentence itself. A sentence gets a label only if one passage shown to the model holds the same numbers, dates and quotes and at least 60 % of its own words.',
   status: 'opt-in',
   statusNote: 'Separate commands: nxdb notebook prompt gives the text for the model, and nxdb notebook check with --answer-file adds the labels to its answer.',
   sources: [
-    { path: 'crates/nxdb/src/notebook.rs', symbols: ['attribute', 'SUPPORT_SHARE', 'exact_spans', 'words', 'strip_labels', 'split_sentences', 'SHOWN', 'to_markdown'] },
+    { path: 'crates/nxdb/src/notebook.rs', symbols: ['attribute', 'SUPPORT_SHARE', 'words', 'strip_labels', 'split_sentences', 'sentences', 'SHOWN', 'to_markdown'] },
+    { path: 'crates/nxdb/src/notebook_spans.rs', symbols: ['spans', 'Passage', 'holds', 'equal', 'canonical'] },
     { path: 'crates/nxdb/src/bin/nxdb.rs', symbols: ['run_notebook'] },
   ],
-  formula: 'support = claim words found in the passage ÷ claim words;  a passage without the exact numbers and quotes is skipped;  give the label of the best passage if its support ≥ 0.6, else none',
+  formula: 'support = claim words found in the passage ÷ claim words;  a passage that lacks a number, date, quote or name with a digit of the sentence is skipped;  give the label of the best passage if its support ≥ 0.6, else none',
   archetype: 'shield',
   nodes: ['Answer sentence', 'Numbers and quotes', 'Share of words', 'Source label'],
   controls: [
@@ -51,18 +55,18 @@ export default {
 
   /**
    * @param {{claim:number, s1:number, s2:number}} p Clean slider values.
-   * @param {string} mode 'words' (no exact part), 'number' (exact part held by S1 only) or 'nowhere'.
+   * @param {string} mode 'words' (no value), 'number' (a value held by S1 only) or 'nowhere'.
    */
   model(p, mode) {
     const hasExact = mode !== 'words';
-    // `if !exact.iter().all(|e| lower.contains(e))` skips a passage that lacks an exact part.
+    // `if !exact.iter().all(|e| text.holds(e))` skips a passage that lacks a value of the sentence.
     const passages = [
       { label: 'S1', found: Math.min(p.s1, p.claim), eligible: mode !== 'nowhere' },
       { label: 'S2', found: Math.min(p.s2, p.claim), eligible: mode === 'words' },
     ];
     let best = null;
     for (const s of passages) {
-      // share: with no claim word it is 1.0 when there is an exact part, else 0.0.
+      // share: with no claim word it is 1.0 when the sentence has a value, else 0.0.
       s.share = p.claim === 0 ? (hasExact ? 1 : 0) : s.found / p.claim;
       // `best.is_none_or(|(_, b)| share > b)`: only a higher share replaces an earlier passage.
       if (s.eligible && (best === null || s.share > best.share)) best = s;
@@ -73,9 +77,9 @@ export default {
     const skipped = passages.filter((s) => !s.eligible).length;
 
     const exactText = {
-      words: 'Numbers, quoted text and text in code marks must be in the passage as written (capital letters do not matter). This sentence has none, so both passages stay in.',
-      number: 'The sentence has a number. Passage S1 holds it as written. Passage S2 does not, so S2 is skipped, even if it shares more words.',
-      nowhere: 'The sentence has a number that neither passage holds as written. Both are skipped. This is how a made-up number is caught, even when the words around it fit.',
+      words: 'The passage must hold each number with its unit, each date, each name with a digit, each quote and each text in code marks, always as a whole. This sentence has none of them, so both passages stay in.',
+      number: 'The sentence has a number. Passage S1 holds the same value. Another spelling is fine, such as 1200 for 1,200. Passage S2 does not hold it, so S2 is skipped, even if it shares more words. A piece of a longer number never counts: 8 bar is not in 1.8 bar.',
+      nowhere: 'The sentence has a number that neither passage holds. A piece of a longer number does not count: 8 bar is not in 1.8 bar. Both passages are skipped. This is how a made-up number is caught, even when the words around it fit.',
     }[mode];
 
     const meter = {
@@ -107,7 +111,7 @@ export default {
           kv: [['Claim words', p.claim]],
         },
         {
-          title: 'Look for numbers and quotes as written',
+          title: 'Look for the same numbers and quotes',
           text: exactText,
           node: 1,
           state: skipped === passages.length ? 'bad' : (skipped > 0 ? 'warn' : 'ok'),
@@ -134,7 +138,7 @@ export default {
         {
           title: 'Give the label, or say it was not found',
           text: cited
-            ? `The sentence gets the label [${best.label}], which names that passage. The label says that the passage holds these words. It does not prove that the sentence is true.`
+            ? `The sentence gets the label [${best.label}], which names that passage. The label says that the passage holds its numbers and quotes and enough of its words. It does not prove that the sentence is true.`
             : 'The sentence stays in the answer without a label. It is marked "not found in your sources", so the reader knows to check it.',
           node: 3,
           state: cited ? 'ok' : 'bad',

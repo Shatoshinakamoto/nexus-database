@@ -47,8 +47,8 @@
 <h2 id="overview">Overview</h2>
 <p>A store's partitions live on one of three tiers: <strong>hot</strong> (the store's own <code>parts/</code> folder; put the store on the
 fastest drive), <strong>warm</strong> (<code>&lt;warm&gt;/&lt;tag&gt;/</code>, a bigger or slower drive, still read by queries) and <strong>archive</strong> (sealed
-<code>.nxar</code> files in <code>&lt;archive&gt;/&lt;tag&gt;/</code>, not read until restored). <code>nxdb store query</code> counts partition uses (<code>compose</code>,
-<code>mcp</code> and <code>serve</code> do not yet); a planner turns the counts into moves; every move is charged to the destination drive's
+<code>.nxar</code> files in <code>&lt;archive&gt;/&lt;tag&gt;/</code>, not read until restored). Partition uses are counted, and a planner turns the counts
+into moves (see <a href="#which-readers-count">Which readers count</a>); every move is charged to the destination drive's
 wear budget. Archives form a hash chain and can be detached to offline media and re-attached after every byte is
 checked. Matches catdb / <code>.dbrt</code> DBA-2 and DBA-4.
 Code: <code>crates/nxdb/src/store_tiers.rs</code> (module <code>nxdb::store::tiers</code>). (The separate <code>nxdb::tiers</code> module and the
@@ -60,6 +60,36 @@ In each <code>&lt;tier folder&gt;/&lt;tag&gt;/</code> lies <code>store-owner.jso
 It says which store the files belong to; <code>init</code> and <code>claim</code> write it. A copy of a store (<code>cp -r</code>) has the same tag and
 reads the same tier folders, but the note names the original, so the copy never changes or deletes anything there.
 A partition moved while a reader has the store open is found again at its new place and its root checked.</p>
+<h3 id="which-readers-count">Which readers count</h3>
+<p>The planner knows only the uses that were counted. A partition that only an uncounted program reads looks unused and can go
+to the archive, where that program cannot read it any more.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Program</th>
+<th>Counts</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>nxdb store query</code></td>
+<td>always, when the store has tiers</td>
+</tr>
+<tr>
+<td><code>nxdb compose</code>, <code>compose-batch</code>, <code>explain</code>, <code>sweep-slices</code>, <code>serve</code>, <code>mcp</code></td>
+<td>when started with <code>--count-uses</code>. Without it they write nothing into the store folder, because some callers run them where they cannot write</td>
+</tr>
+<tr>
+<td><code>store batch</code>, the benchmarks, <code>notebook</code>, other programs that open the store through the library</td>
+<td>no (the library: <code>Store::count_uses</code>)</td>
+</tr>
+</tbody>
+</table></div>
+<p>So start every program that answers questions with <code>--count-uses</code> before you plan with <code>--archive-after</code>. <code>status</code>, <code>plan</code>
+and <code>apply</code> repeat the rule in <code>uses_counted</code>. A program that stays open writes its counts every 64 questions or once a
+minute; one that is killed loses at most the last 63 questions. A question that would have needed an archived partition
+counts as a use of it, so a later <code>apply</code> brings it back after <code>--promote-uses</code> of them; <code>move --to hot --part FILE</code> does it
+at once.</p>
 <h2 id="how-it-is-secure">How it is secure</h2>
 <div class="table-wrap"><table>
 <thead>
@@ -91,6 +121,11 @@ A partition moved while a reader has the store open is found again at its new pl
 <td>NIST SC-5</td>
 </tr>
 <tr>
+<td>Readers write into a store that they should only read</td>
+<td>counting is off for them unless <code>--count-uses</code> is given; it writes one file of numbers, takes the edit lock without waiting, and never holds up or refuses an answer</td>
+<td>NIST AC-6, CWE-400</td>
+</tr>
+<tr>
 <td>Hostile state files</td>
 <td>size caps before parsing, strict JSON, saturating counters</td>
 <td>CWE-400, CWE-190, CWE-20</td>
@@ -120,6 +155,7 @@ A partition moved while a reader has the store open is found again at its new pl
 <h2 id="how-to-use-it">How to use it</h2>
 <div class="code" data-lang="text" data-title="text"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store tiers STORE init --warm /mnt/hdd/nxdb-warm --archive /mnt/hdd/nxdb-archive --warm-after 2000
 nxdb store query STORE "some question"              # counts uses once tiers exist
+nxdb serve STORE --count-uses                       # a server that shall count too
 nxdb store tiers STORE plan                         # dry run
 nxdb store tiers STORE apply --wear-ledger ~/.nxdb/wear.json
 nxdb store tiers STORE detach a000001.nxar --to /media/offline
@@ -181,11 +217,19 @@ blocks for a while: use an encrypted drive when that matters.</p>
 <li>Cloud runs put every tier on one disk, so they show bytes moved and same answers, not the drive speed gain
 (NXDB-PC-17).</li>
 <li>Counting uses in a one-shot CLI query costs about 1 ms (state read + flush).</li>
+<li>Questions of programs that do not count are not known to the planner (<a href="#which-readers-count">Which readers count</a>).</li>
 <li>Sealed archives keep forgotten text until you delete them (see <a href="#forgetting-a-document">Forgetting a document</a>).</li>
+<li><code>nxdb notebook</code> refuses an answer (<code>source_unreadable</code>) when an archived partition is in a topic that holds a part of the
+picked sources, or when a picked document was found nowhere. One in another topic is left out, and the answer says so.
+Bring it back with <code>move --to hot</code>, or pick other sources.</li>
 <li>Split on size cap (DBA-5) is covered by <code>hot_max_bytes</code> (least-used go warm first); splitting one partition is not.</li>
 </ul>
 <h2 id="troubleshooting">Troubleshooting</h2>
 <ul>
+<li><code>the store has no tiers</code>: run the <code>init</code> command in the message first.</li>
+<li><code>N of M moves were refused</code> (exit 1 of <code>apply</code>): see <code>refused</code> in the report; the other moves were made. The next <code>apply</code>
+tries the refused ones again: a partition keeps its count of uses until its move is done.</li>
+<li><code>N problems were found</code> (exit 1 of <code>verify</code>): see <code>errors</code> in the report.</li>
 <li><code>refused: wear budget</code>: the destination drive's daily NXDB share is used; <code>nxdb wear status</code>.</li>
 <li><code>the warm folder does not say which store it belongs to</code>: a program from before 2026-12-22 made the tiers. If no
 copy of this store uses the folder, run <code>nxdb store tiers STORE claim</code> once. Until then queries work, but nothing is
@@ -209,7 +253,7 @@ alone, one that the printed steps never cost another partition) and two in <code
 <p class="page-source">Rendered from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/features/tiers.md"><code>docs/features/tiers.md</code></a> in the repository.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../../reference/features/sweep-slices.html"><span>Previous</span>Partitions as sweep slices (NXDB-46)</a><a class="pager-next" href="../../reference/features/tool-routing.html"><span>Next</span>Tool routing and tool-result cache (NXDB-43)</a></nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#overview">Overview</a></li><li class="toc-l2"><a href="#how-it-works">How it works</a></li><li class="toc-l2"><a href="#how-it-is-secure">How it is secure</a></li><li class="toc-l2"><a href="#how-to-use-it">How to use it</a></li><li class="toc-l2"><a href="#forgetting-a-document">Forgetting a document</a></li><li class="toc-l2"><a href="#dependencies">Dependencies</a></li><li class="toc-l2"><a href="#limitations-and-known-risks">Limitations and known risks</a></li><li class="toc-l2"><a href="#troubleshooting">Troubleshooting</a></li><li class="toc-l2"><a href="#evidence">Evidence</a></li></ul></nav>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#overview">Overview</a></li><li class="toc-l2"><a href="#how-it-works">How it works</a></li><li class="toc-l3"><a href="#which-readers-count">Which readers count</a></li><li class="toc-l2"><a href="#how-it-is-secure">How it is secure</a></li><li class="toc-l2"><a href="#how-to-use-it">How to use it</a></li><li class="toc-l2"><a href="#forgetting-a-document">Forgetting a document</a></li><li class="toc-l2"><a href="#dependencies">Dependencies</a></li><li class="toc-l2"><a href="#limitations-and-known-risks">Limitations and known risks</a></li><li class="toc-l2"><a href="#troubleshooting">Troubleshooting</a></li><li class="toc-l2"><a href="#evidence">Evidence</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">

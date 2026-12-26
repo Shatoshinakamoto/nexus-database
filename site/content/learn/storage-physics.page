@@ -138,20 +138,35 @@ nxdb store tiers notes apply --wear-ledger wear.json
 nxdb store tiers notes status
 ```
 
-`nxdb store query` notes which files each question needed. With `--warm-after 3`, a file that three questions in a row
-did not need is planned for the warm folder; the normal value is 2,000 questions. After three questions `apply` moved
-three of four files, and the bread question from the first tutorial got the same answer as before. `apply` needs a
-[write ledger](wear-budgets.html), or `--dry-run` to only look. A warm file that is used three times again goes back to
-hot with the next `apply`.
+`nxdb store query` notes which files it picked for each question. With `--warm-after 3`, a file that was not picked for
+three questions in a row is planned for the warm folder; the normal value is 2,000 questions. After three questions
+`apply` moved three of four files, and the bread question from the first tutorial got the same answer as before. `apply`
+needs a [write ledger](wear-budgets.html), or `--dry-run` to only look. A warm file that is picked three times again
+goes back to hot with the next `apply`. If a move was refused, `apply` ends with exit code 1, and the next one tries it again.
+
+**Let every program count.** `nxdb store query` always counts. `nxdb compose`, `nxdb explain`, `nxdb serve` and `nxdb mcp`
+count only when you ask for it, because counting writes a small file into the store folder:
+
+```sh
+nxdb compose notes "How long do I bake the bread?" --count-uses
+```
+
+Start each program that answers questions from this store with `--count-uses` before you plan. Otherwise a file that only
+such a program reads looks unused, although it is read every day.
+
+The commands that change a store take the write ledger too. Add `--wear-ledger wear.json` to `nxdb store teach`, `forget`,
+`import` or `compact`, and what they write counts against the same daily budget.
 
 :::warn Archived text is not found
-Files that 20,000 questions did not need are planned for the archive. Questions do not read archives: their text is
-missing from answers until you bring the files back. Set `--archive-after 0` with `init` or `policy` to never archive.
-This brings everything back:
+Files that were not picked for 20,000 questions are planned for the archive. Questions do not read archives: their text
+is missing from answers until you bring the files back. If `nxdb store query` picked such a file, it names the topic under
+`partitions_unreadable`. Set `--archive-after 0` with `init` or `policy` to never archive. This brings everything back:
 
 ```sh
 nxdb store tiers notes move --to hot --all --wear-ledger wear.json
 ```
+
+`nxdb store tiers notes verify` checks the copies in both folders and ends with exit code 1 when one is damaged.
 
 If a file could not be moved, for example because its copy is damaged, the command ends with exit code 1. Do not delete
 an archive before it ends without an error.
@@ -164,8 +179,9 @@ text lies in the archive itself, `forget` refuses and prints the command that br
 
 **Copying or moving a store.** The warm and the archive folder belong to one store. A plain copy of the store folder
 can read them but never changes or deletes anything there. If you moved the store itself to another folder, or if an
-`nxdb` from before 22 December 2026 set up the two folders, say so once. Until then nothing is moved to them, and older
-copies in them stay, also those with a text you have forgotten:
+`nxdb` from before 22 December 2026 set up the two folders, say so once, and do it before you move any files.
+The next `apply` then deletes the older copies in the warm folder. Until then nothing is moved to the two folders, and
+older copies in them stay, also those with a text you have forgotten:
 
 ```sh
 nxdb store tiers notes claim
@@ -193,11 +209,14 @@ not the speed of a slower drive.
 - `nxdb plan` moves nothing. It prints a plan, and its times are predictions.
 - The write figures are for a short burst. A flash drive that is written for minutes can be much slower.
 - Detection knows Linux and Windows. On other systems the class is `unknown`.
-- Age is counted in questions, not in days, and only `nxdb store query` counts. Questions asked with `nxdb compose`, by
-  an agent or through the web server do not. For a store used that way, look at the plan before you apply it.
+- Age is counted in questions, not in days, and only questions that were counted. `nxdb notebook`, `nxdb store batch` and
+  the benchmarks never count. A Rust program of your own counts when it calls `Store::count_uses`. Look at the plan before
+  you apply it.
+- A program that stays open writes its counts after every 64 questions, or with the first question after a minute. If you
+  stop `nxdb serve`, also with Ctrl+C, the questions since the last write are not counted.
 - On Windows, moving files worked and the answers stayed the same. Hot and warm were equally fast there, because the
-  files were still in memory. A test with empty memory is open. Forgetting a text with these folders, and copying or
-  moving such a store, were tried on Linux only for this page.
+  files were still in memory. A test with empty memory is open. Forgetting a text with these folders, copying or
+  moving such a store, and `--count-uses` were tried on Linux only for this page.
 :::
 
 :::code Where this lives in the code

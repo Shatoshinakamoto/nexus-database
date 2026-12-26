@@ -1136,7 +1136,7 @@ decided for master-service.</p>
 <tr>
 <td>NXDB-65</td>
 <td>Replicas and cloud storage: a replica copies the partitions a new catalog names that it lacks, verifies each root, then switches catalogs; an object-storage backend (S3-compatible, Cloudflare R2) reads byte ranges and checks every chunk; local tiers cache hot partitions</td>
-<td><strong>done (2026-12-17):</strong> <code>nxdb::replica::{build_primary_catalog, sync_replica}</code> copies only missing/changed partitions, verifies Merkle root + chunks, and atomically switches <code>catalog.json</code> (<code>replica::tests</code> pass on Windows)</td>
+<td><strong>done (2026-12-17):</strong> <code>nxdb::replica::{build_primary_catalog, sync_replica}</code> copies only missing/changed partitions, verifies Merkle root + chunks, and atomically switches <code>catalog.json</code> (<code>replica::tests</code> pass on Windows). It copies flat folders of partition files; a store folder is refused since 2026-12-26 and is copied with <code>nxdb snapshot</code> (<a href="../features/snapshot-sharing.html">snapshot-sharing</a>)</td>
 <td>Replica answers identical to the primary; a changed remote byte refused; cold-start time measured</td>
 </tr>
 <tr>

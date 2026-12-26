@@ -129,7 +129,8 @@ Sources:
 
 Every sentence came with the mark `[S1]`, and the program removed all four. It then set its own. The handbook says 60
 degrees, so the third sentence has no source. It knows nothing about a pump. Both stay in the answer, so you can see what
-the model claimed. For programs there is also a list called `sentences`, with `cite` and `passage_id` for each one.
+the model claimed. For programs there is also a list called `sentences`, with `cite` and `passage_id` for each one. If a
+model answers with a list or a table, each item and each row is checked for itself.
 ::::
 
 ::::step Open the passage
@@ -153,24 +154,30 @@ nxdb notebook passage notes 5
 ::::
 
 ::::step See what the check cannot see
-Now a mistake without digits. The handbook says every three months. Save this second answer:
+Now two other mistakes. The handbook says four bolts, and it is code E18 that stands for water that does not drain. Save
+this second answer:
 
 ```text title="answer2.txt"
-Clean the filter every six months. [S1]
+Take out the six transport bolts. [S1]
+Code E17 means that the water does not drain. [S1]
 ```
 
 ```sh
-nxdb notebook check notes "How often should I clean the filter?" --doc washing-machine.md --answer-file answer2.txt
+nxdb notebook check notes "What should I know about this machine?" --doc washing-machine.md --answer-file answer2.txt
 ```
 
-```text title="answer, only the first line of markdown"
-Clean the filter every six months. [S1]
+```text title="answer, only the first two lines of markdown"
+Take out the six transport bolts. [S1]
+Code E17 means that the water does not drain. [S1]
 ```
 
-It gets a source although it is wrong. The check compares words. It looks for numbers written in digits. Of the other
-words it leaves out small ones like "the" and those of your question, and at least 60 % of the rest must be in the
-passage. Here "every" and "months" are there, "six" is not, and two out of three are enough. So a source tells you where
-to look. It does not say that the sentence is true. Open the passage when it matters.
+Both get a source although they are wrong. The check looks at two things. First, each *value* of the sentence must stand
+in the passage as the same value: a number in digits with its unit, a date or a time of day, a name with a digit in it
+such as E17, a quotation, or a word in code marks like `this`. So "6 transport bolts" gets no source, but "six" is an
+ordinary word here. Second, of the other words it leaves out small ones like "the" and those of your question, and at
+least 60 % of the rest must be in the passage. In the second sentence E17 and all the words are there. They only belong
+to different sentences of the handbook, and the check does not notice that. So a source tells you where to look. It does
+not say that the sentence is true. Open the passage when it matters.
 ::::
 
 ::::step Ask something the document does not know
@@ -184,7 +191,8 @@ question, so there is nothing to give to a model.
 
 :::honest What this tutorial leaves out
 - No model took part here, and none in the recorded studies.
-- The check knows words, not truth. A source is no proof that a number or a "not" is right.
+- The check compares values and words, not meaning. A source is no proof that a "not" or an "at least" is right, or that
+  a number belongs to the thing the sentence names.
 - A true sentence in very different words is marked as not found.
 - The search for passages also finds other forms of an English word: a question about "filters" finds "filter". The check
   of an answer does not do that. It wants the word in the form that the passage has.

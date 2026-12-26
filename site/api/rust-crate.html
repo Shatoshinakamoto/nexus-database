@@ -43,7 +43,7 @@
 <div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">The functions shown with their parameters were compiled and run on Linux with Rust 1.97. The library's own tests run on Linux with every change.</span></p><p class="meta-links"><a class="pill" href="../reference/features/partitions.html">Full document: Partition files, signatures and GGUF split/join</a><a class="pill" href="../reference/features/composer.html">Full document: Focal context composer</a><a class="pill" href="../reference/features/store-edits.html">Full document: Store edits: teach and forget one document</a></p></div>
 
 <p>NEXUS Database is a library with a command on top. In Rust such a library is called a <em>crate</em>. This one is named <code>nxdb</code>,
-like the command. This page says how to add it, what is in it, and what can still change.</p>
+like the command.</p>
 <aside class="callout plain"><p class="callout-title">A kitchen instead of a menu</p><div class="callout-body">
 <p>The command is a menu: you order a finished dish. The library is the kitchen behind it. You can cook every dish of the
 menu, and a few that are not on it. You also have to know which drawer to open. Most programs need only a handful of
@@ -122,14 +122,13 @@ Store::<span class="hljs-title function_ invoke__">query</span>(&amp;<span class
 <p><code>max_sketch</code> is the largest number of files the sketches may name before the router goes by topic instead, and <code>k</code> is how
 many topics it then looks at. <code>compose</code> uses 64 and 20. With <code>read_topics</code> the files of those topics are read too. When
 no document holds all your words in this order, <code>query</code> also looks for the rarest group of neighbouring words among
-them, but only in files that it has not read yet. For a whole question in plain words, leave <code>read_topics</code> at <code>false</code>, or
-better take <code>compose</code>.</p>
+them. For a whole question in plain words, better take <code>compose</code>.</p>
 <p>This function gives back no <code>Result</code>, so look yourself. If <code>router_error</code> is set, the list of words is damaged and the
 empty answer means nothing. <code>partitions_unreadable</code> names files that were damaged or missing.</p>
 <h3 id="build-a-store">Build a store</h3>
 <div class="code" data-lang="rust" data-title="nxdb::store"><div class="code-title">nxdb::store</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-comment">// A JSONL file with one document per line, and a folder that must not exist yet.</span>
 <span class="hljs-title function_ invoke__">build</span>(corpus: &amp;Path, out: &amp;Path, sketch_bits: <span class="hljs-type">u32</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;BuildReport, <span class="hljs-type">String</span>&gt;</code></pre></div>
-<p>For <code>sketch_bits</code> take <code>nxdb::router::DEFAULT_SKETCH_BITS</code>, which is 4. The
+<p>At least two topics are needed. For <code>sketch_bits</code> take <code>nxdb::router::DEFAULT_SKETCH_BITS</code>, which is 4. The
 <a href="../tutorials/quickstart-store.html">first tutorial</a> shows the lines of the input file.</p>
 <h3 id="teach-and-forget">Teach and forget</h3>
 <div class="code" data-lang="rust" data-title="nxdb::store"><div class="code-title">nxdb::store</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">EditStore::<span class="hljs-title function_ invoke__">open</span>(dir: &amp;Path) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;EditStore, <span class="hljs-type">String</span>&gt;
@@ -139,8 +138,10 @@ EditStore::<span class="hljs-title function_ invoke__">teach_with_source</span>(
     <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;EditReport, <span class="hljs-type">String</span>&gt;
 
 EditStore::<span class="hljs-title function_ invoke__">forget</span>(&amp;<span class="hljs-keyword">mut</span> <span class="hljs-keyword">self</span>, id: <span class="hljs-type">u64</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;EditReport, <span class="hljs-type">String</span>&gt;</code></pre></div>
-<p>An <code>EditStore</code> reads less than a <code>Store</code> when it opens, but it cannot answer questions. A <code>Store</code> that was open before
-the edit must be opened again. Until then the texts of the changed file are missing from its answers.</p>
+<p>An <code>EditStore</code> reads less than a <code>Store</code> when it opens, but it cannot answer questions. When something else changed the
+store, call <code>Store::refresh</code> before you ask an open <code>Store</code>, or texts of the changed file are missing from the answers.
+It looks at three files and opens the store again only when one changed. After an error, do not answer: the <code>Store</code>
+still holds the old state, forgotten texts included.</p>
 <h3 id="check-one-file">Check one file</h3>
 <div class="code" data-lang="rust" data-title="nxdb::partition"><div class="code-title">nxdb::partition</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">PartitionReader::<span class="hljs-title function_ invoke__">open</span>(path: &amp;Path) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;PartitionReader, PartitionError&gt;
 
@@ -458,8 +459,8 @@ blocks.</p>
 <td>How fast a model can run at best on given hardware</td>
 </tr>
 <tr>
-<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/safetensors.rs" rel="noopener noreferrer" class="src-link">safetensors</a>*</td>
-<td>Read <code>.safetensors</code> files and put them into a sealed file</td>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/safetensors.rs" rel="noopener noreferrer" class="src-link">safetensors</a></td>
+<td>Put <code>.safetensors</code> files into a sealed file and take them out again</td>
 </tr>
 <tr>
 <td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/lookup.rs" rel="noopener noreferrer" class="src-link">lookup</a>*</td>
@@ -737,7 +738,7 @@ library has such blocks in seven files:</p>
 <p>The libraries for signing, encryption and compression bring their own <code>unsafe</code> blocks and C code.</p>
 <aside class="callout honest"><p class="callout-title">What to know before you build on it</p><div class="callout-body">
 <ul>
-<li>The library is young: this is its first version, and nothing about its functions is promised yet.</li>
+<li>The library is young: this is its first version, and nothing about its functions is promised.</li>
 <li>Our automatic tests run on Linux. The programs for Windows and macOS are built from the same code.</li>
 <li>It trusts your program. Which folder is opened, and who may teach or forget, is for you to decide. The library does not
 ask.</li>

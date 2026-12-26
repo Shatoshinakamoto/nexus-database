@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>nxdb roles (NXDB-54) · NEXUS Database</title>
-<meta name="description" content="nxdb roles (NXDB-54) Specialist roles from an agent roster. Runs as the normal user. Output: JSON on stdout; errors one line on stderr, exit 1 (runtime) or 2 (usage). Copy nxdb rol…">
+<meta name="description" content="nxdb roles (NXDB-54) Specialist roles from an agent roster. Runs as the normal user. Output: JSON on stdout; errors one line on stderr, exit 1 (runtime) or 2 (usage). import ends w…">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="nxdb roles (NXDB-54)">
-<meta property="og:description" content="nxdb roles (NXDB-54) Specialist roles from an agent roster. Runs as the normal user. Output: JSON on stdout; errors one line on stderr, exit 1 (runtime) or 2 (usage). Copy nxdb rol…">
+<meta property="og:description" content="nxdb roles (NXDB-54) Specialist roles from an agent roster. Runs as the normal user. Output: JSON on stdout; errors one line on stderr, exit 1 (runtime) or 2 (usage). import ends w…">
 <meta property="og:type" content="website">
 <link rel="icon" href="../../favicon.png" type="image/png">
 <link rel="icon" href="../../favicon.ico" sizes="any">
@@ -45,7 +45,10 @@
 <article class="content prose">
 <h1 id="nxdb-roles-nxdb-54"><code>nxdb roles</code> (NXDB-54)</h1>
 <p>Specialist roles from an agent roster. Runs as the normal user. Output: JSON on stdout; errors one line on stderr,
-exit 1 (runtime) or 2 (usage).</p>
+exit 1 (runtime) or 2 (usage). <code>import</code> ends with exit 1 also when only a part was done, after its report is printed: the store
+refused a role (<code>teach_skipped</code>), a file could not be used (<code>errors</code>), or a role is longer than the store keeps (<code>cut</code>). Roles that
+were taught stay. When another program edits the store for more than 5 seconds, the remaining roles are listed as
+<code>store_busy</code>: run the import again.</p>
 <div class="code" data-lang="text" data-title="text"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb roles import &lt;roster-dir&gt; &lt;store-dir&gt; [--upstream LABEL] [--out NEW-roster.json]
 nxdb roles pick   &lt;store-dir&gt; &lt;task | -&gt; [--mode search|tree] [--k 1..50]
 nxdb roles eval   &lt;store-dir&gt; &lt;tasks.jsonl&gt; [--mode search|tree] [--k 1..50]</code></pre></div>
@@ -85,7 +88,8 @@ nxdb roles eval   &lt;store-dir&gt; &lt;tasks.jsonl&gt; [--mode search|tree] [--
 </tr>
 </tbody>
 </table></div>
-<p><code>import</code> builds a new store when <code>&lt;store-dir&gt;</code> does not exist, else teaches the roles into it (wear-charged edits).
+<p><code>import</code> builds a new store when <code>&lt;store-dir&gt;</code> does not exist, else teaches the roles into it. A new store needs at least
+two roles, because a store with one topic cannot route. <code>import</code> does not charge a wear ledger.
 Roster files are untrusted: read with caps, symlinks skipped, never executed; requested tools are reported in
 <code>tools_requested_by</code>, never granted. <code>eval</code> reads JSONL rows <code>{&quot;task&quot;: ..., &quot;division&quot;: ...}</code> (64 MiB cap) and
 prints accuracy, in-suggestion rate, per-division counts and misses.</p>

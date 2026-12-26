@@ -215,7 +215,8 @@ With only 40 problems, the gap between tuned and merged could be chance. The stu
 does not beat its best source.
 
 :::secure How it is kept safe
-- Sources that are too far apart are refused. A source with nothing to compare counts as too far apart.
+- Sources that are too far apart are refused. A source with nothing to compare is refused too, and the message says that
+  it could not be compared.
 - If the program cannot read how much disk is free, it refuses to build, unless you set `--min-free-bytes 0`.
 - Changing one byte inside a source layer made the export stop with
   `integrity check failed: segment chunk 0 does not match its hash`, and no file was written.
@@ -230,8 +231,9 @@ does not beat its best source.
 - **Nothing here trains or runs a model.** A grown model is a stack of repeated layers and needs training elsewhere
   before it is useful.
 - Compressed (quantised) models mostly cannot be merged: a compressed table must be the same, byte for byte, in every
-  source. The closeness check also reads uncompressed tables only, so compressed models usually count as too far
-  apart. Growing from one compressed model works.
+  source. The closeness check also reads uncompressed tables only, so for two compressed models the program usually
+  answers that it `cannot tell whether source 1 is related to source 0`, and refuses. Merge the uncompressed files (F16
+  or BF16) of the same models, and compress the result with another program. Growing from one compressed model works.
 - A folder that shares parts with its sources, as every grown one does, cannot be a source itself. Export it and import
   the file first. `nxdb model verify` does not work on it either, because it takes no sources; use `nxdb lineage export`.
   A merge that shares nothing, like `rebuilt` above, stands on its own: both work with it.

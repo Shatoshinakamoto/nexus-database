@@ -30,7 +30,7 @@ program what they say about a question. Nothing is sent anywhere.
 | Switching such a rule on or off | library code, no command | `set`, or `set_for` for 1 minute to 30 days |
 | Word lists per topic | kept in the file you name, with a change log next to it | `nxdb topic-guard define`, `toggle`, `eval`, `list` |
 | Scores from a guard model | read from a file that another program wrote | `nxdb guards eval ... --verdict FILE` |
-| Showing the rules to an AI assistant | list only, it cannot check a question | `nxdb mcp --guards FILE` |
+| Showing the rules to an AI assistant | list only, it cannot check a question | `nxdb mcp --guards FILE`, tool `nxdb_guards_list` |
 
 Save this rule. It sends questions about doses to another helper:
 
@@ -83,7 +83,7 @@ The answer has one entry for each rule that is on. This is the one that matched:
  "why": "lexical term matched"}
 ```
 
-4. **A missing score counts as a match.** The two scores above are made up. Nothing in `nxdb` works them out. Leave
+4. **A missing score counts as a match.** The two scores above are made up. No `nxdb` command works them out. Leave
    them away and both built-in rules answer `block`, with
    `nexus-content-safety/child-safety score missing (fail closed)` and the same for the other. So until another
    program supplies both scores, every question comes back with a block. A rule of your own does this only when you
@@ -116,14 +116,23 @@ nxdb serve-audit verify topics.json.audit.jsonl
 ```
 
 ```json title="answer of the second command"
-{"lines": 2, "legacy": 0, "head": "cf88415e...", "broken_at": null, "reason": null}
+{"lines": 2, "legacy": 0, "head": "cf88415e...", "broken_at": null, "reason": null, "head_found": null}
 ```
 
 Two changes, two lines in the log, and no break. A line holds the time, the topic, whether it is on, and how many
 phrases the topic had before and after, each list with its hash. The phrases themselves are not in it. It also holds the
-hash of the line before it. `head` is the hash of the last line, and yours will differ.
-A change to an earlier line shows up as a break. A change to the last line, or lines cut off at the end, does not,
-so write `head` down somewhere else if that matters to you.
+hash of the line before it. `head` is the hash of the last line, and yours will differ. `head_found` stays `null` until
+you hand in an earlier hash, as below.
+
+A change to an earlier line shows up as a break. A change to the last line, or lines cut off at the end, does not. So
+write `head` down in another place, and later ask whether the log still holds it. Put the long value you noted here:
+
+```sh
+nxdb serve-audit verify topics.json.audit.jsonl --head PUT-THE-NOTED-HEAD-HERE
+```
+
+`"head_found": true` means that the line is still there, also when new lines came after it. If it is gone, the answer is
+`false` and the command ends with exit code 1.
 
 `define` replaces the phrases of a topic with the new list. One topic is different: `child-safety` is locked. It cannot be
 switched off, its list cannot be empty, and `define` only adds phrases to it. An attempt to switch it off ends with

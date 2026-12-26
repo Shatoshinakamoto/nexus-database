@@ -59,7 +59,8 @@ nobody goes round in circles.</p>
 separate program <code>nexus-runtime</code> writes such files, and so can a script of your own.</p>
 <div class="code" data-lang="json" data-title="one decision (one line in the file)"><div class="code-title">one decision (one line in the file)</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;mail-1&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;answer&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;result&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;choice&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;probs&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-number">0.95</span><span class="hljs-punctuation">,</span><span class="hljs-number">0.05</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;logprobs&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-number">-0.0513</span><span class="hljs-punctuation">,</span><span class="hljs-number">-2.9957</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;chosen&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;total_ms&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span></code></pre></div>
 <p><code>probs</code> are the chances and must add up to 1. <code>logprobs</code> are their natural logarithms. <code>answer</code> is the right option, if
-you know it. <code>kind</code> is <code>choice</code>, <code>score</code> or <code>yes_no</code>.</p>
+you know it. <code>kind</code> is <code>choice</code>, <code>score</code> or <code>yes_no</code>. A line whose numbers cannot be true, such as a chance of 5, is
+never used and counted under <code>invalid_records</code>.</p>
 <h2 id="try-it">Try it</h2>
 <p>This makes twenty practice decisions. The model says 95 % each time and is wrong in every fourth one. The lines are
 written for the Bash shell; the Windows command prompt does not know them.</p>
@@ -123,8 +124,9 @@ one.</p>
 <aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
 <li>For a model or kind without a stored temperature, <code>nxdb escalate decide</code> writes <code>error</code> in place of a step for that
-decision. The command itself still ends normally, so let your program look for <code>error</code>. <code>--raw</code> uses the model's own
-number, and only when you ask for it.</li>
+decision. It does the same when the numbers of a decision cannot be true (CWE-20). The other decisions still get their
+step, and the command ends with exit code 1, also when a line could not be read at all.</li>
+<li><code>--raw</code> uses the model's own number, and only when you ask for it.</li>
 <li>With <code>--attempt 1</code> the answer is never <code>escalate</code>, so a request cannot go round in circles (CWE-835). The program does
 not remember requests: your own program must give <code>--attempt 1</code> for the second answer.</li>
 <li><code>temps.json</code> is written to a new file first and then renamed (CWE-367). On Linux only you can read it. Temperatures

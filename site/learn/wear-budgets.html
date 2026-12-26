@@ -122,12 +122,18 @@ was started, for comparison.</p>
 <a href="../tutorials/quickstart-store.html">first tutorial</a>:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build corpus.jsonl counted --wear-ledger wear.json
 nxdb wear status wear.json .</code></pre></div>
-<p>Afterwards the status shows <code>&quot;operator&quot;: 172223</code> under <code>used_today</code>: the bytes of the new store. Step by step:</p>
+<p>Afterwards the status shows <code>&quot;operator&quot;: 172223</code> under <code>used_today</code>: the bytes of the new store. Later changes to the
+store take the same ledger. <code>filter.txt</code> holds one sentence, <code>Clean the filter once a month.</code>:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store teach counted --leaf home/kitchen/coffee --file filter.txt --wear-ledger wear.json</code></pre></div>
+<p>That one sentence added about 30 kB, because the file of its topic is written again as a whole, with its search data
+and its hashes, and the logs of the store are written too. Teaching the same sentence once more adds nothing.</p>
+<p>What happens in each of these jobs:</p>
 <ol>
 <li>Before the job writes, the program looks up the drive and notes the planned bytes.</li>
 <li>The job runs.</li>
 <li>The plan is replaced by the bytes that were really written. If the job breaks off, the planned bytes stay noted, so
-the ledger counts too much rather than too little.</li>
+the ledger counts too much rather than too little. This is also so for a mistake: <code>forget</code> with a number that does
+not exist noted about 2 MB here.</li>
 </ol>
 <p>The day starts at midnight UTC. The ledger keeps the last 31 days.</p>
 <h2 id="when-the-budget-is-used-up">When the budget is used up</h2>
@@ -160,9 +166,10 @@ no budget it could keep to. The difference between warning and refusing is meant
 </tr>
 </tbody>
 </table></div>
-<p>If a move you asked for with <code>nxdb store tiers notes move</code> is refused, the command ends with exit code 1. So a script
-that goes on to delete something can stop. <code>apply</code> moves by the store's own rules. It ends with 0 and tries again the
-next time you run it. In the ledger, these moves are counted under <code>background</code>, jobs you start by hand under <code>operator</code>.</p>
+<p>If even one move is refused, the command ends with exit code 1, and the other moves are done all the same. So a script
+that goes on to delete something can stop. This is so for <code>move</code>, where you name the files, and for <code>apply</code>, which moves
+by the store's own rules and tries the refused moves again the next time you run it. In the ledger, these moves are
+counted under <code>background</code>, jobs you start by hand under <code>operator</code>.</p>
 <h2 id="which-commands-take-the-ledger">Which commands take the ledger</h2>
 <div class="table-wrap"><table>
 <thead>
@@ -175,6 +182,10 @@ next time you run it. In the ledger, these moves are counted under <code>backgro
 <tr>
 <td><code>nxdb pack</code>, <code>nxdb store build</code>, <code>nxdb store slice</code></td>
 <td><code>--wear-ledger</code>, and <code>--enforce-wear</code> if you want</td>
+</tr>
+<tr>
+<td><code>nxdb store</code> with <code>teach</code>, <code>forget</code>, <code>import</code>, <code>research-remember</code> or <code>compact</code></td>
+<td>the same</td>
 </tr>
 <tr>
 <td><code>nxdb gguf import</code>, <code>nxdb gguf export</code>, <code>nxdb model import</code>, <code>nxdb model export</code></td>
@@ -190,7 +201,7 @@ next time you run it. In the ledger, these moves are counted under <code>backgro
 </tr>
 <tr>
 <td><code>nxdb store tiers</code> with <code>apply</code> or <code>move</code></td>
-<td><code>--wear-ledger</code> is required, unless you use <code>--dry-run</code></td>
+<td><code>--wear-ledger</code> is required, unless you use <code>--dry-run</code>. <code>--enforce-wear</code> is not needed and not accepted: these moves always keep to the budget</td>
 </tr>
 <tr>
 <td><code>nxdb store tiers</code> with <code>attach</code></td>
@@ -212,13 +223,14 @@ its name, so a crash never leaves half a ledger (CWE-362).</li>
 <aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
 <ul>
 <li>It counts only jobs that got <code>--wear-ledger</code>. Other programs, and <code>nxdb</code> jobs without it, are not in the ledger.</li>
-<li>What <code>nxdb store teach</code>, <code>forget</code>, <code>import</code>, <code>research-remember</code> and <code>compact</code> write is not counted. The help text names
-the ledger for them too, but with it they stop without a change. For now, use it with the commands in the table above.</li>
+<li>Commands that are not in the table above take no ledger. So it does not count what <code>nxdb serve</code> or an assistant through
+<code>nxdb mcp</code> teaches the store, nor what <code>nxdb snapshot create</code> or <code>nxdb roles import</code> write.</li>
 <li>It is a limit you set for yourself, not protection against someone else. Whoever can edit the ledger can change it.</li>
 <li>It counts the bytes that <code>nxdb</code> hands to the computer. The file system and the drive write some more by themselves, so
 the real wear is higher. The small share leaves room for that.</li>
 <li>The ratings are guesses until you enter those of your drive.</li>
-<li>On Windows the status does not show what other programs wrote.</li>
+<li>On Windows the status does not show what other programs wrote. The ledger with <code>teach</code>, <code>forget</code>, <code>import</code>,
+<code>research-remember</code> and <code>compact</code> was not tried there.</li>
 <li>Do not share one ledger between two computers. The lock works on one computer only.</li>
 </ul>
 </div></aside>

@@ -105,17 +105,27 @@ first passage holds the run exactly. The topic model leans to its first topic mo
 <code>seq</code>, <code>prev</code> = previous <code>hash</code>, <code>hash</code> recomputed). At most 4,000,000 entries are folded.</li>
 <li>The fold stops at the first line that does not verify: <code>chain_ok</code> false, <code>first_bad_line</code> set, and nothing after
 it is counted (fail closed).</li>
-<li>An entry whose edit did not commit (the next entry repeats its generation and neither is a compaction) is skipped
-and counted in <code>uncommitted</code>.</li>
+<li>An entry whose edit did not commit (a later entry uses its generation again, or the store never reached it) is skipped
+and counted in <code>uncommitted</code>.
+After a crash in the middle of an import these can be many in a row; all are found.</li>
 <li>Each committed entry is counted before or after <code>--at</code> by its <code>unix_ms</code>. Teaches and forgets up to <code>--at</code> are
 folded into a map of live document ids to topics; a forget of an id never taught through the log is a built
 document (<code>built_forgotten</code>).</li>
 <li><code>learned_live</code> is that map counted per topic.</li>
+<li>The store itself knows how many edits it has had (<code>store_generation</code>), which root the last one gave its partition, and
+which root the last compaction gave the router. Edits and compactions that no entry names are counted in
+<code>missing_edits</code>: lines were cut off the end, the log was deleted, or the edits are older than the log. Then the counts
+above are too low, and the exit code is 1. When the state of the store cannot be read, nothing can be compared:
+<code>missing_edits</code> is null, and the exit code is 1 as well.</li>
+<li><code>edits_before_log</code> counts the edits before the first entry. A store that was pulled from a snapshot starts without a log.
+The snapshot says how many edits the store had had when it was made (attribute <code>edits_generation</code> of <code>snapshot.nxdbp</code>),
+and only those are not missing. Another file of that name excuses nothing.</li>
 </ol>
 <p>Output (the 2,000-page learned store of NXDB-38j, asked about a moment before its first edit):</p>
 <div class="code" data-lang="json" data-title="json"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;at_unix_ms&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1797120000000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;log_started_unix_ms&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1797132427648</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;chain_ok&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;first_bad_line&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span>
  <span class="hljs-attr">&quot;taught_until&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;forgotten_until&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;compactions_until&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;learned_live&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;built_forgotten&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span>
- <span class="hljs-attr">&quot;taught_since&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;forgotten_since&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;compactions_since&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;uncommitted&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">}</span></code></pre></div>
+ <span class="hljs-attr">&quot;taught_since&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;forgotten_since&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;compactions_since&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;uncommitted&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;store_generation&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2000</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;edits_before_log&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;missing_edits&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">}</span></code></pre></div>
 <p><code>--at</code> takes <code>YYYY-MM-DDTHH:MM:SSZ</code>, <code>YYYY-MM-DDTHH:MM:SS.mmmZ</code> (UTC, years 1970..9999) or a whole number of
 milliseconds since 1970 (at most 16 digits). Without <code>--at</code> the moment is now.</p>
 <h2 id="3-how-it-is-secure">3. How it is secure</h2>
@@ -145,8 +155,8 @@ milliseconds since 1970 (at most 16 digits). Without <code>--at</code> the momen
 </tr>
 <tr>
 <td>A changed or truncated audit log is believed</td>
-<td>History verifies the hash chain line by line and stops at the first bad line (<code>chain_ok</code> false, exit 1)</td>
-<td>NIST AU-9, AU-10, CWE-345</td>
+<td>History verifies the hash chain line by line and stops at the first bad line (<code>chain_ok</code> false, exit 1); a cut end or a deleted log shows against the store's own count of edits (<code>missing_edits</code>, exit 1)</td>
+<td>NIST AU-9, AU-10, CWE-345, CWE-778</td>
 </tr>
 <tr>
 <td>A huge log exhausts memory or time</td>
@@ -176,7 +186,8 @@ nxdb store <span class="hljs-built_in">history</span> /data/my-store --at 2026-1
 nxdb store <span class="hljs-built_in">history</span> /data/my-store --at 1797105600000
 nxdb store <span class="hljs-built_in">history</span> /data/my-store            <span class="hljs-comment"># now</span></code></pre></div>
 <p>Explain takes every <code>compose</code> flag except <code>--render</code> and <code>--chat</code> (they are refused, exit 2). History's exit code
-is 1 when the chain breaks (the JSON is still printed), 2 on a usage error.</p>
+is 1 when the chain breaks or edits have no entry (the JSON is still printed), or when the folder holds no store; 2 on a
+usage error.</p>
 <h2 id="5-dependencies">5. Dependencies</h2>
 <p>No new dependency. <code>serde</code> / <code>serde_json</code> and <code>sha2</code> as already pinned in <code>crates/nxdb/Cargo.toml</code> (OSV check
 2026-12-12, clean).</p>
@@ -187,6 +198,10 @@ or answer a past question (the store does not keep old versions, and the log onl
 <code>knowledge_at</code> has the same limit.</li>
 <li>Edits made before the log existed (stores edited before NXDB-35b) and documents from <code>store build</code> are not in the
 log: <code>learned_live</code> counts only documents taught through it.</li>
+<li><code>missing_edits</code> compares the log with the store in the same folder. Someone who can replace both can hide an edit: keep
+copies of the log elsewhere when that matters (NIST AU-9 (2)). Of the compactions only the last one is compared.</li>
+<li>A snapshot from before 2026-12-26 does not say how many edits the store had had. In a store pulled from one, edits made
+before the first entry are not reported as missing.</li>
 <li>The log's times are the editing machine's clock (<code>unix_ms</code>); a clock set wrong puts entries on the wrong side of
 <code>--at</code>.</li>
 <li>Explain explains one run of the composer with the given flags; different flags (budget, reads, span reads) can
@@ -230,6 +245,11 @@ questions improve.</li>
 <td><code>chain_ok: false</code> (exit 1)</td>
 <td>A log line was changed, removed or cut</td>
 <td>Run <code>nxdb store log</code> for the bad line; restore the log from a backup. Counts after the bad line are not shown</td>
+</tr>
+<tr>
+<td><code>N edit(s) of this store have no entry in edits-log.jsonl</code> (exit 1)</td>
+<td>The end of the log was cut off, the log was deleted, or the store was edited before the log existed (NXDB-35b)</td>
+<td>Compare with a backup of the log. For edits older than the log nothing is wrong, but the message stays, because the two look the same</td>
 </tr>
 <tr>
 <td>All counts are 0</td>

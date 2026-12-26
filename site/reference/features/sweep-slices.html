@@ -77,7 +77,8 @@ runtime side (<code>sweep_exec</code>) calling this and real answers are PC chec
 operator's trusted keys; an unsigned receipt is refused when keys are given.</p>
 <h2 id="runtime-hook-2026-12-19">Runtime hook (2026-12-19)</h2>
 <p><code>nxdb sweep-slices STORE QUESTION|-</code> prints <code>{&quot;slices&quot;:[{&quot;id&quot;:&quot;partition#docid&quot;,&quot;text&quot;:...}],&quot;partitions_read&quot;,&quot;truncated&quot;,&quot;unreadable&quot;}</code> in
-<code>order(.., OrderMode::Sketch)</code> order (read-only, chunk-verified, <code>--max-docs</code> default 2000 / cap 100,000, <code>--max-bytes</code> default 8 MiB / cap 64 MiB).
+<code>order(.., OrderMode::Sketch)</code> order (read-only, chunk-verified, <code>--max-docs</code> default 2000 / cap 100,000, <code>--max-bytes</code> default 8 MiB / cap 64 MiB; <code>--count-uses</code> counts
+the partitions read for the <a href="tiers.html">tiers</a> of the store, off by default).
 nexus-engine's sweep route calls it through its jailed helper launcher (<code>source: {&quot;nxdb&quot;: {&quot;store&quot;: name}}</code>). Slice texts are untrusted data for the caller.</p>
 
 </article>

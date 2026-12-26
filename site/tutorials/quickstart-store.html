@@ -55,7 +55,8 @@ that you edit by hand: you change it with <code>nxdb store teach</code> and <cod
 <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">3</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;garden&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;tomatoes&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/garden/tomatoes/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Plant tomatoes after the last frost. Water the soil and not the leaves. Pick the side shoots once a week.&quot;</span><span class="hljs-punctuation">}</span>
 <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;work&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;server&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;backup&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;work/server/backup/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
 <p><code>l1</code>, <code>l2</code> and <code>l3</code> are the topic, from wide to narrow. <code>shard</code> says which file the document goes to: the topic, a
-slash and a short name. Documents with the same <code>shard</code> share a file.</p>
+slash and a short name. Documents with the same <code>shard</code> share a file. Your own notes need at least two topics; with one,
+the next step stops and says so.</p>
 </div></section>
 <section class="step" id="step-2" data-step="2"><h3 class="step-title"><span class="step-num">2</span>Build the store<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build corpus.jsonl notes</code></pre></div>
@@ -78,8 +79,8 @@ list of hashes; with thousands of notes this hardly counts.</p>
 [1] nxdb:home/kitchen/bread/s0#1
 Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.</code></pre></div>
 <p><code>--budget 200</code> allows about 200 tokens, which is about 800 characters. Sentences that share no word with the question
-can be left out, and three dots stand between the parts that were kept. <code>nxdb</code> writes no answer of its own: you give
-this text to a model, or read it yourself.</p>
+can be left out, and three dots stand at each place where something was left out. <code>nxdb</code> writes no answer of its own:
+you give this text to a model, or read it yourself.</p>
 <p>Leave <code>--render</code> away and you get JSON with more detail, for example that one partition was read, and its hash.</p>
 </div></section>
 <section class="step" id="step-4" data-step="4"><h3 class="step-title"><span class="step-num">4</span>Teach it something new<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
@@ -92,14 +93,16 @@ it sees one. Now ask again:</p>
 The old oven needs 45 minutes for the bread.
 
 [2] nxdb:home/kitchen/bread/s0#1
-Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast.</code></pre></div>
+Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ...</code></pre></div>
 <p>The new note comes first. This time the program also lists the other notes, one sentence each, because there was room
 in the budget. A small store shows more than you need; lower <code>--budget</code> or set <code>--chunks 2</code> to get less.</p>
 </div></section>
 <section class="step" id="step-5" data-step="5"><h3 class="step-title"><span class="step-num">5</span>Look at the history<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store <span class="hljs-built_in">log</span> notes --last 3</code></pre></div>
 <p>The answer lists what was taught or forgotten, when, and in which file. Each entry holds the hash of the entry before
-it, so a changed line inside the list shows up: <code>&quot;chain_ok&quot;</code> becomes <code>false</code>.</p>
+it, so a changed line inside the list shows up: <code>&quot;chain_ok&quot;</code> becomes <code>false</code>. The store also counts its edits itself. If
+lines were cut off the end, or the whole list was deleted, <code>&quot;missing_edits&quot;</code> is higher than 0. In both cases the
+command ends with an error.</p>
 </div></section>
 <section class="step" id="step-6" data-step="6"><h3 class="step-title"><span class="step-num">6</span>Check a file<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify notes/parts/p000001.nxdbp</code></pre></div>

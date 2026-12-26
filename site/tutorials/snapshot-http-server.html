@@ -67,9 +67,10 @@ just as random.</p>
 </div></section>
 <section class="step" id="step-2" data-step="2"><h3 class="step-title"><span class="step-num">2</span>Start the server<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">NXDB_SERVE_TOKEN=<span class="hljs-string">&quot;<span class="hljs-subst">$(cat token.txt)</span>&quot;</span> nxdb serve notes</code></pre></div>
-<p>It prints nothing and waits. The token reaches it through the <em>environment</em>, a list of values that a program gets at the
-start, so it does not show in the list of running programs. The server listens at <code>127.0.0.1:8787</code>. The number
-<code>127.0.0.1</code> always means &quot;this computer&quot;, so nobody else can reach it.</p>
+<p>It prints nothing and waits. If it ends at once with <code>is not a store</code>, you are in another folder. The token reaches the
+server through the <em>environment</em>, a list of values that a program gets at the start, so it does not show in the list of
+running programs. The server listens at <code>127.0.0.1:8787</code>. The number <code>127.0.0.1</code> always means &quot;this computer&quot;, so nobody
+else can reach it.</p>
 <p>Open a second window in the same folder and ask if it is there:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl http://127.0.0.1:8787/health</code></pre></div>
 <div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;format&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;nxdb-serve-v1&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;ok&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">}</span></code></pre></div>
@@ -85,10 +86,12 @@ The steps of this page were not tried on Windows.</p>
  <span class="hljs-attr">&quot;sources&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;n&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;nxdb:home/kitchen/bread/s0#1&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;partition_root&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;13deaf41...&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
 <p><code>-H @header.txt</code> sends the line with the token, <code>-d</code> sends the question. In <code>render</code> is the text you would give to a
 model. In <code>sources</code> you see where it came from. <code>tokens</code> here means pieces of text, not secret words.</p>
-<p>To look for a few words that stand next to each other in a note, a plain address is enough. You get the first 200
-characters of each note that has them:</p>
+<p>To look for a few words that stand next to each other in a note, a plain address is enough. You get up to 200 characters
+of each note that has them:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt <span class="hljs-string">&quot;http://127.0.0.1:8787/v1/snapshot/query?q=shop+server&amp;limit=3&quot;</span></code></pre></div>
-<div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;hits&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;query&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;shop server&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;hits&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;partitions_unreadable&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;query&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;shop server&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>partitions_unreadable</code> would name the parts of the store that could not be read, for example because a file is damaged. It
+is empty here. So an empty list of hits would mean &quot;searched, and not found&quot;.</p>
 </div></section>
 <section class="step" id="step-4" data-step="4"><h3 class="step-title"><span class="step-num">4</span>Come with a wrong token, then stop<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H <span class="hljs-string">&quot;Authorization: Bearer wrong&quot;</span> <span class="hljs-string">&quot;http://127.0.0.1:8787/v1/snapshot/query?q=shop+server&quot;</span></code></pre></div>
@@ -97,7 +100,9 @@ characters of each note that has them:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve-audit verify notes/audit.jsonl</code></pre></div>
 <div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;lines&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">3</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;broken_at&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span></code></pre></div>
 <p>Three lines for your three questions, also for the one that was turned away. A line holds the time, the path, the kind of
-token and the result, but not the question. <code>/health</code> is not written down.</p>
+token and the result, but not the question. <code>/health</code> is not written down. The full answer also has a <code>head</code>, a long
+number that names the last line. Note it somewhere else: with <code>--head</code> and that number, the same command later ends with
+an error if lines were cut off the end.</p>
 </div></section>
 <section class="step" id="step-5" data-step="5"><h3 class="step-title"><span class="step-num">5</span>Make a signed copy<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
 <p>Now the other way: you hand out the store. A <em>snapshot</em> is a frozen copy with a list of its files and their hashes. A
@@ -156,7 +161,9 @@ from step 1 is long enough. Stop the server with Ctrl+C when you are done.</p>
 is a <a href="../learn/sharing-and-serving.html">tenants file</a>.</li>
 <li>The token is the only lock on this door. Make it with a random generator, as in the first step, and do not pick a word
 yourself.</li>
-<li>After you teach or forget something, start <code>nxdb serve</code> again, so that it answers from the new state.</li>
+<li><code>nxdb serve</code> answers from the new state as soon as you teach or forget something with another command. A snapshot does
+not: it stays as it was, and you make a new one, in a new folder. After a change, <code>nxdb snapshot create</code> first asks you
+to run <code>nxdb store compact notes</code>, which puts your changes into fresh files.</li>
 <li>A signed copy is not a secret copy: who has the folder can read it. And you cannot call it back.</li>
 </ul>
 </div></aside>

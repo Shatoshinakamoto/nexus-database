@@ -157,8 +157,10 @@ nxdb serve-audit verify topics.json.audit.jsonl</code></pre></div>
 <div class="code" data-lang="json" data-title="answers of the last two commands, shortened"><div class="code-title">answers of the last two commands, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;blocked&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;matched_topic&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;card-numbers&quot;</span> <span class="hljs-punctuation">}</span>
 <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;lines&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">3</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;broken_at&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span> <span class="hljs-punctuation">}</span></code></pre></div>
 <p>Three changes, three lines: made, switched off, switched on. Each line holds a hash of the line before it, a fingerprint
-of its contents, so a changed line in the middle shows up as a break. Your words are not in
-the log, only how many there are and a fingerprint of the list.</p>
+of its contents, so a changed line in the middle shows up as a break. Lines cut off the end do not. For that, note the
+long number called <code>head</code> from the answer in another place. Later, add <code>--head</code> and that number to the last command: it
+ends with an error when the line is gone. Your words are not in the log, only how many there are and a fingerprint of
+the list.</p>
 </div></section>
 <aside class="callout honest"><p class="callout-title">What this tutorial leaves out</p><div class="callout-body">
 <ul>
