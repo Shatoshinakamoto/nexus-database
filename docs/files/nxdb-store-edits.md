@@ -226,7 +226,8 @@ rewritten or folded by compaction, so the SHA-256 of a forgotten text stays in i
 
 `nxdb store log <dir>` checks every line (4 KiB cap, file 1 GiB cap): consecutive `seq`, `prev` = previous
 `hash`, `hash` recomputed. It also compares the `generation` of the entries with the store: `missing_edits` counts edits
-without an entry, and more than 0 ends with exit 1. Editors check the last entry before appending and stop when it does
+without an entry, a last entry that is not the edit the store has, and a last compaction without an entry. More than 0 ends
+with exit 1, and so does a store whose state cannot be read (`missing_edits` is null then). Editors check the last entry before appending and stop when it does
 not verify; a last line that is whole and only lost its line end gets one first.
 
 Example (placeholder hashes):

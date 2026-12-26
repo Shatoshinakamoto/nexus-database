@@ -31,7 +31,9 @@ graph LR
   conflicts. Two keys that no store can hold together are conflicts too: one document number in two topics, or the same
   text under two numbers of one topic. That is normal when both sides taught something new, because `store teach` takes
   the next free number on each side. With `--strategy fail` (default) a conflict refuses the merge and writes nothing;
-  `ours` / `theirs` resolve it: of such a pair the key of the other side is dropped, or goes back to the text it had. A fast-forward moves the ref; merging an ancestor reports `up_to_date`.
+  `ours` / `theirs` resolve it: of such a pair the key of the other side is dropped, or goes back to the text it had. A document
+  that one side only moved to another topic or number keeps its old key when its new one loses, so a merge never drops a text
+  that no side deleted. A fast-forward moves the ref; merging an ancestor reports `up_to_date`.
 - **Ancestry proof:** a commit id hashes its parents' ids, so one id pins the whole history; `verify` re-checks it.
 
 ## How it is secure

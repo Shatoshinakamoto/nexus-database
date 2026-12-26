@@ -34,7 +34,8 @@ unknown fields and out-of-range numbers are 400; `NxdbClient::focal_context`), `
 served folder, without the ending; one that is not there answers 404.
 
 The document partitions of a store lie in its `parts/` folder and are **not** served by these two routes, on purpose: a
-reader token gives answers to questions, not the whole text of the store. To copy a store to another machine, use
+reader token gives answers to questions, not the whole text of the store. The files a store keeps beside them for its owner
+(`edits.nxdbp`, `ids.nxdbp`, `lessons.nxdbp`, `research.nxdbp`, `imports.nxdbp`) answer 404 as if they were not there. To copy a store to another machine, use
 `nxdb snapshot` ([snapshot-sharing.md](snapshot-sharing.md)), which has its own server and its own token.
 
 The store is opened once and shared by all connections. Before each answer the server looks at the size and time of

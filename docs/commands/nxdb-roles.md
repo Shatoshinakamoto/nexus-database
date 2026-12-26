@@ -1,7 +1,10 @@
 # `nxdb roles` (NXDB-54)
 
 Specialist roles from an agent roster. Runs as the normal user. Output: JSON on stdout; errors one line on stderr,
-exit 1 (runtime) or 2 (usage).
+exit 1 (runtime) or 2 (usage). `import` ends with exit 1 also when only a part was done, after its report is printed: the store
+refused a role (`teach_skipped`), a file could not be used (`errors`), or a role is longer than the store keeps (`cut`). Roles that
+were taught stay. When another program edits the store for more than 5 seconds, the remaining roles are listed as
+`store_busy`: run the import again.
 
 ```
 nxdb roles import <roster-dir> <store-dir> [--upstream LABEL] [--out NEW-roster.json]

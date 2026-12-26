@@ -117,8 +117,8 @@ serde / serde_json, sha2, ring (tag CSPRNG), libc (`O_NOFOLLOW`); all already pi
 
 ## Troubleshooting
 - `the store has no tiers`: run the `init` command in the message first.
-- `N of N moves were refused` (exit 1 of `apply`): nothing could be moved, see `refused` in the report. When only some moves
-  were refused, `apply` warns and ends with exit 0; the next one tries them again.
+- `N of M moves were refused` (exit 1 of `apply`): see `refused` in the report; the other moves were made. The next `apply`
+  tries the refused ones again: a partition keeps its count of uses until its move is done.
 - `N problems were found` (exit 1 of `verify`): see `errors` in the report.
 - `refused: wear budget`: the destination drive's daily NXDB share is used; `nxdb wear status`.
 - `the warm folder does not say which store it belongs to`: a program from before 2026-12-22 made the tiers. If no

@@ -51,9 +51,9 @@ charge the drive that holds the store:
 | `gguf import` | GGUF size + 1 % + 16 MiB | output file size |
 | `gguf export` | partition size | output file size |
 | `store build` | 1.6 x corpus file + 16 MiB (measured 1.24 x on DBpedia) | sum of the store's files |
-| `store teach`, `store forget` | 2 MiB + twice the store's edits files | the partition file and the edits bytes written; a text that is there already writes no partition |
-| `store research-remember`, `store import` | the same for every part of the text (research-remember: also for every old part, and the research file) | bytes written |
-| `store compact` | 1.5 times the router, the id index and the sliced sketch | bytes written |
+| `store teach`, `store forget` | 2 MiB + twice the store's edits files | all bytes written: the partition file as a whole, journal, checkpoint and edit log; a text that is there already writes no partition |
+| `store research-remember`, `store import` | the same for every part of the text (research-remember: also for every old part, and the research file) | all bytes written: every partition file as a whole, the research cache or the import list, journal, checkpoint and edit log. A partition file also holds its sketch and hashes, so this is more than the `bytes_written` of the report |
+| `store compact` | 1.5 times the router, the id index and the sliced sketch | the new files and the new line of the edit log |
 | `probe-write` | sequential bytes + appends x 4 KiB | bytes written |
 
 After the job, the charge is replaced by the bytes really written. A job that fails keeps its planned bytes charged:

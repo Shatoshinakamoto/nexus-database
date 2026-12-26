@@ -79,16 +79,21 @@ first passage holds the run exactly. The topic model leans to its first topic mo
    `seq`, `prev` = previous `hash`, `hash` recomputed). At most 4,000,000 entries are folded.
 2. The fold stops at the first line that does not verify: `chain_ok` false, `first_bad_line` set, and nothing after
    it is counted (fail closed).
-3. An entry whose edit did not commit (a later entry uses its generation again) is skipped and counted in `uncommitted`.
+3. An entry whose edit did not commit (a later entry uses its generation again, or the store never reached it) is skipped
+   and counted in `uncommitted`.
    After a crash in the middle of an import these can be many in a row; all are found.
 4. Each committed entry is counted before or after `--at` by its `unix_ms`. Teaches and forgets up to `--at` are
    folded into a map of live document ids to topics; a forget of an id never taught through the log is a built
    document (`built_forgotten`).
 5. `learned_live` is that map counted per topic.
-6. The store itself knows how many edits it has had (`store_generation`). Edits that no entry names are counted in
+6. The store itself knows how many edits it has had (`store_generation`), which root the last one gave its partition, and
+   which root the last compaction gave the router. Edits and compactions that no entry names are counted in
    `missing_edits`: lines were cut off the end, the log was deleted, or the edits are older than the log. Then the counts
-   above are too low, and the exit code is 1. `edits_before_log` counts the edits before the first entry; a store that was
-   pulled from a snapshot starts without a log, so there they are not missing.
+   above are too low, and the exit code is 1. When the state of the store cannot be read, nothing can be compared:
+   `missing_edits` is null, and the exit code is 1 as well.
+7. `edits_before_log` counts the edits before the first entry. A store that was pulled from a snapshot starts without a log.
+   The snapshot says how many edits the store had had when it was made (attribute `edits_generation` of `snapshot.nxdbp`),
+   and only those are not missing. Another file of that name excuses nothing.
 
 Output (the 2,000-page learned store of NXDB-38j, asked about a moment before its first edit):
 
@@ -145,7 +150,9 @@ No new dependency. `serde` / `serde_json` and `sha2` as already pinned in `crate
 * Edits made before the log existed (stores edited before NXDB-35b) and documents from `store build` are not in the
   log: `learned_live` counts only documents taught through it.
 * `missing_edits` compares the log with the store in the same folder. Someone who can replace both can hide an edit: keep
-  copies of the log elsewhere when that matters (NIST AU-9 (2)).
+  copies of the log elsewhere when that matters (NIST AU-9 (2)). Of the compactions only the last one is compared.
+* A snapshot from before 2026-12-26 does not say how many edits the store had had. In a store pulled from one, edits made
+  before the first entry are not reported as missing.
 * The log's times are the editing machine's clock (`unix_ms`); a clock set wrong puts entries on the wrong side of
   `--at`.
 * Explain explains one run of the composer with the given flags; different flags (budget, reads, span reads) can

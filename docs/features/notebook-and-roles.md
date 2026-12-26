@@ -35,15 +35,23 @@ flowchart LR
   and nothing is searched inside a longer number or name. So "8 bar" and "1 bar" get no source from a passage that says
   "1.8 bar", "5" none from "-5" or "$5 million", "2 inch" none from "1/2 inch", "5 mg" none from "5 mg/kg", and
   `--allow-write` none from `--allow-writes`. What the amount is counted by belongs to it: "5 mg per hour" gets none from
-  "5 mg per day". When in doubt the sentence stays without a source.
+  "5 mg per day", "500 mg every hour" none from "500 mg every 4 hours", and "$100 per night" none from "$100 per week". When
+  the number of the passage has no rate, the same sentence of the passage must name it ("The daily dose is 4 g"); a
+  duration is no rate, so "$30 per month" gets none from "$30 for 3 months". When in doubt the sentence stays without a
+  source.
 - Other spellings of the same value are equal: "10ms" and "10 milliseconds", "1,200" and "1200", "30-second" and
   "30 Seconds", "5 mg/day" and "5 mg per day", "-20 °C" and "minus 20 °C", "5 million" and "5,000,000", "$5 million" and
   "5 million dollars", "EUR 200" and "200 €", "4x8 GB" and "4 modules of 8 GB", "SHA-256" and "SHA256", "v1.25" and "version
-  1.25". A bare number ("64 of them") may stand for a number with a unit ("64 MB"), but not the other way round, and not
+  1.25", "20 m²" and "20 square metres", "9:00 AM", "09:00" and "9:00", "5 p.m." and "17:00", "$20.00" and "$20", "60 mph" and
+  "60 miles per hour", "3x" and "3 times". A number that the passage writes as an English word counts, too: "3 pumps" gets
+  the source of "three pumps". Two values with a slash are read apart ("8GB/16GB", "250 mg/5 ml", "5 L/100 km"). A bare number ("64 of them") may stand for a number with a unit ("64 MB"), but not the other way round, and not
   when a word like "million" belongs to it.
 - Dates are compared as dates: "2026-12-22", "22 December 2026", "Dec. 22, 2026", "22. Dezember 2026" and "22.12.2026" are one
   day. With slashes a date counts only when it can be read in one way: "12/22/2026" can, "12/05/2026" cannot, so it
-  matches only itself. The names of the months and of the units of time are known in English, German, French and Spanish.
+  matches only itself. The names of the months, with their short forms, and of the units of time are known in English,
+  German, French and Spanish.
+- The unit of the last number of a list or range is that of the others ("200, 400 and 600 mg", "EUR 5 to 10 million"). A comma
+  alone joins nothing: "In group 2, 10 mg was given" does not say 2 mg, and "In 2024, 15 %" does not say 2024 %.
 - Each item of a list, each row of a table, each heading and each paragraph of the answer is a sentence of its own. The
   number of a list item is shown but not compared, when the list has more than one item.
 - Only a sentence that says nothing but "not in the sources" counts as a refusal and is left out. A sentence that also
@@ -118,8 +126,10 @@ No new crates and no lockfile change (serde, serde_json and sha2 were already pi
 - A citation is checked against the shown part, not the whole passage. A true sentence about a part that was not
   shown is marked "not found in your sources" (the safe side).
 - Only values are compared exactly, not the words around them. When enough other words match, "at most 5 bar" can get the
-  source of a passage that says "at least 5 bar", "< 5 bar" that of "> 5 bar", and "nine bar" (a number in words) that of
-  "8 bar". Read the source where such a word decides.
+  source of a passage that says "at least 5 bar", "< 5 bar" that of "> 5 bar", and "nine bar" (an answer with its number in
+  words) that of "8 bar". Read the source where such a word decides.
+- A bare number is not compared with the word behind it: "5 desks" gets the source of "3 desks and 5 chairs" when enough other
+  words match.
 - Two values that changed places in one passage are not noticed: to "8 cores and 16 threads" the sentence "16 cores and 8
   threads" gets the source, and so does a sentence that takes a number from the wrong column of a table. Each value is
   there; only the words say what it belongs to.
@@ -130,8 +140,12 @@ No new crates and no lockfile change (serde, serde_json and sha2 were already pi
 - "1,800" and "1.800" are different numbers (a comma before three digits groups thousands, a point is a decimal sign). So
   "1.500" in a German text is 1.5 here, and "1500" gets no source from it. A space groups thousands only after one or two
   digits: "2 500 mg" is 2,500 mg, while "300 000" are two numbers.
+- Numbers in words are read in the passage only, in English, and only when they are one word with at most one scale word
+  ("twenty-five", "two hundred"). "Two hundred and fifty", "two thirds" and "three and a half" are not read as numbers.
+- "5 days" gets no source from "5 business days", because five business days are a week. "Pounds" are read as a weight and as
+  money, whatever the passage means.
 - True sentences that stay without a source because the value is written in a rare way: "- 20 °C" (a space after the minus
-  sign), "15m" for 15 minutes, "2h 30m" for "2 hours 30 minutes", `width = 80` for `width=80`, and source marks that the
+  sign), "27 in" for 27 inches, "15m" for 15 minutes, "2h 30m" for "2 hours 30 minutes", `width = 80` for `width=80`, and source marks that the
   model writes itself ("[1]", "[Source 1]").
 - Single quotes are not compared, because the same character is the apostrophe.
 - A sentence that only repeats words of the question and holds no value gets no source: to "Is the pump red?" both "The

@@ -286,7 +286,8 @@ see [body-pack.md](body-pack.md)); `std::fs::File::try_lock` (Rust 1.89, the cra
   renames a new checkpoint over a file still open. Linux allows it; on Windows `std::fs::rename` replaces an open file
   only with POSIX rename semantics (Windows 10 1607 and later): PC check NXDB-PC-10.
 * **Single writer**: one process writes at a time (5 s wait); readers need no lock. An `nxdb mcp --allow-write` server holds
-  the lock only while a tool runs, so the command line and other servers can write between its calls. A program that uses
+  the lock only while a tool runs, also when the tool failed, so the command line and other servers can write between its
+  calls. After a failed write the next call reads the body from the disk again. A program that uses
   the library and keeps a `Body` open for writing still keeps the lock until it drops it.
 * **Picture radius** is a runtime setting (`set_radius`, default 6), never journaled; a replay does not depend on it.
 * **Lease tokens on the command line** (`task finish --token`) are visible to other processes of the same user while
