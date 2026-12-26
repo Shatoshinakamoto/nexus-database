@@ -127,7 +127,8 @@ pub(crate) fn ids(root: &Path) -> Vec<String> {
 /// # Security
 /// The commons hands every stored pack to strangers, so it stores only what a reader that trusts the publisher
 /// would accept in full: the signed head (with allow-listed app ids, CWE-20), every segment text against that
-/// head (NIST SI-7), no skill step that targets an irreversible action (ENW-12), and the content rules of the v2
+/// head (NIST SI-7), no step of a skill or of the screen map that targets an irreversible action (ENW-12), a screen map
+/// that an import takes, and the content rules of the v2
 /// segments: a recipe without a person's values, and a signed, unexpired consent to share for every item made
 /// from a voice (CWE-359, NIST AC-3). The consent is checked at upload time; a consent that expires later is
 /// refused by each reader at its own clock.
@@ -162,6 +163,16 @@ pub fn publish(root: &Path, body: &[u8], policy: Policy) -> Result<(PackSummary,
             Ok(bad) if bad.is_empty() => {}
             Ok(_) => return Err("irreversible_step"),
             Err(_) => return Err("bad_pack"),
+        }
+    }
+    // SECURITY: the same rule for the screen map, which plans are made from. An nxdb reader leaves such a step out; other
+    // programs may not, so the commons does not hand it on (OWASP LLM06, fail closed). `body pack export` leaves these
+    // steps out, so a pack made by a current nxdb always passes.
+    if let Some(seg) = p.segments.get("atlas") {
+        match body_pack::irreversible_map_steps(seg, &head.apps) {
+            Ok(0) => {}
+            Ok(_) => return Err("irreversible_step"),
+            Err(e) => return Err(code(&e)),
         }
     }
     let sha = hex(&Sha256::digest(body));

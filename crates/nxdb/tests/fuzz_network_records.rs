@@ -3398,6 +3398,34 @@ fn v2_pack(k: &Ed25519KeyPair, segments: &[(&str, Value)]) -> Vec<u8> {
     serde_json::to_vec(&sign_pack(k, &head, segments)).unwrap()
 }
 
+/// ENW-12 for the screen map in the commons (OWASP LLM06): a pack whose map holds a step that sends or pays is refused as
+/// one whose skill does, and so is a map that no reader would take. A map of harmless steps is stored.
+#[test]
+fn the_commons_refuses_a_map_with_a_step_that_cannot_be_undone() {
+    let root = tmp("map-steps");
+    let k = key(43);
+    let (a, b) = ("ab".repeat(16), "cd".repeat(16));
+    let state = |id: &str, app: &str| json!({"id": id, "app": app, "source": "tree", "dhash": null, "nodes": 3, "label": null});
+    let publish = |states: Value, target: &str, ok: i64| {
+        let edge = json!({"from": a, "action": format!("click|{target}"), "to": b, "ok": ok, "fail": 0});
+        let segments = BTreeMap::from([("atlas".to_string(), json!({"states": states, "edges": [edge]}).to_string())]);
+        let head = head_of(bp::FORMAT_V1, T, &json!(["ed"]), &json!([]), &segments);
+        let bytes = serde_json::to_vec(&sign_pack(&k, &head, segments)).unwrap();
+        serve_packs::publish(&root, &bytes, OFF).map(|_| ())
+    };
+    let two = json!([state(&a, "ed"), state(&b, "ed")]);
+    assert_eq!(publish(two.clone(), "button:New", 3), Ok(()));
+    for last in ["button:Send", "window:Mail/button:Pay $4.99/month", "menu:File/menuitem:Delete"] {
+        assert_eq!(publish(two.clone(), last, 3), Err("irreversible_step"), "{last}");
+    }
+    // An app the head does not name, a step to a screen that is not there, a count below zero.
+    assert_eq!(publish(json!([state(&a, "ed"), state(&b, "calc")]), "button:New", 3), Err("bad_pack"));
+    assert_eq!(publish(json!([state(&a, "ed")]), "button:New", 3), Err("bad_pack"));
+    assert_eq!(publish(two, "button:New", -1), Err("bad_pack"));
+    assert_eq!(serve_packs::list(&root, None, 10).0.len(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// NXDB-92 finding 1 (CWE-20): the head's app ids are an allow-list for every reader and for the commons. Before
 /// the fix only their number was checked: a pack signed with a 70,000-character "app id" was stored by the commons
 /// with a summary it could not read back, so it took room, was never listed and no vote could reach it.

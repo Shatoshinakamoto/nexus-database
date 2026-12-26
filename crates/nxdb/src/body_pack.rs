@@ -1183,6 +1183,25 @@ pub fn irreversible_skills(segment: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// How many steps of an atlas segment (the screen map of `apps`) name an irreversible action (ENW-12). The segment is
+/// checked first by the rules of an import, as a body that knows none of its screens would.
+///
+/// # Errors
+/// `bad_pack` (not the expected shape, a screen or step that breaks a rule), `too_large`.
+///
+/// # Security
+/// Plans are made from the map, so a step that sends, pays or deletes must not travel in it either (OWASP LLM06). A
+/// label check, with the limits that [`irreversible_skills`] names.
+pub fn irreversible_map_steps(segment: &str, apps: &[String]) -> Result<usize, String> {
+    let seg: crate::body_atlas::PeerSegment = serde_json::from_str(segment).map_err(|_| err("bad_pack"))?;
+    crate::body_atlas::Atlas::new().check_peer(&seg, apps)?;
+    Ok(seg
+        .edges
+        .iter()
+        .filter(|e| crate::body_atlas::action_irreversible(&e.action))
+        .count())
+}
+
 /// Verifies and imports a pack into `body`. Segments absent from `p.segments` are skipped; `only` narrows further.
 /// The atlas goes first so imported skills find their screens.
 ///

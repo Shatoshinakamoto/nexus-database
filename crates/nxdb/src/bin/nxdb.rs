@@ -1744,7 +1744,13 @@ fn cmd_lineage(args: &[String]) -> Result<(), (u8, String)> {
             print(&rep).map_err(rt)
         }
         Some("show") => {
-            let (_, l) = nxdb::lineage::open_composed(dest, &sources).map_err(rt)?;
+            // A recipe has no model to open: its record is shown as it stands, and says `recipe_only`.
+            let l = nxdb::lineage::read_lineage(dest).map_err(rt)?;
+            let l = if l.recipe_only {
+                l
+            } else {
+                nxdb::lineage::open_composed(dest, &sources).map_err(rt)?.1
+            };
             let evidence_comparison = l.evaluate_evidence();
             let out = serde_json::json!({
                 "lineage": l,
