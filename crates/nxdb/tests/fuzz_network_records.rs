@@ -712,17 +712,131 @@ fn model_vote(
         Some((_, t)) if *t >= v.signed_at => return Err("stale_vote"),
         Some(_) => {}
         None => {
-            let versions: BTreeSet<&str> = votes.keys().map(|k| k.1.as_str()).collect();
-            if votes.len() >= sv::MAX_VOTES_PACK
-                || total >= sv::MAX_VOTES_TOTAL
-                || (versions.len() >= sv::MAX_VERSIONS && !versions.contains(v.app_version.as_str()))
-            {
+            let own: Vec<(i64, String)> = votes
+                .iter()
+                .filter(|((voter, _), _)| *voter == v.voter)
+                .map(|((_, version), (_, t))| (*t, version.clone()))
+                .collect();
+            if own.len() == sv::MAX_VERSIONS {
+                // One more version than a voter may hold: its own oldest vote goes, for a newer one only.
+                let (oldest, version) = own.into_iter().min().unwrap();
+                if v.signed_at <= oldest {
+                    return Err("stale_vote");
+                }
+                votes.remove(&(v.voter.clone(), version));
+            } else if votes.len() >= sv::MAX_VOTES_PACK || total >= sv::MAX_VOTES_TOTAL {
                 return Err("limit_reached");
             }
         }
     }
     votes.insert(at, (v.ok > v.fail, v.signed_at));
     Ok(())
+}
+
+/// A sort key for app versions in the order people read them: numbers by value, other text by its bytes. (Class 0
+/// and 2 are texts that start before and after the digits in ASCII, class 1 is a number: its length without leading
+/// zeros, then its digits. The label itself decides between "1.0" and "1.00".)
+fn version_key(label: &str) -> (Vec<(u8, usize, String)>, String) {
+    let mut parts: Vec<(u8, usize, String)> = Vec::new();
+    let mut rest = label;
+    while let Some(first) = rest.chars().next() {
+        let digits = first.is_ascii_digit();
+        let end = rest.find(|c: char| c.is_ascii_digit() != digits).unwrap_or(rest.len());
+        let (run, tail) = rest.split_at(end);
+        parts.push(if digits {
+            let n = run.trim_start_matches('0');
+            (1, n.len(), n.to_string())
+        } else {
+            (if first < '0' { 0 } else { 2 }, 0, run.to_string())
+        });
+        rest = tail;
+    }
+    (parts, label.to_string())
+}
+
+/// What a tally and a warning must say about the votes of one pack, computed voter by voter in whole numbers.
+struct ModelCount {
+    /// Version, to (worked, failed, weight in parts of one voice).
+    versions: BTreeMap<String, (usize, usize, u128)>,
+    reporters: usize,
+    score: f64,
+}
+
+/// Counts `votes`. One voter is one voice, split evenly over the versions it holds votes on.
+fn model_count(votes: &BTreeMap<(String, String), (bool, i64)>) -> ModelCount {
+    // A voice in parts that every count of 1 to 32 versions divides.
+    let voice = (1..=sv::MAX_VERSIONS as u128).fold(1u128, |l, n| {
+        let (mut a, mut b) = (l, n);
+        while b > 0 {
+            (a, b) = (b, a % b);
+        }
+        l / a * n
+    });
+    let mut versions: BTreeMap<String, (usize, usize, u128)> = BTreeMap::new();
+    let (mut voices, mut reporters) = (0.0f64, 0);
+    let voters: BTreeSet<&String> = votes.keys().map(|k| &k.0).collect();
+    for voter in voters {
+        let own: Vec<(&String, bool)> = votes
+            .iter()
+            .filter(|((k, _), _)| k == voter)
+            .map(|((_, version), (good, _))| (version, *good))
+            .collect();
+        for (version, good) in &own {
+            let e = versions.entry((*version).clone()).or_default();
+            e.0 += usize::from(*good);
+            e.1 += usize::from(!*good);
+            e.2 += voice / own.len() as u128;
+        }
+        voices += own.iter().filter(|x| x.1).count() as f64 / own.len() as f64;
+        reporters += 1;
+    }
+    // The Wilson lower bound at 95 % over the voters.
+    let score = if reporters == 0 {
+        0.0
+    } else {
+        let (n, z) = (reporters as f64, 1.96f64);
+        let p = voices / n;
+        ((p + z * z / (2.0 * n) - z * (p * (1.0 - p) / n + z * z / (4.0 * n * n)).sqrt()) / (1.0 + z * z / n)).max(0.0)
+    };
+    ModelCount {
+        versions,
+        reporters,
+        score,
+    }
+}
+
+/// At most 32 of `versions`: the ones with the most weight, the newer of two with the same; oldest first.
+fn model_listed(versions: Vec<(&String, u128)>) -> Vec<String> {
+    let mut l: Vec<_> = versions.into_iter().map(|(v, w)| (w, version_key(v))).collect();
+    l.sort();
+    let mut l: Vec<_> = l.into_iter().rev().take(sv::MAX_VERSIONS).map(|x| x.1).collect();
+    l.sort();
+    l.into_iter().map(|k| k.1).collect()
+}
+
+/// The warnings for a vote book at `k`: per pack the newest version that at least `k` voters reported on, at least
+/// half of them failing, while the pack worked for somebody on another version.
+fn model_warnings(book: &ModelVotes, k: usize) -> Vec<(String, String, usize, f64, Vec<String>)> {
+    let mut out = Vec::new();
+    for (id, votes) in book {
+        let versions = model_count(votes).versions;
+        let worked = |besides: &str| -> Vec<(&String, u128)> {
+            versions
+                .iter()
+                .filter(|(v, c)| v.as_str() != besides && c.0 > 0)
+                .map(|(v, c)| (v, c.2))
+                .collect()
+        };
+        let newest = versions
+            .iter()
+            .filter(|(v, c)| c.0 + c.1 >= k && c.1 >= c.0 && !worked(v).is_empty())
+            .max_by_key(|(v, _)| version_key(v));
+        if let Some((v, c)) = newest {
+            let share = c.1 as f64 / (c.0 + c.1) as f64;
+            out.push((id.clone(), v.clone(), c.0 + c.1, share, model_listed(worked(v))));
+        }
+    }
+    out
 }
 
 #[test]
@@ -738,11 +852,13 @@ fn fuzz_votes_match_an_independent_model() {
     let unknown_id = hex(&leaf("no-such-pack", 0));
     let voters: Vec<Ed25519KeyPair> = [1u8, 2, 11, 12, 13, 14, 15, 16].iter().map(|s| key(*s)).collect();
     let voter_keys: Vec<String> = voters.iter().map(public).collect();
-    // More valid versions than one pack may hold (32), plus some that are not versions.
+    // Versions, plus some labels that are none.
     let mut versions: Vec<String> = (0..36).map(|i| format!("1.{i}")).collect();
+    versions.extend(["1.00", "10.0", "9.4", "v2", "2.0-beta"].map(String::from));
     versions.extend(["", "-1", "1 0", "v/1", &"9".repeat(41)].map(String::from));
     let mut book = ModelVotes::new();
     let (mut accepted, mut by_code): (usize, BTreeMap<&str, usize>) = (0, BTreeMap::new());
+    let (mut warned, mut gave_way, mut unlisted) = (0, 0, 0);
     let mut clock = T - 3_600_000;
     run("votes", iters(1500), |r| {
         let id = r.pick(&ids).clone();
@@ -757,9 +873,13 @@ fn fuzz_votes_match_an_independent_model() {
         } else {
             id.clone()
         };
-        // Half of the votes are about three versions, so that versions gather several voters (warnings need 3).
-        let version = if r.chance(50) {
-            format!("2.{}", r.below(3))
+        // SECURITY: two of the voters are loud: they name more made-up versions than one voter may hold (32).
+        let loud = r.chance(25);
+        // Half of the other votes are about three versions, so that versions gather several voters (warnings need 3).
+        let version = if loud {
+            format!("7.{}", r.below(70))
+        } else if r.chance(50) {
+            format!("2.{}", 8 + r.below(3))
         } else {
             r.pick(&versions).clone()
         };
@@ -776,11 +896,12 @@ fn fuzz_votes_match_an_independent_model() {
             0 => T - 31 * 24 * 3600 * 1000,
             1 => T + 6 * 60 * 1000,
             2 => T - 29 * 24 * 3600 * 1000,
-            // An old vote sent again later.
-            3 | 4 => clock - 1000,
+            // An old vote sent again later: seconds old, or older than everything this voter still has.
+            3 => clock - 1000,
+            4 => T - 3_600_000 - 1000,
             _ => clock,
         };
-        let voter = r.pick(&voters);
+        let voter = if loud { &voters[2 + r.below(2)] } else { r.pick(&voters) };
         let mut vote = serde_json::to_value(sv::sign(voter, &pack, &version, ok, fail, signed_at)).unwrap();
         let bytes = match r.below(10) {
             0 => {
@@ -790,6 +911,9 @@ fn fuzz_votes_match_an_independent_model() {
             1 => mutate(r, vote.to_string().as_bytes()),
             _ => vote.to_string().into_bytes(),
         };
+        let held = book.get(&post_to).map_or(0, BTreeMap::len);
+        let known = |b: &ModelVotes| b.get(&post_to).map(|v| v.keys().cloned().collect::<BTreeSet<_>>());
+        let before = known(&book);
         let expected = model_vote(&mut book, &publishers, &post_to, &bytes);
         let got = sv::record(&d, &post_to, &bytes, T);
         assert_eq!(
@@ -801,22 +925,45 @@ fn fuzz_votes_match_an_independent_model() {
         *by_code.entry(expected.err().unwrap_or("ok")).or_default() += 1;
         if let Ok(tally) = got {
             accepted += 1;
-            // The tally is the model's: one vote per (voter, version), the newest.
-            let mut per: BTreeMap<String, (usize, usize)> = BTreeMap::new();
-            for ((_, ver), (good, _)) in &book[&post_to] {
-                let e = per.entry(ver.clone()).or_default();
-                if *good {
-                    e.0 += 1;
-                } else {
-                    e.1 += 1;
-                }
-            }
-            let want: Vec<(String, usize, usize)> = per.into_iter().map(|(v, (o, f))| (v, o, f)).collect();
-            let (o, f) = want.iter().fold((0, 0), |a, v| (a.0 + v.1, a.1 + v.2));
-            assert_eq!((tally.ok_votes, tally.fail_votes, &tally.versions), (o, f, &want));
-            assert_eq!(tally.score, sv::wilson(o, o + f));
-            assert!(tally.versions.len() <= sv::MAX_VERSIONS);
+            // A vote that replaced another version's: the count stays, and one of this voter's own votes is gone.
+            gave_way += usize::from(book[&post_to].len() == held && known(&book) != before);
+            // The tally is the model's: one vote per (voter, version), the newest, and one voice per voter.
+            let m = model_count(&book[&post_to]);
+            let listed = model_listed(m.versions.iter().map(|(v, c)| (v, c.2)).collect());
+            let want: Vec<(String, usize, usize)> = listed
+                .into_iter()
+                .map(|v| (v.clone(), m.versions[&v].0, m.versions[&v].1))
+                .collect();
+            let (o, f) = m.versions.values().fold((0, 0), |a, c| (a.0 + c.0, a.1 + c.1));
+            assert_eq!((tally.ok_votes, tally.fail_votes, tally.reporters), (o, f, m.reporters));
+            assert_eq!(tally.versions, want);
+            assert_eq!(tally.more_versions, m.versions.len() - want.len());
+            assert!(tally.versions.len() <= sv::MAX_VERSIONS && m.reporters <= voters.len());
+            unlisted += usize::from(tally.more_versions > 0);
+            // Rounded to three places: a sum that lands on the edge may round either way.
+            assert!(
+                (tally.score - m.score).abs() <= 0.000_501,
+                "score {} instead of {}",
+                tally.score,
+                m.score
+            );
             assert_eq!(sv::tally(&d, &post_to), Ok(tally));
+            // The warnings are the model's too, at the smallest k and at one that few versions reach.
+            let sizes: &[usize] = if r.chance(25) { &[3, 5] } else { &[] };
+            for k in sizes.iter().copied() {
+                let got: Vec<_> = sv::warnings(&d, None, k)
+                    .unwrap()
+                    .into_iter()
+                    .map(|w| (w.pack, w.app_version, w.reporters, w.fail_share, w.worked_on))
+                    .collect();
+                let want = model_warnings(&book, k);
+                assert_eq!(got.len(), want.len());
+                for (g, w) in got.iter().zip(&want) {
+                    assert_eq!((&g.0, &g.1, g.2, &g.4), (&w.0, &w.1, w.2, &w.4));
+                    assert!((g.3 - w.3).abs() <= 0.000_501, "share {} instead of {}", g.3, w.3);
+                }
+                warned += got.len();
+            }
         }
     });
     // SECURITY: answers hold counts, never who voted (CWE-359), and no warning below 3 reporters (k-anonymity).
@@ -834,16 +981,21 @@ fn fuzz_votes_match_an_independent_model() {
         assert!(ids.contains(&w.pack));
     }
     // The harness reached every answer of the route.
-    for code in ["ok", "bad_vote", "not_found", "own_pack", "stale_vote", "limit_reached"] {
+    for code in ["ok", "bad_vote", "not_found", "own_pack", "stale_vote"] {
         reach(
             1500,
             by_code.get(code).copied().unwrap_or(0) > 0,
             &format!("no vote answered {code}: {by_code:?}"),
         );
     }
+    reach(
+        1500,
+        warned > 20 && gave_way > 20 && unlisted > 20,
+        &format!("{warned} warnings, {gave_way} votes gave way, {unlisted} tallies with unlisted versions"),
+    );
     eprintln!(
-        "vote fuzz: {accepted} accepted, {} warnings, answers {by_code:?}",
-        warnings.len()
+        "vote fuzz: {accepted} accepted ({gave_way} in place of the voter's oldest), {warned} warnings compared, \
+         {unlisted} tallies with more versions than they list, answers {by_code:?}"
     );
     let _ = std::fs::remove_dir_all(&d);
 }

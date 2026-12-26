@@ -3,9 +3,10 @@
 // Purpose: NXDB-58.40 (EMB-41 reputation by replay, EMB-42 app-update early warning) on the `nxdb serve` pack
 //          commons. Nodes report how often a pack's skills replayed and failed on an app version (counts only). The
 //          server keeps one vote per node key, pack and app version, scores each pack with the Wilson lower bound
-//          and lists an early warning when at least k distinct nodes see a pack fail on a version while it worked
-//          on another. Same rules as the P2P-AI gateway commons (embodied_commons.go), with one change: a vote is
-//          SIGNED by the node's Ed25519 key, so the voter is a key, not a server token.
+//          over the KEYS (each is one voice) and lists an early warning when at least k distinct nodes see a pack
+//          fail on a version while it worked on another. Same rules as the P2P-AI gateway commons
+//          (embodied_commons.go), with two changes: a vote is SIGNED by the node's Ed25519 key, so the voter is a
+//          key, not a server token; and the limit on app versions holds per voter, not per pack.
 // Inputs:  signed vote JSON from any token holder (UNTRUSTED), `app` filter (UNTRUSTED), the store folder.
 // Outputs: `<store>/packs/votes.json` (owner-only, temp + rename), per-pack tallies, warnings.
 // Trust boundary: everything in a vote. A signature proves which key voted, not that the count is true; scores are
@@ -16,11 +17,18 @@
 //   - CWE-294 (replay): one vote per (key, pack, version); a newer signed_at REPLACES the older vote, an equal or
 //     older one is refused, so resending cannot inflate or roll back a count; signed_at must be within 30 days back
 //     and 5 minutes ahead.
+//   - One key is one voice (CWE-294, NXDB-102): an app version is free text to a voter. The score therefore counts
+//     voters, each with the share of its versions on which the pack worked, and not (voter, version) pairs: one key
+//     with 32 made-up versions weighs as much as one with a single version.
+//   - One key cannot shut others out (CWE-770, NXDB-102): a voter holds at most 32 versions per pack. A newer vote on
+//     one more version takes the place of this voter's OWN oldest vote, never of another voter's. A dropped vote
+//     cannot come back: at the limit a vote has to be newer than the oldest one the voter still holds.
 //   - Self-promotion: the pack's publisher key cannot vote on its own pack.
 //   - CWE-359 / privacy (plan rule ENW-R3): counts only; voter keys are never listed; a warning needs at least k
 //     distinct voters (default 5, minimum 3).
-//   - CWE-400 / CWE-770: vote body 4 KiB, counts 0..1000, 4,096 votes and 32 versions per pack, 200,000 votes in all,
-//     votes.json read with a 64 MiB cap; per-token vote budget lives in serve.rs (120 per hour).
+//   - CWE-400 / CWE-770: vote body 4 KiB, counts 0..1000, 32 versions per voter and pack, 4,096 votes per pack, 200,000
+//     votes in all, 32 versions in an answer (the rest is counted, never dropped silently), votes.json read with a
+//     64 MiB cap; per-token vote budget lives in serve.rs (120 per hour).
 //   - CWE-636: an unreadable or malformed votes file is an error (fail closed), never silently replaced by empty.
 //   - CWE-367: a reader that keeps the scores in memory (serve_consensus.rs) compares a stamp that also counts the
 //     vote files this process stored, so a new vote is read even when the file's length and time did not change.
@@ -41,7 +49,7 @@ pub const MAX_VOTE_BYTES: usize = 4 * 1024;
 pub const MAX_COUNT: u32 = 1000;
 /// Most votes on one pack.
 pub const MAX_VOTES_PACK: usize = 4096;
-/// Most app versions voted on per pack.
+/// Most app versions one voter holds votes on per pack, and most versions an answer lists.
 pub const MAX_VERSIONS: usize = 32;
 /// Most votes in one commons.
 pub const MAX_VOTES_TOTAL: usize = 200_000;
@@ -53,6 +61,9 @@ const PAST_MS: i64 = 30 * 24 * 3600 * 1000;
 const AHEAD_MS: i64 = 5 * 60 * 1000;
 const DOMAIN: &str = "nxdb-replay-vote-v1";
 const WILSON_Z: f64 = 1.96;
+/// One voice in whole numbers: the least common multiple of 1..=[`MAX_VERSIONS`], so that a voter's voice is split
+/// over its versions without rounding and two equal weights compare equal.
+const VOICE: u128 = 144_403_552_893_600;
 
 /// Serializes read-modify-write of votes.json within one server process.
 static LOCK: Mutex<()> = Mutex::new(());
@@ -160,12 +171,49 @@ fn load(root: &Path) -> Result<Book, &'static str> {
 
 /// The Wilson score lower bound for `s` successes out of `n` (0 when n is 0), rounded to 3 places.
 pub fn wilson(s: usize, n: usize) -> f64 {
+    wilson_share(s as f64, n)
+}
+
+/// [`wilson`] for a sum of `n` voices of 0..=1 each, which need not be a whole number.
+fn wilson_share(voices: f64, n: usize) -> f64 {
     if n == 0 {
         return 0.0;
     }
-    let (z, p, n) = (WILSON_Z, s as f64 / n as f64, n as f64);
+    let (z, p, n) = (WILSON_Z, voices / n as f64, n as f64);
     let lb = (p + z * z / (2.0 * n) - z * (p * (1.0 - p) / n + z * z / (4.0 * n * n)).sqrt()) / (1.0 + z * z / n);
     (lb.max(0.0) * 1000.0).round() / 1000.0
+}
+
+/// Orders app versions the way people read them: runs of digits compare as numbers of any length ("9.4" before
+/// "10.0"), everything else byte by byte, and a label comes before a longer one that starts with it. Labels that are
+/// equal in this sense ("1.0" and "1.00") are ordered by their text, so only equal labels compare equal.
+///
+/// It is a rule for free text, not for semantic versions: "2.0-beta" comes after "2.0".
+fn version_order(a: &str, b: &str) -> std::cmp::Ordering {
+    /// The first run of digits, or of other bytes, and what follows it.
+    fn run(s: &[u8]) -> (&[u8], &[u8]) {
+        let digits = s[0].is_ascii_digit();
+        s.split_at(s.iter().position(|c| c.is_ascii_digit() != digits).unwrap_or(s.len()))
+    }
+    fn number(s: &[u8]) -> &[u8] {
+        &s[s.iter().position(|c| *c != b'0').unwrap_or(s.len())..]
+    }
+    let (mut x, mut y) = (a.as_bytes(), b.as_bytes());
+    while !x.is_empty() && !y.is_empty() {
+        let ((p, x_rest), (q, y_rest)) = (run(x), run(y));
+        let order = if p[0].is_ascii_digit() && q[0].is_ascii_digit() {
+            // Without leading zeros the longer number is the larger one: no parsing, so no overflow (CWE-190).
+            let (p, q) = (number(p), number(q));
+            p.len().cmp(&q.len()).then_with(|| p.cmp(q))
+        } else {
+            p.cmp(q)
+        };
+        if order.is_ne() {
+            return order;
+        }
+        (x, y) = (x_rest, y_rest);
+    }
+    x.len().cmp(&y.len()).then_with(|| a.cmp(b))
 }
 
 /// Tally of one pack: totals, score and per-version counts (never voter keys).
@@ -174,29 +222,106 @@ pub struct Tally {
     pub pack: String,
     pub ok_votes: usize,
     pub fail_votes: usize,
+    /// How many distinct voters these votes come from.
+    pub reporters: usize,
+    /// Wilson lower bound over the voters. Each voter is one voice: the share of its versions on which the pack
+    /// worked.
     pub score: f64,
-    /// (app_version, ok votes, fail votes), sorted by version.
+    /// (app_version, ok votes, fail votes), oldest version first: the [`MAX_VERSIONS`] versions with the most weight,
+    /// where a voter's voice is split evenly over the versions it reported on.
     pub versions: Vec<(String, usize, usize)>,
+    /// How many more versions have votes than `versions` lists.
+    pub more_versions: usize,
+}
+
+/// The votes on one app version of one pack.
+#[derive(Default)]
+struct OfVersion {
+    ok: usize,
+    fail: usize,
+    /// The voices behind them: each voter's [`VOICE`], split evenly over its versions.
+    weight: u128,
+}
+
+/// The votes of one pack, counted per app version and per voter.
+#[derive(Default)]
+struct Count<'a> {
+    versions: BTreeMap<&'a str, OfVersion>,
+    /// The voices for the pack, in [`VOICE`]s.
+    voices: u128,
+    reporters: usize,
+}
+
+impl<'a> Count<'a> {
+    /// Counts `votes`.
+    ///
+    /// # Security
+    /// A version label is free text to the voter. Everything that ranks (the score, and which versions an answer
+    /// lists) therefore goes by voters: naming more versions splits a voice, it never adds one (CWE-294).
+    fn of(votes: &'a BTreeMap<String, Stored>) -> Self {
+        // `record` writes the keys as "<64 hex>|<version>"; neither part can hold the separator.
+        let parts = |k: &'a str| k.split_once('|').unwrap_or((k, ""));
+        // Voter -> (versions on which the pack worked, versions reported on).
+        let mut voters: BTreeMap<&str, (u128, u128)> = BTreeMap::new();
+        for (k, s) in votes {
+            let v = voters.entry(parts(k).0).or_default();
+            v.0 += u128::from(s.ok);
+            v.1 += 1;
+        }
+        let mut versions: BTreeMap<&str, OfVersion> = BTreeMap::new();
+        for (k, s) in votes {
+            let (voter, version) = parts(k);
+            let e = versions.entry(version).or_default();
+            if s.ok {
+                e.ok += 1;
+            } else {
+                e.fail += 1;
+            }
+            e.weight += VOICE / voters[voter].1;
+        }
+        Count {
+            versions,
+            voices: voters.values().map(|(ok, all)| VOICE * ok / all).sum(),
+            reporters: voters.len(),
+        }
+    }
+
+    /// The labels for which `keep` holds, at most [`MAX_VERSIONS`] of them, oldest first. When there are more, the
+    /// ones with the most weight stay, and the newer of two with equal weight.
+    fn heaviest(&self, keep: impl Fn(&str, &OfVersion) -> bool) -> Vec<&'a str> {
+        let mut l: Vec<(&'a str, u128)> = self
+            .versions
+            .iter()
+            .filter(|(v, c)| keep(v, c))
+            .map(|(v, c)| (*v, c.weight))
+            .collect();
+        l.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| version_order(b.0, a.0)));
+        l.truncate(MAX_VERSIONS);
+        l.sort_unstable_by(|a, b| version_order(a.0, b.0));
+        l.into_iter().map(|x| x.0).collect()
+    }
+
+    fn score(&self) -> f64 {
+        // The whole voices apart from the rest, so that a sum that is a whole number is exactly that number.
+        let voices = (self.voices / VOICE) as f64 + (self.voices % VOICE) as f64 / VOICE as f64;
+        wilson_share(voices, self.reporters)
+    }
 }
 
 fn tally_of(id: &str, votes: Option<&BTreeMap<String, Stored>>) -> Tally {
-    let mut per: BTreeMap<String, (usize, usize)> = BTreeMap::new();
-    for (k, s) in votes.into_iter().flatten() {
-        let ver = k.split_once('|').map_or("", |(_, v)| v).to_string();
-        let e = per.entry(ver).or_default();
-        if s.ok {
-            e.0 += 1
-        } else {
-            e.1 += 1
-        }
-    }
-    let (ok, fail) = per.values().fold((0, 0), |a, v| (a.0 + v.0, a.1 + v.1));
+    let c = votes.map(Count::of).unwrap_or_default();
+    let shown = c.heaviest(|_, _| true);
     Tally {
         pack: id.to_string(),
-        ok_votes: ok,
-        fail_votes: fail,
-        score: wilson(ok, ok + fail),
-        versions: per.into_iter().map(|(v, (o, f))| (v, o, f)).collect(),
+        ok_votes: c.versions.values().map(|v| v.ok).sum(),
+        fail_votes: c.versions.values().map(|v| v.fail).sum(),
+        reporters: c.reporters,
+        score: c.score(),
+        more_versions: c.versions.len() - shown.len(),
+        versions: shown
+            .into_iter()
+            .map(|v| (v.to_string(), c.versions[v].ok, c.versions[v].fail))
+            .collect(),
     }
 }
 
@@ -204,7 +329,8 @@ fn tally_of(id: &str, votes: Option<&BTreeMap<String, Stored>>) -> Tally {
 ///
 /// # Errors
 /// `bad_vote` (shape, signature, time), `not_found` (no such pack), `own_pack` (publisher votes for itself),
-/// `stale_vote` (not newer than this key's stored vote), `limit_reached` (versions / votes caps), `io`.
+/// `stale_vote` (not newer than this key's stored vote on this version or, for a key that holds [`MAX_VERSIONS`]
+/// versions, than its oldest vote), `limit_reached` (votes caps), `io`.
 pub fn record(root: &Path, id: &str, body: &[u8], now_ms: i64) -> Result<Tally, &'static str> {
     if body.len() > MAX_VOTE_BYTES {
         return Err("bad_vote");
@@ -243,12 +369,25 @@ pub fn record(root: &Path, id: &str, body: &[u8], now_ms: i64) -> Result<Tally, 
         Some(s) if s.signed_at >= v.signed_at => return Err("stale_vote"),
         Some(_) => {}
         None => {
-            let versions: std::collections::BTreeSet<&str> =
-                votes.keys().filter_map(|k| k.split_once('|').map(|x| x.1)).collect();
-            if votes.len() >= MAX_VOTES_PACK
-                || total >= MAX_VOTES_TOTAL
-                || (versions.len() >= MAX_VERSIONS && !versions.contains(v.app_version.as_str()))
-            {
+            // This voter's other votes on the pack, oldest first.
+            let mut own: Vec<(i64, String)> = votes
+                .range(format!("{}|", v.voter)..)
+                .take_while(|(k, _)| k.starts_with(&v.voter))
+                .map(|(k, s)| (s.signed_at, k.clone()))
+                .collect();
+            own.sort_unstable();
+            let over = (own.len() + 1).saturating_sub(MAX_VERSIONS);
+            if over > 0 {
+                // SECURITY: a voter at its limit gives up its OWN oldest vote, so made-up versions never push out
+                // what others reported (CWE-770). The new vote must be newer than the one that goes: a vote that
+                // was dropped, sent again by anyone who saw it, is refused here (CWE-294).
+                if own[over - 1].0 >= v.signed_at {
+                    return Err("stale_vote");
+                }
+                for (_, k) in &own[..over] {
+                    votes.remove(k);
+                }
+            } else if votes.len() >= MAX_VOTES_PACK || total >= MAX_VOTES_TOTAL {
                 return Err("limit_reached");
             }
         }
@@ -307,8 +446,9 @@ pub(crate) fn scores(root: &Path) -> Result<std::collections::HashMap<String, f6
         .collect())
 }
 
-/// One early warning: the newest app version on which at least k distinct voters reported, at least half failing,
-/// while the pack worked (ok votes) on another version.
+/// One early warning: the newest app version ([`version_order`]) on which at least k distinct voters reported, at
+/// least half failing, while the pack worked (ok votes) on another version. `worked_on` lists at most
+/// [`MAX_VERSIONS`] of those, oldest first.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Warning {
     pub pack: String,
@@ -328,41 +468,36 @@ pub fn warnings(root: &Path, app: Option<&str>, k: usize) -> Result<Vec<Warning>
     let book = load(root)?;
     let mut out = Vec::new();
     for (id, votes) in &book {
-        let t = tally_of(id, Some(votes));
-        let mut best: Option<Warning> = None;
-        for (ver, ok, fail) in &t.versions {
-            let n = ok + fail;
-            // SECURITY: k-anonymity: no warning, so no signal about any voter, below k voters (CWE-359).
-            if n < k || fail * 2 < n {
-                continue;
-            }
-            let worked_on: Vec<String> = t
-                .versions
-                .iter()
-                .filter(|(v2, o2, _)| v2 != ver && *o2 > 0)
-                .map(|x| x.0.clone())
-                .collect();
-            if worked_on.is_empty() || best.as_ref().is_some_and(|b| b.app_version.as_str() >= ver.as_str()) {
-                continue;
-            }
-            best = Some(Warning {
-                pack: id.clone(),
-                apps: Vec::new(),
-                app_version: ver.clone(),
-                reporters: n,
-                fail_share: ((*fail as f64 / n as f64) * 1000.0).round() / 1000.0,
-                worked_on,
-            });
-        }
-        let Some(mut w) = best else { continue };
+        // Over ALL versions with votes, not only the ones a tally lists.
+        let c = Count::of(votes);
+        let failing = c.versions.iter().filter(|(ver, v)| {
+            let n = v.ok + v.fail;
+            // SECURITY: k-anonymity: no warning, so no signal about any voter, below k voters (CWE-359). A voter has
+            // one vote per version, so the votes on a version are as many as its voters.
+            n >= k && v.fail * 2 >= n && c.versions.iter().any(|(other, o)| other != *ver && o.ok > 0)
+        });
+        let Some((ver, v)) = failing.max_by(|a, b| version_order(a.0, b.0)) else {
+            continue;
+        };
         let Some(s) = serve_packs::summary(root, id) else {
             continue;
         };
         if app.is_some_and(|a| !s.apps.iter().any(|x| x == a)) {
             continue;
         }
-        w.apps = s.apps;
-        out.push(w);
+        let n = v.ok + v.fail;
+        out.push(Warning {
+            pack: id.clone(),
+            apps: s.apps,
+            app_version: ver.to_string(),
+            reporters: n,
+            fail_share: ((v.fail as f64 / n as f64) * 1000.0).round() / 1000.0,
+            worked_on: c
+                .heaviest(|other, o| other != *ver && o.ok > 0)
+                .into_iter()
+                .map(String::from)
+                .collect(),
+        });
     }
     Ok(out)
 }
@@ -451,6 +586,133 @@ mod tests {
         std::fs::write(path(&d), b"{not json").unwrap();
         assert_eq!(tally(&d, &id), Err("io"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A commons with one small pack; returns its folder and the pack's id.
+    fn one_pack(name: &str) -> (std::path::PathBuf, String) {
+        let d = tmp(name);
+        let v: serde_json::Value = serde_json::from_str(include_str!("../tests/data/nxdb-pack-vectors.json")).unwrap();
+        let (s, _) = serve_packs::publish(&d, &serde_json::to_vec(&v["ed25519"]).unwrap(), Default::default()).unwrap();
+        (d, s.sha256)
+    }
+
+    const NOW: i64 = 1_800_000_000_000;
+
+    /// Voter `k` reports on `ver`: worked or failed.
+    fn send(d: &Path, id: &str, k: u8, ver: &str, worked: bool, at: i64) -> Result<Tally, &'static str> {
+        let v = sign(&key(k), id, ver, u32::from(worked), u32::from(!worked), at);
+        record(d, id, &serde_json::to_vec(&v).unwrap(), NOW)
+    }
+
+    /// NXDB-102: a version label is free text, so naming many of them must not give a key more weight.
+    #[test]
+    fn one_key_is_one_voice_however_many_versions_it_names() {
+        let (d, id) = one_pack("voice");
+        let first = send(&d, &id, 9, "1.0", true, NOW - 1000).unwrap();
+        assert_eq!((first.score, first.reporters), (wilson(1, 1), 1));
+        // SECURITY: 31 more made-up versions leave the score where one vote put it (CWE-294). Counted as 32 votes
+        // it would be 0.893 instead of 0.207.
+        let mut last = first.clone();
+        for i in 1..32 {
+            last = send(&d, &id, 9, &format!("1.{i}"), true, NOW - 1000 + i).unwrap();
+        }
+        assert_eq!((last.ok_votes, last.reporters, last.versions.len()), (32, 1, 32));
+        assert_eq!(last.score, first.score);
+        assert!(wilson(32, 32) > 0.89 && first.score < 0.21);
+        // Three voters who saw it fail on the real version outweigh the loud one.
+        for k in 1..=3 {
+            last = send(&d, &id, k, "2.0", false, NOW).unwrap();
+        }
+        assert_eq!((last.score, last.reporters), (wilson(1, 4), 4));
+        // A voter for whom it worked on one of two versions is half a voice.
+        last = send(&d, &id, 1, "1.0", true, NOW).unwrap();
+        assert_eq!(last.score, wilson_share(1.5, 4));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// NXDB-102: made-up versions of one key take the place of its own votes, never of what others reported.
+    #[test]
+    fn a_voter_at_its_limit_gives_up_its_own_oldest_vote() {
+        let (d, id) = one_pack("limit");
+        let honest = send(&d, &id, 1, "17.4", true, NOW - 5000).unwrap();
+        assert_eq!(honest.versions, vec![("17.4".to_string(), 1, 0)]);
+        let loud = |i: i64| send(&d, &id, 9, &format!("0.{i}"), false, NOW - 1000 + i);
+        for i in 0..40 {
+            loud(i).unwrap();
+        }
+        let t = tally(&d, &id).unwrap();
+        assert_eq!(
+            (t.ok_votes, t.fail_votes, t.reporters),
+            (1, 32, 2),
+            "32 of the 40 remain"
+        );
+        // SECURITY: 33 versions have votes. The one left out of the answer is a made-up one: the honest voter's
+        // whole voice weighs more than a thirty-second part of the loud one (CWE-770).
+        assert_eq!((t.versions.len(), t.more_versions), (32, 1));
+        assert_eq!(t.versions.last(), Some(&("17.4".to_string(), 1, 0)));
+        assert!(
+            !t.versions.iter().any(|v| v.0 == "0.8"),
+            "the oldest of equal weight goes"
+        );
+        // SECURITY: a vote that gave way does not come back when somebody sends it again (CWE-294), and neither
+        // does one with the time of the oldest vote that is left.
+        assert_eq!(loud(0), Err("stale_vote"));
+        assert_eq!(loud(7), Err("stale_vote"));
+        assert_eq!(send(&d, &id, 9, "0.99", false, NOW - 1000 + 8), Err("stale_vote"));
+        // A new version still gets its votes, and with them its warning.
+        for k in 1..=3 {
+            send(&d, &id, k, "18.0", false, NOW).unwrap();
+        }
+        let w = warnings(&d, None, 3).unwrap();
+        assert_eq!((w[0].app_version.as_str(), w[0].reporters), ("18.0", 3));
+        assert_eq!(w[0].worked_on, vec!["17.4".to_string()]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The cap on a pack's votes holds for new voters; a voter at its own limit may still renew its votes.
+    #[test]
+    fn a_full_pack_takes_no_new_voter_but_renews_votes() {
+        let (d, id) = one_pack("full");
+        let me = crate::partition::hex(ring::signature::KeyPair::public_key(&key(9)).as_ref());
+        let vote = |at: i64| Stored {
+            ok: true,
+            signed_at: at,
+        };
+        let mut votes: BTreeMap<String, Stored> = (0..MAX_VERSIONS as i64)
+            .map(|i| (format!("{me}|1.{i}"), vote(NOW - 1000 + i)))
+            .collect();
+        for i in votes.len()..MAX_VOTES_PACK {
+            votes.insert(format!("{i:064x}|1.0"), vote(NOW - 1000));
+        }
+        let book: Book = [(id.clone(), votes)].into();
+        serve_packs::replace_file(&d, "votes.json", &serde_json::to_vec(&book).unwrap()).unwrap();
+        assert_eq!(send(&d, &id, 1, "1.0", true, NOW), Err("limit_reached"));
+        let t = send(&d, &id, 9, "2.0", true, NOW).unwrap();
+        assert_eq!(
+            (t.ok_votes, t.reporters),
+            (MAX_VOTES_PACK, MAX_VOTES_PACK - MAX_VERSIONS + 1)
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn versions_are_ordered_as_people_read_them() {
+        // Every label comes before all that follow it, whichever of the two is asked first. The two long numbers do
+        // not fit in 64 bits.
+        let l: Vec<&str> = "1 1.0 1.00 1.0.1 1.2 1.02.1 1.10 9.4 10.0 010.1 99999999999999999999999999999999999999 \
+                            100000000000000000000000000000000000000 V1 v1 v2 v10"
+            .split(' ')
+            .collect();
+        assert_eq!(l.len(), 16);
+        for (i, a) in l.iter().enumerate() {
+            for (j, b) in l.iter().enumerate() {
+                assert_eq!(version_order(a, b), i.cmp(&j), "{a} against {b}");
+            }
+        }
+        assert!(
+            version_order("2.0", "2.0-beta").is_lt(),
+            "free text, not semantic versions"
+        );
     }
 
     #[test]
