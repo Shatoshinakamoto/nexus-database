@@ -105,7 +105,17 @@ The map is a photo, not a camera. If you rename a function in your editor, `find
 things bring it up to date: `nxdb code index` reads the whole folder again, and `read` or `replace` notices that a
 file has changed and reads that one file again. A change made through `nxdb code replace` is in the map at once.
 
-An answer can therefore be old, but an edit cannot hit the wrong text, as the next part shows.
+Leave `--index` away, and the commands in the table read the whole folder anew before they answer. That is always up to
+date and takes longer in a big folder. A warning says how many files were not read, because they were unreadable or over
+the limits above.
+
+An answer from a stored map can therefore be old, but an edit cannot hit the wrong text, as the next part shows. A map
+that is missing, damaged or made from another folder is not used. The command says so and ends with exit code 1. An empty
+list with exit code 0 means that the name is not in the map:
+
+```text title="answer to a find with a map that is not there"
+nxdb: nofile.nxdbp is no usable code index of this folder: make it first with `nxdb code index <root> --index FILE`
+```
 
 ## Change one function, with an undo
 
@@ -167,7 +177,6 @@ The last line matters: in a folder of this size, a list of callers can be incomp
 - Plain variables in Python, such as `RATE = 1.2`, are not symbols.
 - A function that is called through a name built at run time is not found.
 - It does not check that your new text is correct code. Run your tests after an edit.
-- `find` without `--index` has no map to look in and answers with an empty list.
 :::
 
 :::code Where this lives in the code

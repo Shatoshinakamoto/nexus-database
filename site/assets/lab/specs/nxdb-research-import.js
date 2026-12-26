@@ -16,9 +16,14 @@
  *          example.
  * Cutting rule (`chunk_markdown`): lines are added to a part while the characters so far, plus the line, plus 1
  *          for the line end, are not over the part size.
- * Same file again (`import_unchanged`): the record of an import belongs to one state of the main index
- *          (`router_root` in imports.nxdbp), so a compaction voids it. Then the file is converted again and the
- *          duplicate rule of `teach_many` finds every part.
+ * Too many parts (`import_document_keyed`): the text is cut into at most 1,025 parts, one more than the store takes.
+ *          Only when there are more than 1,024 is the report marked as truncated and the rest dropped.
+ *          `whole_document` in nxdb.rs then ends `nxdb store import` with exit code 1, after the report.
+ * Same file again (`import_unchanged`): the key of the record (`import_key`) holds the topic, the name, the part
+ *          size, the kind of file, the converter and the hash of the file. The record belongs to one state of the
+ *          main index (`router_root` in imports.nxdbp), so a compaction voids it, and the record of a truncated
+ *          import is not used at all. Then the file is converted again and the duplicate rule of `teach_many`
+ *          finds every part.
  * Assumptions of this lab: every line has 63 plain characters and a line end (64 bytes), and there are no heading
  *          lines. (A heading starts a new part once the part is a quarter full.)
  */
@@ -47,6 +52,7 @@ export default {
     { path: 'crates/nxdb/src/store_import.rs', symbols: ['chunk_markdown', 'import_document_keyed', 'import_unchanged', 'DEFAULT_CHUNK_CHARS', 'MIN_CHUNK_CHARS', 'MAX_CHUNK_CHARS', 'MAX_DOC_CHUNKS', 'MAX_DOC_MARKDOWN_BYTES'] },
     { path: 'crates/nxdb/src/store_research.rs', symbols: ['normalize_url', 'refuse_link_secret', 'research_remember_at', 'lookup_with', 'MAX_PAGE_BYTES', 'expires_at'] },
     { path: 'crates/nxdb/src/store_edit.rs', symbols: ['MAX_TEXT_BYTES', 'teach_many'] },
+    { path: 'crates/nxdb/src/bin/nxdb.rs', symbols: ['whole_document', 'import_unchanged'] },
   ],
   formula: 'lines per part = floor(part size / 64);  parts = ceil(lines / lines per part), at most 1,024;  page <= 64 KiB: 1 part;  page > 256 KiB: refused;  out of date when days kept > 0 and days passed >= days kept',
   archetype: 'pipeline',
@@ -78,10 +84,9 @@ export default {
     const perPart = Math.floor(partSize / LINE);
     const wanted = whole ? 1 : Math.ceil(lines / perPart);
     const parts = fits ? Math.min(wanted, MAX_PARTS) : 0;
-    // import_document_keyed: "truncated" is set as soon as the limit of 1,024 parts is reached.
-    const truncated = fits && !whole && wanted >= MAX_PARTS;
-    // A text that needs exactly 1,024 parts loses nothing, but it gets the mark too (`parts.len() >= MAX_DOC_CHUNKS`).
-    const dropped = fits ? wanted - parts : 0;
+    // import_document_keyed: `truncated = parts.len() > MAX_DOC_CHUNKS`. A text that needs exactly 1,024 parts loses
+    // nothing and is not marked.
+    const truncated = fits && wanted > MAX_PARTS;
     // research_remember_at / lookup_with: 0 days = never out of date, else out of date from that day on.
     const stale = p.keep > 0 && LATER_DAYS >= p.keep;
     const n = (v) => v.toLocaleString('en-US');
@@ -92,19 +97,18 @@ export default {
     let cutText;
     if (!fits) cutText = 'Not reached.';
     else if (whole) cutText = 'A page of up to 64 KiB is not cut. It is stored as one text, exactly as you gave it.';
-    else if (truncated && dropped === 0) cutText = `A part takes ${perPart} lines of this example text. The text needs exactly 1,024 parts, the most NXDB takes. Nothing is dropped, but the result is marked as truncated all the same.`;
-    else if (truncated) cutText = `A part takes ${perPart} lines of this example text. The whole text would need ${n(wanted)} parts. NXDB takes at most 1,024, drops the rest and marks the result as truncated.`;
+    else if (truncated) cutText = `A part takes ${perPart} lines of this example text. The whole text would need ${n(wanted)} parts. NXDB takes at most 1,024, drops the rest and marks the result as truncated. After its report, nxdb store import ends with exit code 1.`;
     else cutText = `Lines are added to a part until the next one would pass ${n(partSize)} characters. That is ${perPart} lines of this example text, so ${n(lines)} lines give ${partsText}. A line is cut only when it is longer than a whole part.`;
 
     let last;
     if (doc) {
       last = {
         title: 'Import the same file again',
-        text: dropped > 0
-          ? 'With the same file, name, topic and part size, and all parts still there, nothing is converted or written again, until nxdb store compact runs. The dropped rest stays missing. A larger part size takes in more.'
-          : 'With the same file, name, topic and part size, and all parts still there, nothing is converted or written again. After nxdb store compact the file is converted once more, but its parts are found and not stored twice.',
+        text: truncated
+          ? 'A document that was cut is converted and cut again each time. Its parts are found and not stored twice, and the dropped rest stays missing. Use a larger part size, or put the rest into a second document and import that.'
+          : 'With the same file, name, topic, part size and converter, and all parts still there, nothing is converted or written again. After nxdb store compact the file is converted once more, but its parts are found and not stored twice.',
         state: truncated ? 'warn' : 'ok',
-        kv: [['Converted again', 'no'], ['New parts', 0]],
+        kv: [['Converted again', truncated ? 'yes' : 'no'], ['New parts', 0]],
       };
     } else if (!fits) {
       last = {
@@ -204,7 +208,7 @@ export default {
   // 6. Page of 260 KiB: over 256 KiB, refused: 0.
   // 7. 100 KiB page kept 7 days, asked after 7 days: 7 >= 7, out of date. Its 26 parts are still stored.
   // 8. The same kept 8 days: 7 < 8, still fresh.
-  // 9. Document, 448 KiB, parts of 500: 7,168 / 7 = 1,024 exactly. Nothing is dropped, but it is marked as truncated.
+  // 9. Document, 448 KiB, parts of 500: 7,168 / 7 = 1,024 exactly. That is not over 1,024: nothing is dropped, no mark.
   checks: [
     { params: { size: 100, part: 4000, keep: 0 }, mode: 'doc', metric: 26, states: ['ok', 'ok', 'ok', 'ok', 'ok'] },
     { params: { size: 100, part: 500, keep: 0 }, mode: 'doc', metric: 229, states: ['ok', 'ok', 'ok', 'ok', 'ok'] },
@@ -214,6 +218,6 @@ export default {
     { params: { size: 260, part: 4000, keep: 0 }, mode: 'page', metric: 0, states: ['ok', 'bad', 'bad', 'bad', 'bad'] },
     { params: { size: 100, part: 4000, keep: 7 }, mode: 'again', metric: 26, states: ['ok', 'ok', 'ok', 'ok', 'warn'] },
     { params: { size: 100, part: 4000, keep: 8 }, mode: 'again', metric: 26, states: ['ok', 'ok', 'ok', 'ok', 'ok'] },
-    { params: { size: 448, part: 500, keep: 0 }, mode: 'doc', metric: 1024, states: ['ok', 'ok', 'warn', 'warn', 'warn'] },
+    { params: { size: 448, part: 500, keep: 0 }, mode: 'doc', metric: 1024, states: ['ok', 'ok', 'ok', 'ok', 'ok'] },
   ],
 };

@@ -178,6 +178,8 @@ the service account only.</li>
 own tokens for reuse, as <code>serve</code> will.</li>
 <li>Restart <code>nxdb serve</code>. The file is read at start only.</li>
 </ol>
+<p>The server's own folder may be empty when it only serves tenants (a warning on stderr). A store in it that does not open, or
+whose router file fails its check, stops the start and so all tenants; a damaged store of a tenant does not stop the others.</p>
 <p>To revoke a token, remove its digest and restart.</p>
 <h2 id="risks-of-misconfiguring-it">Risks of misconfiguring it</h2>
 <ul>

@@ -55,12 +55,19 @@ The handbook says 1.8 bar, so the second sentence lost its source. `nxdb noteboo
 ## How the check works
 
 1. The program finds the passages again in the store. It never takes them from the caller.
-2. It removes all marks such as `[S1]` that the model wrote, and cuts the answer into sentences.
-3. It compares each sentence with the shown passages. It looks for the numbers, quoted words and `code` words, and at
-   least 60 % of the other telling words must be there. Words of your question do not count.
-4. A sentence without a source stays, with the note "not found in your sources".
+2. It removes all marks such as `[S1]` that the model wrote, and cuts the answer into sentences. Each item of a list,
+   each row of a table, each heading and each paragraph counts as a sentence of its own.
+3. It compares each sentence with the shown passages. Every value in the sentence must be equal to a value of the
+   passage: numbers with their sign and unit, amounts of money, dates and times, names with a digit such as E3, `code`
+   and "quotations". At least 60 % of the other telling words must be there too. Words of your question do not count.
+4. A sentence without a source stays, with the note "not found in your sources". Only a sentence that says nothing but
+   "not in the sources" is left out.
 
-So a source tells you where to look. It is not a proof that a number or a "not" is right: open the passage to see.
+So "8 bar" gets no source from a passage that says 1.8 bar, and neither does "1.8 psi". The same value in another common
+spelling does get its source: `10ms` and `10 milliseconds`, `1,500` and `1500`, `2026-12-22` and `22 December 2026`.
+
+A source tells you where to look. It is not a proof that the sentence is true, because the words around a value are only
+counted. Open the passage when a "not" or an "at most" decides.
 
 The model sees only passages of the sources that you named: the six that share the most words with the question. A long
 one is shortened to 1,000 characters around the best sentence. If nothing fits, `refused` is `true` and you need no
@@ -83,7 +90,7 @@ nxdb notebook prompt notes "When are the backups made?" --topic work/server/back
 ```
 
 This holds for choosing the passages only. In step 3 above a word still has to stand in the passage as it is in the
-sentence.
+sentence, and "pumps" is not "pump".
 
 - `--overview` in place of the question asks for a short overview.
 - `--expect` with the `shown_digest` from step 1 refuses the check when the shown text has changed.
@@ -92,8 +99,8 @@ sentence.
 ## Roles: who should do this?
 
 A *role* is a text file that describes a specialist. A folder with such files, sorted into sub-folders called
-divisions, is a *roster*. It needs at least two roles; with only one, `roles pick` refuses. File and folder names use
-small letters, digits and hyphens only.
+divisions, is a *roster*. A new role store needs at least two roles; with only one, the import refuses and writes
+nothing. File and folder names use small letters, digits and hyphens only.
 Save these two files:
 
 ```md title="roster/garden/tree-surgeon.md"
@@ -117,7 +124,11 @@ nxdb roles import roster rolestore
 nxdb roles pick rolestore "When should I prune the apple tree?"
 ```
 
-The answer names the division `garden` and the role `tree-surgeon`. Up to five roles that share words with the task
+The import ends with exit code 1 when it could take only a part. Its report then names the files it could not use under
+`errors`. Under `cut` it names the roles whose text is too long: only the beginning of such a text is in the store. All
+other roles are taken as they are.
+
+The pick names the division `garden` and the role `tree-surgeon`. Up to five roles that share words with the task
 vote for their division; a better match counts more. `--mode tree` walks from division to role instead, and names a role
 even when nothing fits. The program only names a role.
 
@@ -125,21 +136,26 @@ even when nothing fits. The program only names a role.
 
 ```gen measured head="Test|Result"
 Can a model read the asked fact in the passages shown? 88 questions | yes for 86; before a change it was 73 || | **All** | **88** | **87** | **83** | **86** | **73** | **86** | || docs/research/nxdb91-notebook-retrieval.md
-The same 88 questions with and without word forms: the right passage stood first | 57 with, 55 without || `readable_first` rose from `55 -> 57` of 88 || docs/research/nxdb97-notebook-inflections.md
+The same 88 questions with and without word forms: the right passage stood first | 58 with, 55 without || the 88 questions written by people it came first 58 times instead of 55 || docs/research/nxdb97-notebook-inflections.md
 12 new questions, written before the change: the right passage stood first | 8 with, 8 without || | First passage | 8 / 12 | 8 / 12 | || docs/research/nxdb97-notebook-inflections.md
 Copied sentences that got their source, in 263 questions | 261 || true sentences cited (NXDB / catdb) | 261 / 261 | 261 / 261 || docs/research/nxdb91-notebook-retrieval.md
 The same made-up sentence added to each answer: times it got a source | 0 || made-up sentences cited (NXDB / catdb) | 0 / 0 | 0 / 0 || docs/research/nxdb91-notebook-retrieval.md
+Hard test: sentences with a wrong value that got no source | 122 of 130 || a wrong value got no source in 122 of 130 cases || docs/SECURITY-LOG.md
+Hard test: true sentences that got their source | 103 of 121 || a true sentence got its source in 103 of 121 || docs/SECURITY-LOG.md
 Tasks for which the right division was picked, 283 roles | 123 of 184 || | held-out 184, search (default) | 123 | || docs/research/nxdb54-notebook-roles.md
 The same with `--mode tree` | 88 of 184 || | held-out 184, tree | 88 | || docs/research/nxdb54-notebook-roles.md
 ```
 
-Word forms help a little, and no fact that could be read before was lost. The sentences came from a script. The made-up
-one was always about giraffes on the moon, so this was an easy test; true sentences with one wrong word were not tried.
+Word forms help a little, and no fact that could be read before was lost. The copied sentences came from a script, and the
+made-up one was always about giraffes on the moon, so that was an easy test. It was made with an earlier check that was
+less strict. The sentences of the hard test were written by the project itself for this purpose. They do not say how often
+a real model makes such a mistake.
 One task in three went to the wrong division, so treat a pick as a suggestion.
 
 :::secure How it is kept safe
-- If a file that it has to read is damaged, there is no answer at all (NIST SI-7, CWE-345). With `--doc` that is every
-  file of the store.
+- If a damaged file may hold a part of your sources, there is no answer at all (NIST SI-7, CWE-345). With `--doc`, a
+  damaged file in a topic without any part of the document is left out. The answer then counts it under
+  `partitions_unreadable` and says that parts may be missing.
 - The marks of chat programs inside passages are broken up. The check, not the model, decides about sources.
 - A role file can ask for tools. Such requests are counted and never granted. Phrases from a short list, such as
   "ignore previous instructions", are only reported, under `flagged`.
@@ -147,8 +163,14 @@ One task in three went to the wrong division, so treat a pick as a suggestion.
 :::
 
 :::honest What the check cannot see
-- **It compares words, not truth.** "Code E3 does *not* mean that the water pressure is too low" also gets the source
-  `[S1]`, and so does "too high". When it matters, open the passage, above all for numbers.
+- **It compares values and words, not meaning.** "Code E3 does *not* mean that the water pressure is too low" also gets
+  the source `[S1]`, and so do "too high" and "at most 1.8 bar". When it matters, open the passage.
+- It does not see which word a value belongs to. When a passage says "8 cores and 16 threads", the sentence "16 cores and
+  8 threads" gets the source. When it says "3 desks and 5 chairs", "5 desks" does.
+- A number that the answer writes as a word is not compared: "until the gauge shows two bar" gets the source above.
+- Some true sentences get no source because of their form: amounts are not converted ("1,000 m" for "1 km"), and "1.500"
+  is read as one and a half, also in a German text. A sentence without any value that only repeats words of your question
+  gets none either.
 - A true sentence in very different words, or about a part that was not shown, is marked "not found".
 - If your document is wrong, the cited answer is wrong too.
 - A pick needs shared words. "My bike makes a noise" finds no role above, because the file says "bicycle".

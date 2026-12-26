@@ -112,6 +112,7 @@ nxdb body verify my-agent
 {
   "format": "nxdb-embodied-v12",
   "records": 4,
+  "head": "630a79d72b172677656520ef440f38756d7f4eebbb4c7499587ab8d92133fa76",
   "checkpoint_matches": true,
   "torn_tail": false
 }
@@ -121,6 +122,16 @@ If the power fails in the middle of a line, `torn_tail` is true. The next write 
 lines stay. That is the only repair of the journal the program makes. If a finished line or the checkpoint was
 changed, `verify` stops with a message such as `journal record 1 does not match its hash`, and a part that needs the
 damaged piece refuses to answer. Then you need a copy. Any backup tool can copy the folder while nothing writes to it.
+
+If the newest lines are cut off and no summary holds them yet, the journal just looks shorter. To notice that as well,
+note the `head`, the hash of the newest line, on another computer. Later, give it to the check:
+
+```sh
+nxdb body verify my-agent --head 630a79d72b172677656520ef440f38756d7f4eebbb4c7499587ab8d92133fa76
+```
+
+`"head_found": true` means that the line you noted is still there. If it is gone, the answer is `false` and the command
+ends with exit code 1. Your own `head` looks different from ours, because the time is part of it.
 
 Use the same or a newer `nxdb` for a body that a newer one has written. An older program does not open what it does not
 know, and it may call a healthy body damaged. A body can carry a list of the features a program must know. `nxdb` reads
@@ -177,17 +188,18 @@ line offers 30 body tools. More parts are switched on by name with `--stores`, f
 - Names on screens are hashed and typed text is not stored. A line holds at most 32 KiB, so a runaway program cannot
   write one huge record (CWE-400).
 - One program writes at a time. A second one waits five seconds and then gives up with
-  `another process is writing this body`. Readers do not have to wait.
+  `another process is writing this body`. Readers do not have to wait. An MCP server with `--allow-write` takes its turn
+  only while a tool runs, so your own commands and a second server can write in between.
 :::
 
 :::honest What it does not do
 - The hashes show damage and careless edits. They use no secret key, so someone who can write to the folder could
-  build a new, valid journal. If the newest whole lines are lost before a fold, the journal just looks shorter, and
-  `verify` cannot tell. Keep copies elsewhere.
+  build a new, valid journal. A `head` that you noted on another computer shows that, and a cut end too. It says nothing
+  about lines written after you noted it. After a `trim`, note a new one, because the old lines are gone.
 - Only values in the vault are encrypted. Task titles, results, file names, links and the names of clicked buttons are
   plain text in the journal.
-- While an MCP server runs with `--allow-write`, it is the one writer. Commands that change the body fail until it
-  stops.
+- An MCP server that was started with an older `nxdb` may keep the body to itself until it ends, and your commands then
+  fail. Restart it after an update.
 - It does not decide anything. The parts give an agent facts and advice; whether it listens is up to the program
   around the model.
 :::

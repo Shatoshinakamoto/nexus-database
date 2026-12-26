@@ -47,7 +47,7 @@ Eight tokens a second at best, and the thing in the way is memory speed, not the
 | The speed limit for a model on a machine | works | `nxdb bound --model M --machine H` |
 | Two built-in models, three built-in machines | works | `deepseek-v3`, `twil-8b`; `low-end-laptop`, `desktop-5900x`, `gpu-24gb` |
 | Your own machine or model | works | a JSON file instead of the name |
-| Bytes stored per weight | 0.5625 (about 4.5 bits) unless you say otherwise | `--bpp 2.0` for 16-bit weights |
+| Bytes stored per weight, built-in models | 0.5625 (about 4.5 bits) unless you say otherwise | `--bpp 2.0` for 16-bit weights |
 | Tokens made in one pass over the weights | 1 unless you say otherwise | `--tokens-per-pass 1..64` |
 | Share of the experts already in memory | worked out from what fits | `--hit 0..1` with a figure you measured |
 | Time for a whole answer | works | `--tokens N` |
@@ -79,7 +79,8 @@ nxdb bound --model deepseek-v3 --machine desktop-5900x --hit 0.9
 ```
 
 If nine tenths of the experts were already in memory, the desktop could reach 2.29 tokens a second instead of 0.58.
-Nobody measured that 0.9; it is a "what if".
+Nobody measured that 0.9; it is a "what if". For a model without experts `--hit` changes nothing, and the notes in the
+answer say `the hit rate was not used: this model has no routed experts`.
 
 ### Your own machine
 
@@ -99,7 +100,8 @@ nxdb bound --model twil-8b --machine my-laptop.json
 
 The answer is 5.06 tokens a second, held up by memory. A model file has five fields: `name`, `always_params`,
 `routed_active_params`, `routed_total_params` and `bytes_per_param`. With such a file the size per weight comes from
-the file, and `--bpp` is not used.
+the file. `--bpp` together with a model file is refused with exit code 2, and the message tells you to change
+`bytes_per_param` in the file.
 
 ## How it works, step by step
 
@@ -132,6 +134,15 @@ nxdb bandwidth-plan 50 --devices my-drives.json
 "recommendation": "Place 50.00 GB working set on 'ssd' (1.2 GB/s, 41666.67 ms full-pass scan)."
 ```
 
+If no single place is large enough, `"selected_tier"` is `null` and the last line says how to divide the data, the
+fastest place first. If all places together are too small, it says how much is missing. For 1,020 GB and for 5,000 GB
+on the same list:
+
+```text title="two answers, the last line of each"
+"recommendation": "No single tier holds 1020.00 GB. Split it, fastest first: 32.00 GB on 'memory', 988.00 GB on 'ssd'."
+"recommendation": "5000.00 GB do not fit: the 2 listed devices hold 1032.00 GB together. Add at least 3968.00 GB or use a smaller working set."
+```
+
 ## Worked examples from the study
 
 These are **calculated** with the same command, not measured. The laptop has 16 GB of memory, 10 GB of it for the
@@ -147,8 +158,8 @@ The same 8B model, graphics card | 182 tokens a second, held up by memory; 3 min
 ```
 
 :::secure How it is kept safe
-- Zero and negative sizes are refused, for example with `machine numbers must be finite and > 0`. A strange but
-  positive figure is accepted, and then the answer is strange too.
+- Zero and negative sizes are refused, for example with `machine numbers must be finite and > 0`. A `--hit` outside 0
+  to 1 is refused for every model. A strange but positive figure is accepted, and then the answer is strange too.
 - A mistyped option such as `--hti 0.9` stops the command with exit code 2, so you do not read a figure that was worked
   out without it.
 - A model or machine file may be at most 64 MiB, a drive list 1 MiB with at most 1,024 entries. The limit is applied
@@ -167,8 +178,8 @@ The same 8B model, graphics card | 182 tokens a second, held up by memory; 3 min
   true figure is usually better.
 - A graphics card is only a memory size and a few speeds here. Several cards, or a model shared between card and
   processor, cannot be described.
-- When nothing on the list is large enough, `nxdb bandwidth-plan` answers `"selected_tier": null` and a fixed sentence
-  about splitting. It does not work out the split.
+- `nxdb bandwidth-plan` divides by size only. It uses the full sizes in your list, not the space that is still free, and
+  it does not know which part of your data is read most often. It ends with exit code 0 even when the data does not fit.
 - Nothing on this page was tried on Windows.
 :::
 

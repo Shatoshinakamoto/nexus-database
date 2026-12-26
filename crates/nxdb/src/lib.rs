@@ -156,6 +156,8 @@ pub mod lookup;
 /// NXDB-45: per-partition family / modality / executor / layer-kind records, executor picking, multi-model bundles.
 pub mod hetero;
 pub mod lineage;
+/// NXDB-73: `nexus-bench evidence` lines beside a merged or grown model, and fair comparisons.
+pub mod lineage_evidence;
 pub mod mcp;
 /// NXDB-58.4: the embodied body's MCP tools (atlas, ledger, code graph; nexus-embodb names).
 pub mod mcp_body;
@@ -163,6 +165,9 @@ pub mod mcp_body;
 pub mod mcp_lessons;
 /// NXDB-60a: native model schema (model, layer, global and row-table records).
 pub mod model;
+/// NXDB-100: records of other computers are read from named fields only, never from bare lists. Public so that
+/// nexus-engine's `nexus-embodb`, which reads the same pack format, takes exactly the same texts (NXDB-101).
+pub mod named_json;
 /// NXDB-54: notebook: answers from picked sources only, citations attached by the system (catdb NTI-107).
 pub mod notebook;
 /// NXDB-44: declared polyglot `.nxm` v2.1 composite (NXDB folders as components) and read-only `.nexus` extent view.
@@ -186,8 +191,11 @@ pub mod serve;
 pub mod serve_packs;
 /// NXDB-58.W3: skills and recipes k publishers agree on, over the pack commons (ENW-3).
 pub mod serve_consensus;
-/// NXDB-58.W2/W13 routes of `nxdb serve --embodied`: body directory and reputation.
+/// NXDB-58.W2/W13 and NXDB-68 routes of `nxdb serve --embodied`: body directory, reputation and gap board.
 pub mod serve_embodied;
+/// NXDB-68: the gap board: what agents cannot do yet, reported by machines in the P2P-AI gateway's format.
+pub mod serve_gaps;
+pub mod serve_intents;
 /// Audit 2026-12-19: per-tenant isolation and quotas for `nxdb serve` (tenants file of token digests).
 pub mod serve_tenants;
 pub mod serve_votes;

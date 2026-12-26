@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>When a sentence of an answer gets a source label · NEXUS Database</title>
-<meta name="description" content="A model answers a question from documents you picked. NXDB does not trust the source labels the model writes. It removes them and checks each sentence itself. A sentence gets a label only if one passage shown to the model holds its numbers and quotes as written and at least 60 % of its own words.">
+<meta name="description" content="A model answers a question from documents you picked. NXDB does not trust the source labels the model writes. It removes them and checks each sentence itself. A sentence gets a label only if one passage shown to the model holds the same numbers, dates and quotes and at least 60 % of its own words.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="When a sentence of an answer gets a source label">
-<meta property="og:description" content="A model answers a question from documents you picked. NXDB does not trust the source labels the model writes. It removes them and checks each sentence itself. A sentence gets a label only if one passage shown to the model holds its numbers and quotes as written and at least 60 % of its own words.">
+<meta property="og:description" content="A model answers a question from documents you picked. NXDB does not trust the source labels the model writes. It removes them and checks each sentence itself. A sentence gets a label only if one passage shown to the model holds the same numbers, dates and quotes and at least 60 % of its own words.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
@@ -45,16 +45,17 @@
 <article class="content prose">
 
 <h1>When a sentence of an answer gets a source label</h1>
-<p class="lead">A model answers a question from documents you picked. NXDB does not trust the source labels the model writes. It removes them and checks each sentence itself. A sentence gets a label only if one passage shown to the model holds its numbers and quotes as written and at least 60 % of its own words.</p>
+<p class="lead">A model answers a question from documents you picked. NXDB does not trust the source labels the model writes. It removes them and checks each sentence itself. A sentence gets a label only if one passage shown to the model holds the same numbers, dates and quotes and at least 60 % of its own words.</p>
 <p><span class="chip chip-warn">Off by default. You switch it on</span> Separate commands: nxdb notebook prompt gives the text for the model, and nxdb notebook check with --answer-file adds the labels to its answer.</p>
 <div class="lab-embed" data-lab-scene="nxdb-notebook-lessons-tiers"></div>
 <aside class="callout plain"><p class="callout-title">How to read this lab</p><div class="callout-body"><p>The <strong>Claude view</strong> walks through the steps one at a time. The <strong>Gemini view</strong> charts the main number across the whole range of the first slider and marks your setting. Move a slider or pick another case and both views work the result out again. Numbers are worked out in your browser from the formula. They are not measurements.</p></div></aside>
 <h2 id="formula">Formula</h2>
-<div class="code" data-lang="text" data-title="Formula"><div class="code-title">Formula</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">support = claim words found in the passage ÷ claim words;  a passage without the exact numbers and quotes is skipped;  give the label of the best passage if its support ≥ 0.6, else none</code></pre></div>
+<div class="code" data-lang="text" data-title="Formula"><div class="code-title">Formula</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">support = claim words found in the passage ÷ claim words;  a passage that lacks a number, date, quote or name with a digit of the sentence is skipped;  give the label of the best passage if its support ≥ 0.6, else none</code></pre></div>
 <h2 id="where-this-is-in-the-code">Where this is in the code</h2>
 <p>The model in this lab follows these files. The names after each file are the functions, types or constants it uses.</p>
 <ul>
-<li><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/notebook.rs"><code>crates/nxdb/src/notebook.rs</code></a>: <code>attribute</code>, <code>SUPPORT_SHARE</code>, <code>exact_spans</code>, <code>words</code>, <code>strip_labels</code>, <code>split_sentences</code>, <code>SHOWN</code>, <code>to_markdown</code></li>
+<li><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/notebook.rs"><code>crates/nxdb/src/notebook.rs</code></a>: <code>attribute</code>, <code>SUPPORT_SHARE</code>, <code>words</code>, <code>strip_labels</code>, <code>split_sentences</code>, <code>sentences</code>, <code>SHOWN</code>, <code>to_markdown</code></li>
+<li><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/notebook_spans.rs"><code>crates/nxdb/src/notebook_spans.rs</code></a>: <code>spans</code>, <code>Passage</code>, <code>holds</code>, <code>equal</code>, <code>canonical</code></li>
 <li><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a>: <code>run_notebook</code></li>
 </ul>
 

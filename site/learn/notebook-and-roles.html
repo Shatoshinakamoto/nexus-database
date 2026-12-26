@@ -72,12 +72,18 @@ Sources:
 <h2 id="how-the-check-works">How the check works</h2>
 <ol>
 <li>The program finds the passages again in the store. It never takes them from the caller.</li>
-<li>It removes all marks such as <code>[S1]</code> that the model wrote, and cuts the answer into sentences.</li>
-<li>It compares each sentence with the shown passages. It looks for the numbers, quoted words and <code>code</code> words, and at
-least 60 % of the other telling words must be there. Words of your question do not count.</li>
-<li>A sentence without a source stays, with the note &quot;not found in your sources&quot;.</li>
+<li>It removes all marks such as <code>[S1]</code> that the model wrote, and cuts the answer into sentences. Each item of a list,
+each row of a table, each heading and each paragraph counts as a sentence of its own.</li>
+<li>It compares each sentence with the shown passages. Every value in the sentence must be equal to a value of the
+passage: numbers with their sign and unit, amounts of money, dates and times, names with a digit such as E3, <code>code</code>
+and &quot;quotations&quot;. At least 60 % of the other telling words must be there too. Words of your question do not count.</li>
+<li>A sentence without a source stays, with the note &quot;not found in your sources&quot;. Only a sentence that says nothing but
+&quot;not in the sources&quot; is left out.</li>
 </ol>
-<p>So a source tells you where to look. It is not a proof that a number or a &quot;not&quot; is right: open the passage to see.</p>
+<p>So &quot;8 bar&quot; gets no source from a passage that says 1.8 bar, and neither does &quot;1.8 psi&quot;. The same value in another common
+spelling does get its source: <code>10ms</code> and <code>10 milliseconds</code>, <code>1,500</code> and <code>1500</code>, <code>2026-12-22</code> and <code>22 December 2026</code>.</p>
+<p>A source tells you where to look. It is not a proof that the sentence is true, because the words around a value are only
+counted. Open the passage when a &quot;not&quot; or an &quot;at most&quot; decides.</p>
 <p>The model sees only passages of the sources that you named: the six that share the most words with the question. A long
 one is shortened to 1,000 characters around the best sentence. If nothing fits, <code>refused</code> is <code>true</code> and you need no
 model.</p>
@@ -91,7 +97,7 @@ model.</p>
   <span class="hljs-punctuation">]</span>
 <span class="hljs-punctuation">}</span></code></pre></div>
 <p>This holds for choosing the passages only. In step 3 above a word still has to stand in the passage as it is in the
-sentence.</p>
+sentence, and &quot;pumps&quot; is not &quot;pump&quot;.</p>
 <ul>
 <li><code>--overview</code> in place of the question asks for a short overview.</li>
 <li><code>--expect</code> with the <code>shown_digest</code> from step 1 refuses the check when the shown text has changed.</li>
@@ -99,8 +105,8 @@ sentence.</p>
 </ul>
 <h2 id="roles-who-should-do-this">Roles: who should do this?</h2>
 <p>A <em>role</em> is a text file that describes a specialist. A folder with such files, sorted into sub-folders called
-divisions, is a <em>roster</em>. It needs at least two roles; with only one, <code>roles pick</code> refuses. File and folder names use
-small letters, digits and hyphens only.
+divisions, is a <em>roster</em>. A new role store needs at least two roles; with only one, the import refuses and writes
+nothing. File and folder names use small letters, digits and hyphens only.
 Save these two files:</p>
 <div class="code" data-lang="md" data-title="roster/garden/tree-surgeon.md"><div class="code-title">roster/garden/tree-surgeon.md</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">---
 name: Tree surgeon
@@ -114,18 +120,24 @@ name: Bicycle mechanic
 You repair bicycles. Explain each step and warn when brakes are not safe.</code></pre></div>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb roles import roster rolestore
 nxdb roles pick rolestore <span class="hljs-string">&quot;When should I prune the apple tree?&quot;</span></code></pre></div>
-<p>The answer names the division <code>garden</code> and the role <code>tree-surgeon</code>. Up to five roles that share words with the task
+<p>The import ends with exit code 1 when it could take only a part. Its report then names the files it could not use under
+<code>errors</code>. Under <code>cut</code> it names the roles whose text is too long: only the beginning of such a text is in the store. All
+other roles are taken as they are.</p>
+<p>The pick names the division <code>garden</code> and the role <code>tree-surgeon</code>. Up to five roles that share words with the task
 vote for their division; a better match counts more. <code>--mode tree</code> walks from division to role instead, and names a role
 even when nothing fits. The program only names a role.</p>
 <h2 id="what-was-measured">What was measured</h2>
-<div class="table-wrap"><table><thead><tr><th>Test</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Can a model read the asked fact in the passages shown? 88 questions</td><td>yes for 86; before a change it was 73</td><td><a href="../reference/research/nxdb91-notebook-retrieval.html">research/nxdb91-notebook-retrieval</a></td></tr><tr><td>The same 88 questions with and without word forms: the right passage stood first</td><td>57 with, 55 without</td><td><a href="../reference/research/nxdb97-notebook-inflections.html">research/nxdb97-notebook-inflections</a></td></tr><tr><td>12 new questions, written before the change: the right passage stood first</td><td>8 with, 8 without</td><td><a href="../reference/research/nxdb97-notebook-inflections.html">research/nxdb97-notebook-inflections</a></td></tr><tr><td>Copied sentences that got their source, in 263 questions</td><td>261</td><td><a href="../reference/research/nxdb91-notebook-retrieval.html">research/nxdb91-notebook-retrieval</a></td></tr><tr><td>The same made-up sentence added to each answer: times it got a source</td><td>0</td><td><a href="../reference/research/nxdb91-notebook-retrieval.html">research/nxdb91-notebook-retrieval</a></td></tr><tr><td>Tasks for which the right division was picked, 283 roles</td><td>123 of 184</td><td><a href="../reference/research/nxdb54-notebook-roles.html">research/nxdb54-notebook-roles</a></td></tr><tr><td>The same with <code>--mode tree</code></td><td>88 of 184</td><td><a href="../reference/research/nxdb54-notebook-roles.html">research/nxdb54-notebook-roles</a></td></tr></tbody></table></div>
-<p>Word forms help a little, and no fact that could be read before was lost. The sentences came from a script. The made-up
-one was always about giraffes on the moon, so this was an easy test; true sentences with one wrong word were not tried.
+<div class="table-wrap"><table><thead><tr><th>Test</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Can a model read the asked fact in the passages shown? 88 questions</td><td>yes for 86; before a change it was 73</td><td><a href="../reference/research/nxdb91-notebook-retrieval.html">research/nxdb91-notebook-retrieval</a></td></tr><tr><td>The same 88 questions with and without word forms: the right passage stood first</td><td>57 with, 55 without</td><td><a href="../reference/research/nxdb97-notebook-inflections.html">research/nxdb97-notebook-inflections</a></td></tr><tr><td>12 new questions, written before the change: the right passage stood first</td><td>8 with, 8 without</td><td><a href="../reference/research/nxdb97-notebook-inflections.html">research/nxdb97-notebook-inflections</a></td></tr><tr><td>Copied sentences that got their source, in 263 questions</td><td>261</td><td><a href="../reference/research/nxdb91-notebook-retrieval.html">research/nxdb91-notebook-retrieval</a></td></tr><tr><td>The same made-up sentence added to each answer: times it got a source</td><td>0</td><td><a href="../reference/research/nxdb91-notebook-retrieval.html">research/nxdb91-notebook-retrieval</a></td></tr><tr><td>Hard test: sentences with a wrong value that got no source</td><td>122 of 130</td><td><a href="../reference/SECURITY-LOG.html">SECURITY-LOG</a></td></tr><tr><td>Hard test: true sentences that got their source</td><td>103 of 121</td><td><a href="../reference/SECURITY-LOG.html">SECURITY-LOG</a></td></tr><tr><td>Tasks for which the right division was picked, 283 roles</td><td>123 of 184</td><td><a href="../reference/research/nxdb54-notebook-roles.html">research/nxdb54-notebook-roles</a></td></tr><tr><td>The same with <code>--mode tree</code></td><td>88 of 184</td><td><a href="../reference/research/nxdb54-notebook-roles.html">research/nxdb54-notebook-roles</a></td></tr></tbody></table></div>
+<p>Word forms help a little, and no fact that could be read before was lost. The copied sentences came from a script, and the
+made-up one was always about giraffes on the moon, so that was an easy test. It was made with an earlier check that was
+less strict. The sentences of the hard test were written by the project itself for this purpose. They do not say how often
+a real model makes such a mistake.
 One task in three went to the wrong division, so treat a pick as a suggestion.</p>
 <aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
-<li>If a file that it has to read is damaged, there is no answer at all (NIST SI-7, CWE-345). With <code>--doc</code> that is every
-file of the store.</li>
+<li>If a damaged file may hold a part of your sources, there is no answer at all (NIST SI-7, CWE-345). With <code>--doc</code>, a
+damaged file in a topic without any part of the document is left out. The answer then counts it under
+<code>partitions_unreadable</code> and says that parts may be missing.</li>
 <li>The marks of chat programs inside passages are broken up. The check, not the model, decides about sources.</li>
 <li>A role file can ask for tools. Such requests are counted and never granted. Phrases from a short list, such as
 &quot;ignore previous instructions&quot;, are only reported, under <code>flagged</code>.</li>
@@ -134,8 +146,14 @@ file of the store.</li>
 </div></aside>
 <aside class="callout honest"><p class="callout-title">What the check cannot see</p><div class="callout-body">
 <ul>
-<li><strong>It compares words, not truth.</strong> &quot;Code E3 does <em>not</em> mean that the water pressure is too low&quot; also gets the source
-<code>[S1]</code>, and so does &quot;too high&quot;. When it matters, open the passage, above all for numbers.</li>
+<li><strong>It compares values and words, not meaning.</strong> &quot;Code E3 does <em>not</em> mean that the water pressure is too low&quot; also gets
+the source <code>[S1]</code>, and so do &quot;too high&quot; and &quot;at most 1.8 bar&quot;. When it matters, open the passage.</li>
+<li>It does not see which word a value belongs to. When a passage says &quot;8 cores and 16 threads&quot;, the sentence &quot;16 cores and
+8 threads&quot; gets the source. When it says &quot;3 desks and 5 chairs&quot;, &quot;5 desks&quot; does.</li>
+<li>A number that the answer writes as a word is not compared: &quot;until the gauge shows two bar&quot; gets the source above.</li>
+<li>Some true sentences get no source because of their form: amounts are not converted (&quot;1,000 m&quot; for &quot;1 km&quot;), and &quot;1.500&quot;
+is read as one and a half, also in a German text. A sentence without any value that only repeats words of your question
+gets none either.</li>
 <li>A true sentence in very different words, or about a part that was not shown, is marked &quot;not found&quot;.</li>
 <li>If your document is wrong, the cited answer is wrong too.</li>
 <li>A pick needs shared words. &quot;My bike makes a noise&quot; finds no role above, because the file says &quot;bicycle&quot;.</li>

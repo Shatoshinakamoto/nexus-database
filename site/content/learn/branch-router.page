@@ -37,8 +37,9 @@ nxdb store query notes "first Monday of the month"
 }
 ```
 
-One of the four files was opened. `path` tells which way the router took. `nxdb compose` uses the same router and also
-[picks the sentences](focal-composer.html).
+One of the four files was opened. `path` tells which way the router took. The full answer also has a `snippet` for each
+match: up to 200 characters of the text, from the beginning, or around the matching words when they come later.
+`nxdb compose` uses the same router and also [picks the sentences](focal-composer.html).
 
 ## The three ways
 
@@ -108,7 +109,8 @@ uses it.
   changed or swapped file is left out and named under `partitions_unreadable` (CWE-345, NIST SI-7).
 - If a row of the sliced sketch fails its check, no file is ruled out by it.
 - Building sets limits on the input: 4 GiB, a million lines, 64 KiB for one line (CWE-400). Topic names may hold only
-  letters, digits, `_` and `/` (CWE-20).
+  letters, digits, `_` and `/` (CWE-20). Texts of only one topic are refused before anything is written, because a
+  router has nothing to choose between then.
 - A hash shows that a file is unchanged, not who made it. For that, [sign it](integrity-and-signatures.html).
 :::
 

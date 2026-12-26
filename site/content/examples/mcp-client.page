@@ -91,8 +91,8 @@ first line. On Linux and Mac, Ctrl+D ends it.
 If the server could not read one of its files, a warning says so, because texts may be missing then.
 
 The tool `nxdb_store_query` finds texts that hold your words in the same order. For a plain question it looks for the
-rarest group of neighbouring words, here `the backup of the shop server`. It returns the first 200 characters of each
-text.
+rarest group of neighbouring words, here `the backup of the shop server`. It returns up to 200 characters of each text:
+its beginning, or the place around the words when that is further behind.
 
 :::secure What protects you here
 - No shell is involved, so no character in a folder name can become a command (CWE-78). Folder and program are made
@@ -112,6 +112,8 @@ text.
 - The order of the words matters. The question `tomatoes frost` finds nothing, although the note says "Plant tomatoes
   after the last frost". Over HTTP, [the other client](http-client.html) gets text that was ranked and shortened. None of
   the tools that this client gets does that.
+- It asks one question and ends. A program that keeps the server running gets answers from the new state after another
+  program changed the store; the server looks before each answer.
 - A refused call gives only a short code such as `bad_arguments`. The reason in detail is not sent.
 :::
 

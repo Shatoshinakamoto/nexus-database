@@ -141,7 +141,13 @@ stay the same, also when lines move.</li>
 <p>The map is a photo, not a camera. If you rename a function in your editor, <code>find</code> still shows the old name. Two
 things bring it up to date: <code>nxdb code index</code> reads the whole folder again, and <code>read</code> or <code>replace</code> notices that a
 file has changed and reads that one file again. A change made through <code>nxdb code replace</code> is in the map at once.</p>
-<p>An answer can therefore be old, but an edit cannot hit the wrong text, as the next part shows.</p>
+<p>Leave <code>--index</code> away, and the commands in the table read the whole folder anew before they answer. That is always up to
+date and takes longer in a big folder. A warning says how many files were not read, because they were unreadable or over
+the limits above.</p>
+<p>An answer from a stored map can therefore be old, but an edit cannot hit the wrong text, as the next part shows. A map
+that is missing, damaged or made from another folder is not used. The command says so and ends with exit code 1. An empty
+list with exit code 0 means that the name is not in the map:</p>
+<div class="code" data-lang="text" data-title="answer to a find with a map that is not there"><div class="code-title">answer to a find with a map that is not there</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: nofile.nxdbp is no usable code index of this folder: make it first with `nxdb code index &lt;root&gt; --index FILE`</code></pre></div>
 <h2 id="change-one-function-with-an-undo">Change one function, with an undo</h2>
 <p>An edit needs a <a href="embodied-faculties.html">body folder</a>, because the file as it was before is kept there. Take the
 <code>sha256</code> that <code>read</code> printed; it is the fingerprint of the text you saw. Put the whole new function into <code>new.txt</code>. If
@@ -180,7 +186,6 @@ listed together.</li>
 <li>Plain variables in Python, such as <code>RATE = 1.2</code>, are not symbols.</li>
 <li>A function that is called through a name built at run time is not found.</li>
 <li>It does not check that your new text is correct code. Run your tests after an edit.</li>
-<li><code>find</code> without <code>--index</code> has no map to look in and answers with an empty list.</li>
 </ul>
 </div></aside>
 <aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">

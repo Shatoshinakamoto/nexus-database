@@ -50,12 +50,12 @@
 <div class="lab-embed" data-lab-scene="nxdb-mathlib-corpus"></div>
 <aside class="callout plain"><p class="callout-title">How to read this lab</p><div class="callout-body"><p>The <strong>Claude view</strong> walks through the steps one at a time. The <strong>Gemini view</strong> charts the main number across the whole range of the first slider and marks your setting. Move a slider or pick another case and both views work the result out again. Numbers are worked out in your browser from the formula. They are not measurements.</p></div></aside>
 <h2 id="formula">Formula</h2>
-<div class="code" data-lang="text" data-title="Formula"><div class="code-title">Formula</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">file = theorems × (text + 79 bytes);  refused when file &gt; 4 GiB, theorems &gt; 1,000,000, one line &gt; 64 KiB, or a name is not allowed;  partitions = theorems ÷ theorems per partition, rounded up</code></pre></div>
+<div class="code" data-lang="text" data-title="Formula"><div class="code-title">Formula</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">file = theorems × (text + 79 bytes);  refused when file &gt; 4 GiB, theorems &gt; 1,000,000, one line &gt; 64 KiB, a name is not allowed, or topics &lt; 2;  partitions = theorems ÷ theorems per partition, rounded up</code></pre></div>
 <h2 id="where-this-is-in-the-code">Where this is in the code</h2>
 <p>The model in this lab follows these files. The names after each file are the functions, types or constants it uses.</p>
 <ul>
 <li><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/router.rs"><code>crates/nxdb/src/router.rs</code></a>: <code>MAX_CORPUS_BYTES</code>, <code>MAX_CORPUS_LINES</code>, <code>MAX_LINE</code>, <code>MAX_TOPIC_DEPTH</code>, <code>read_jsonl</code>, <code>scan_corpus</code>, <code>valid_name</code>, <code>valid_topic</code></li>
-<li><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/store.rs"><code>crates/nxdb/src/store.rs</code></a>: <code>build</code>, <code>MAX_PARTITIONS</code>, <code>query</code>, <code>contains_seq</code>, <code>nxdb21_lean_mathlib_categorized_store_query</code></li>
+<li><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/store.rs"><code>crates/nxdb/src/store.rs</code></a>: <code>build_with_codec</code>, <code>MIN_TOPICS</code>, <code>MAX_PARTITIONS</code>, <code>query</code>, <code>contains_seq</code>, <code>nxdb21_lean_mathlib_categorized_store_query</code></li>
 </ul>
 
 </article>

@@ -98,7 +98,8 @@ const USAGE: &str = "usage:
   nxdb lineage grow <new-dir> --source DIR ... --seg SOURCE:FROM:TO ...
                [--max-parameters N] [--max-storage-bytes N] [--min-free-bytes N (default 10 GiB)]
   nxdb lineage export <dir> <new.gguf> --source DIR ...
-  nxdb lineage show <dir> --source DIR ...
+  nxdb lineage show <dir> [--source DIR ...]   (with the sources: checks them too)
+  nxdb lineage evidence <dir> --file LINES|- [--subject output|source:N]   (LINES: from `nexus-bench evidence`)
   nxdb lineage kinship <dir-a> <dir-b>
   nxdb model import <model.gguf> <new-model-dir> [--wear-ledger FILE]
   nxdb model export <model-dir> <new.gguf> [--wear-ledger FILE]
@@ -168,7 +169,7 @@ const USAGE: &str = "usage:
   nxdb body skill forget <body-dir> <name>
   nxdb body gap list <body-dir> [--app APP]
   nxdb body gap note <body-dir> --app APP --intent WORD --reason no_skill|no_route|diverged|gave_up
-  nxdb body gap reports <body-dir> --app APP --app-version VERSION [--min-count 1..1000000]
+  nxdb body gap reports <body-dir> --app APP --app-version VERSION [--min-count 1..1000000] [--key-dir DIR]
   nxdb body gap forget <body-dir> --app APP --intent WORD
   nxdb body competence assess <body-dir> <domain> [--at MOMENT]
   nxdb body competence report <body-dir>
@@ -203,6 +204,7 @@ const USAGE: &str = "usage:
   nxdb body saga rollback <body-dir> <session> [--limit 1..200]
   nxdb body explain <body-dir> <task-id> [--app APP] [--at MOMENT]
   nxdb body history <body-dir> --at MOMENT
+  nxdb body fork <body-dir> <new-body-dir> --at MOMENT
   nxdb body log <body-dir> [--from MOMENT] [--to MOMENT] [--limit 1..100000]
   nxdb code index <root> [--index FILE]
   nxdb code outline <root> <path> [--index FILE]
@@ -845,10 +847,14 @@ fn escalate_cmd(args: &[String]) -> Result<(), (u8, String)> {
     }
     let mut records = Vec::new();
     let mut unparsed = 0usize;
+    // The raw text is kept per file so that `fit` can name the file and line of a record that was already escalated.
+    let mut texts: Vec<(&str, String)> = Vec::new();
     for f in &files {
-        let (r, bad) = decision::parse_jsonl(&read_json_file(f).map_err(rt)?);
+        let text = read_json_file(f).map_err(rt)?;
+        let (r, bad) = decision::parse_jsonl(&text);
         records.extend(r);
         unparsed += bad;
+        texts.push((f, text));
     }
     // Records that parse but whose numbers cannot be true: never used, always counted (as `decide-eval` does).
     let invalid = records.iter().filter(|r| !decision::is_valid(r)).count();
@@ -866,6 +872,22 @@ fn escalate_cmd(args: &[String]) -> Result<(), (u8, String)> {
                 return Err(usage("escalate fit takes one decision file"));
             }
             let m = model()?;
+            // SECURITY: a line that carries an `escalation` field is this policy's own output (`escalate decide`),
+            // where the second model has already answered. Fitting a temperature on it trains the policy on itself
+            // and makes the stored temperature look better than it is, on every later decision (CWE-1025, CWE-754).
+            // Asked for by the benchmark thread (NXDB-74), 2026-12-26.
+            for (f, text) in &texts {
+                let bad = decision::escalated_lines(text);
+                if !bad.is_empty() {
+                    let lines: Vec<String> = bad.iter().map(|n| n.to_string()).collect();
+                    let more = if bad.len() >= decision::MAX_ESCALATED_REPORTED { ", and more" } else { "" };
+                    return Err(rt(format!(
+                        "{f}: line(s) {}{more} already carry an `escalation` field, so they are escalation output, \
+                         not plain decisions. Fit on the decisions of one model only.",
+                        lines.join(", ")
+                    )));
+                }
+            }
             let path = Path::new(flag(args, "--temps").ok_or_else(|| usage("--temps is required"))?);
             let mut temps = if path.exists() {
                 escalate::Temperatures::load(path).map_err(rt)?
@@ -1979,11 +2001,33 @@ fn cmd_lineage(args: &[String]) -> Result<(), (u8, String)> {
             print(&rep).map_err(rt)
         }
         Some("show") => {
-            let (_, l) = nxdb::lineage::open_composed(dest, &sources).map_err(rt)?;
-            let evidence_comparison = l.evaluate_evidence();
+            // Without the sources only the record is read; `sources_checked` says so.
+            let l = nxdb::lineage::read_lineage(dest).map_err(rt)?;
+            match (sources.is_empty(), l.recipe_only) {
+                (true, _) => {}
+                (false, true) => nxdb::lineage::check_sources(&l, &sources).map_err(rt)?,
+                (false, false) => drop(nxdb::lineage::open_composed(dest, &sources).map_err(rt)?),
+            }
             let out = serde_json::json!({
                 "lineage": l,
-                "evidence_comparison": evidence_comparison,
+                "output_sha256": l.output_sha256,
+                "results": l.results,
+                "evidence_comparison": l.evaluate_evidence(),
+                "sources_checked": !sources.is_empty(),
+            });
+            print(&out).map_err(rt)
+        }
+        Some("evidence") => {
+            // NXDB-73: results that `nexus-bench evidence` verified, for the output or one of its sources.
+            use nxdb::lineage_evidence::{MAX_LINE, MAX_RESULTS};
+            let file = flag(args, "--file").ok_or_else(|| usage("lineage evidence needs --file LINES"))?;
+            // SECURITY: read with a cap (CWE-400).
+            let lines = read_text_capped(file, MAX_RESULTS * (MAX_LINE + 2)).map_err(rt)?;
+            let (l, taken) = nxdb::lineage::attach_results(dest, &lines, flag(args, "--subject")).map_err(rt)?;
+            let out = serde_json::json!({
+                "taken": taken,
+                "results": l.results,
+                "evidence_comparison": l.evaluate_evidence(),
             });
             print(&out).map_err(rt)
         }
@@ -2003,7 +2047,9 @@ fn cmd_lineage(args: &[String]) -> Result<(), (u8, String)> {
             let rep = nxdb::lineage::materialize_recipe(dest, &sources, out_dir, &lim).map_err(rt)?;
             print(&rep).map_err(rt)
         }
-        _ => Err(usage("lineage needs merge, grow, export, show, kinship or materialize")),
+        _ => Err(usage(
+            "lineage needs merge, materialize, grow, export, show, evidence or kinship",
+        )),
     }
 }
 
@@ -2624,9 +2670,10 @@ fn cmd_body(args: &[String]) -> Result<(), (u8, String)> {
         "witness sign" | "witness attach" | "witness list" | "pack key" | "pack export" | "pack verify"
         | "pack import" => body_witness_pack_cmd(args, sub, d),
         _ => Err(usage(
-            "body needs init, status, verify, fold, trim, observe, record, label, plan, explain, history, log, \
+            "body needs init, status, verify, fold, trim, observe, record, a11y, label, plan, explain, history, fork, log, \
              task add|dep|next|start|finish|recover|list|checklist or \
-             skill list|compile|suggest|export|import|forget, competence assess|report|record|seed or \
+             skill list|compile|suggest|export|import|forget, gap list|note|reports|forget, \
+             competence assess|report|record|seed or \
              trail touch|end|recall|save|get|forget, wait observe|recommend, done register|list|check, \
              journal pending|status|approve|undo, vault put|list|forget, saga list|record|rollback, \
              pack key|export|verify|import, advert or witness sign|attach|list",
@@ -2949,7 +2996,17 @@ fn body_gap_competence_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (
             let app = flag(args, "--app").ok_or_else(|| usage("body gap reports needs --app"))?;
             let ver = flag(args, "--app-version").ok_or_else(|| usage("body gap reports needs --app-version"))?;
             let min = bounded_flag(args, "--min-count", 1, 1, 1_000_000)?;
-            print(&nxdb::body_gaps::reports(&Body::open(d).map_err(rt)?, app, ver, min).map_err(rt)?).map_err(rt)
+            let r = nxdb::body_gaps::reports(&Body::open(d).map_err(rt)?, app, ver, min).map_err(rt)?;
+            let mut out = serde_json::to_value(&r).map_err(|e| rt(e.to_string()))?;
+            // NXDB-68: `nxdb serve --embodied` takes a report only when its machine signed it.
+            if let Some(kd) = flag(args, "--key-dir") {
+                let key = nxdb::body_pack::load_or_create_key(Path::new(kd), d).map_err(rt)?;
+                let now = nxdb::body_receipts::now_ms();
+                let signed: Result<Vec<_>, String> =
+                    r.reports.iter().map(|x| nxdb::serve_gaps::sign(&key, x, now)).collect();
+                out["signed"] = serde_json::json!(signed.map_err(rt)?);
+            }
+            print(&out).map_err(rt)
         }
         Some("gap forget") => {
             let app = flag(args, "--app").ok_or_else(|| usage("body gap forget needs --app"))?;
@@ -3170,10 +3227,11 @@ fn body_history_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8, Str
                 Some(v) => store::parse_moment(v)
                     .ok_or_else(|| usage("--at must be YYYY-MM-DDTHH:MM:SSZ (UTC) or milliseconds since 1970"))?,
             };
-            let b = Body::fork_at(d, new_dir, at).map_err(rt)?;
+            let (b, copy) = Body::fork_at(d, new_dir, at).map_err(rt)?;
             print(&serde_json::json!({
                 "forked_to": new_dir.display().to_string(),
                 "at": at,
+                "copy": copy,
                 "status": b.status().map_err(rt)?,
             }))
             .map_err(rt)

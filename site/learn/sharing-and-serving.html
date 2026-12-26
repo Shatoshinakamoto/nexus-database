@@ -92,8 +92,10 @@ file from the <a href="../tutorials/quickstart-store.html">first tutorial</a>; s
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build corpus.jsonl notes
 <span class="hljs-built_in">export</span> NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
 nxdb serve notes</code></pre></div>
-<p>These lines are for a Linux shell. The server prints nothing and runs until you press Ctrl+C. It listens at
-<code>127.0.0.1:8787</code>, which only programs on this computer can reach. In a second window:</p>
+<p>These lines are for a Linux shell. The server prints nothing and runs until you press Ctrl+C. If the folder holds no
+store, or one that does not open, it stops at once and says so. A few options give it other work, such as <code>--tenants</code>
+below. With them it also starts in a folder without a store, and prints a warning. It listens at <code>127.0.0.1:8787</code>, which
+only programs on this computer can reach. In a second window:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">export</span> NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
 curl -H <span class="hljs-string">&quot;Authorization: Bearer <span class="hljs-variable">$NXDB_SERVE_TOKEN</span>&quot;</span> -d <span class="hljs-string">&#x27;{&quot;query&quot;:&quot;How long do I bake the bread?&quot;,&quot;budget&quot;:200}&#x27;</span> http://127.0.0.1:8787/v1/snapshot/query</code></pre></div>
 <div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
@@ -103,14 +105,22 @@ curl -H <span class="hljs-string">&quot;Authorization: Bearer <span class="hljs-
 <span class="hljs-punctuation">}</span></code></pre></div>
 <p>Without a valid token the answer is <code>{&quot;error&quot;:&quot;unauthorized&quot;}</code>. Each source names the hash of the file it came from.</p>
 <p><strong>A chat address.</strong> Programs that speak the common chat format can send their messages to <code>/v1/chat/completions</code>. No model
-runs there. The reply holds up to three texts in which the last message stands word for word, for example <code>shop server</code>,
-or the sentence <code>No matching NXDB context found.</code> For a real question, use the address above. The
+runs there. The reply holds up to three texts in which the last message stands word for word, for example <code>shop server</code>.
+Of a long text it shows about 200 characters around these words. If no text holds the whole message, the server looks for
+its rarest words that stand next to each other. If that finds nothing either, you get the sentence
+<code>No matching NXDB context found.</code> For a real question the address above is better, because it weighs all words. The
 <a href="../api/http.html">list of web addresses</a> has the rest.</p>
 <p><strong>Other computers.</strong> Without a certificate the server refuses to listen on any address except that of your own computer.
 With one it speaks TLS 1.3, the protocol behind the lock sign in a browser. <code>--addr</code> chooses the address and the port. We
 tried it on one computer; the <a href="../reference/features/network-server.html">server document</a> shows how to make a certificate:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve notes --addr 127.0.0.1:18932 --tls-cert cert.pem --tls-key key.pem</code></pre></div>
-<p><strong>After a change.</strong> Run <code>nxdb store compact notes</code>, or start the server again, so that it answers from the new state.</p>
+<p><strong>After a change.</strong> What you teach, forget or compact while the server runs counts from the next request on. You do not
+have to start it again.</p>
+<p><strong>When something cannot be read.</strong> If a single file is damaged, the answer still comes, and <code>partitions_unreadable</code> in it
+counts or names what was left out. So look there before you take an empty answer for &quot;nothing found&quot;. The chat answer has
+no such field: that address answers with status 503 when it found nothing and could not read everything. If the store does
+not open any more, both answer with 503 and <code>store unavailable</code>. A program that asks the server must be ready for this
+status.</p>
 <p><strong>Several groups, one server.</strong> A <em>tenant</em> is a group with its own store folder, its own tokens and its own limits. You
 list them in a <a href="../reference/files/nxdb-serve-tenants.html">tenants file</a>. It holds hashes of the tokens, not the tokens, and
 every group's folder must lie outside the store of the server. Check the file before you start:</p>
@@ -122,6 +132,9 @@ folder: time, path, role and result, but not the question. That includes broken 
 turned away because the server was full (counted, one line per 10 seconds at most). The lines form a chain of hashes:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve-audit verify notes/audit.jsonl</code></pre></div>
 <div class="code" data-lang="json" data-title="answer after one question, shortened"><div class="code-title">answer after one question, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;lines&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;head&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;64b13420...&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;broken_at&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>head</code> is the hash of the last line. Note it in another place. Later, <code>--head</code> with that value checks whether the log
+still holds the line. If not, the command ends with exit code 1:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve-audit verify notes/audit.jsonl --<span class="hljs-built_in">head</span> PUT-THE-NOTED-HEAD-HERE</code></pre></div>
 <div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs#L67"><code>DEFAULT_MAX_CONNS</code></a></td><td><code>64</code></td><td>Default cap on connections handled at once (each has its own thread).</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs#L69"><code>MAX_CONNS_CEILING</code></a></td><td><code>4096</code></td><td>Hard ceiling for <code>max_conns</code> (operator flag), so a typo cannot ask for unbounded threads (CWE-400).</td></tr></tbody></table></div>
 <p>The main token may ask 120 times a minute. A second token in <code>NXDB_SERVE_READER_TOKEN</code> may only read, 600 times a minute.</p>
 <h2 id="the-sealed-copy-nxdb-snapshot">The sealed copy: nxdb snapshot</h2>
@@ -159,7 +172,7 @@ check is faster, but a damaged byte inside a file can stay unseen. The answer th
 files were not read. After a wanted change, commit again. <code>nxdb db log home</code>
 shows the chain of lists. Old lists stay, old files do not: this is a check, not a backup.</p>
 <p><code>nxdb replica catalog</code> and <code>nxdb replica sync</code> copy the partition files that lie directly in one folder to another one. A
-store keeps its texts in a sub-folder, so for a store use <code>nxdb snapshot</code>.</p>
+store keeps its texts in a sub-folder, so both commands refuse a store. Use <code>nxdb snapshot</code> for it.</p>
 <aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
 <li>Only <code>/health</code> answers without a token. Tokens are compared in a way that gives no hint through timing (CWE-208).</li>
@@ -178,11 +191,14 @@ every account can read the key of the certificate (CWE-732).</li>
 can read the copy. With <code>--public</code> it does not start without that file.</li>
 <li>A copy that is handed out cannot be called back. If you forget a text later, old copies still have it.</li>
 <li><code>nxdb serve</code> cannot teach or forget. You do that on the computer with the store.</li>
-<li>The log of <code>nxdb serve</code> does not show by itself that its last line was changed or that lines were cut off its end. Note
-the <code>head</code> value somewhere else and compare.</li>
+<li>The log of <code>nxdb serve</code> does not show by itself that its last line was changed or that lines were cut off its end. Only
+a <code>head</code> value that you noted in another place shows it, and nothing vouches for the lines written after that.</li>
 <li>That log gets a line for every request, also a refused one, and nothing shortens it. Watch its size, and move it away
 while the server is stopped. It does not hold the address of the caller.</li>
 <li>Tokens are read when the server starts. To change one, start it again.</li>
+<li>If the store has <a href="../tutorials/storage-tier-plan.html">tiers</a>, questions to the server do not count as use, so files that
+it reads every day can be planned for the archive. Start it with <code>--count-uses</code> to have them counted. The counts are
+saved every 64 questions or once a minute, so stopping the server can lose the last ones.</li>
 <li>The servers were not tried between two computers yet, and web pages cannot call <code>nxdb serve</code> directly.</li>
 </ul>
 </div></aside>

@@ -11,7 +11,9 @@
  *          list of requests is 256, so one run is a short loop (CWE-400).
  * Source of every constant: `FREQ_MAX` (15), `aging_period` (10 uses per key of the store) and the "full" test
  *          `used + used / entries > cap` in cache.rs; `Store::set_cache_mb` in store.rs (0 = off, 1 MiB = 1 << 20
- *          bytes); `--cache-mb` in bin/nxdb.rs (0 by default, 0 to 1,048,576).
+ *          bytes); `--cache-mb` in bin/nxdb.rs (0 by default, 0 to 1,048,576). `SNIPPET_CHARS` (200) in cache.rs:
+ *          the characters of each text that are kept to show. `Store::reopen` (after another program's edit) starts
+ *          with an empty cache. Neither changes which requests of the replay are served from memory.
  *          The lists of requests, the 4 MiB partition and the store of 1,000 partitions are examples made for this
  *          lab, not measurements. All partitions of the lab have the same size. The cap starts at 64 MiB here
  *          because the code's default of 0 (cache off) would show nothing.
@@ -128,8 +130,8 @@ export default {
   status: 'opt-in',
   statusNote: 'Off by default (size 0). --cache-mb N switches it on, with N in MiB, for nxdb store query, store batch, store concurrency and nxdb mcp. The lab starts at 64 MiB because 0 would show nothing.',
   sources: [
-    { path: 'crates/nxdb/src/cache.rs', symbols: ['PartCache', 'get_or_load', 'touch', 'freq_of', 'FREQ_MAX', 'aging_period', 'Lookup', 'CacheStats'] },
-    { path: 'crates/nxdb/src/store.rs', symbols: ['set_cache_mb', 'cache_stats'] },
+    { path: 'crates/nxdb/src/cache.rs', symbols: ['PartCache', 'get_or_load', 'touch', 'FREQ_MAX', 'aging_period', 'SNIPPET_CHARS', 'snippet_of', 'CacheStats'] },
+    { path: 'crates/nxdb/src/store.rs', symbols: ['set_cache_mb', 'cache_stats', 'refresh', 'reopen'] },
     { path: 'crates/nxdb/src/bin/nxdb.rs', symbols: ['cache_mb'] },
   ],
   formula: 'full = used + used ÷ entries > cap;  when full, keep a new partition only if its uses > uses of the least recently used one;  a partition over the cap is used once and not kept',
@@ -226,14 +228,14 @@ export default {
         },
         {
           title: 'Read the rest from the files',
-          text: 'A request that is not served from memory opens the partition file and checks the hash (a fingerprint) of each piece it reads. Only checked data ever enters the cache.',
+          text: 'A request that is not served from memory opens the partition file and checks the hash (a fingerprint) of each piece it reads. Only checked data is kept. Of the text to show, only the first 200 characters are kept: a match behind them is shown from the file.',
           node: 3,
           state: endState,
           kv: [['Read from files', fromFiles], ['Loaded and kept', r.misses - r.tooLarge], ['Read but not kept', off ? total : r.bypassed + r.tooLarge]],
         },
         {
           title: 'Count the result',
-          text: `${r.hits} of ${count(total, 'request')} came from memory. The answers are the same with and without the cache. Only the work of reading, checking and parsing is saved.`,
+          text: `${r.hits} of ${count(total, 'request')} came from memory. The answers are the same with and without the cache. Only the work of reading, checking and parsing is saved. When another program edits the store, a running nxdb mcp starts with an empty cache.`,
           node: 1,
           state: endState,
           kv: [['From memory', r.hits, r.hits ? 'good' : 'bad'], ['From files', fromFiles], ['Kept at the end', count(r.entries, 'partition')], ['Memory in use', mib(r.used / MIB)]],

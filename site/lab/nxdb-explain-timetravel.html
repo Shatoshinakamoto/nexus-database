@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>What a store had learned at an earlier moment · NEXUS Database</title>
-<meta name="description" content="NXDB logs every edit of a store: a document taught, a document forgotten, or a compaction (edits folded into the store). Each line carries a hash of the line before, so a changed line shows. One command replays the log up to a chosen moment and counts what the store had learned by then. The log holds no document text.">
+<meta name="description" content="NXDB logs every change of a store: a text taught, a text forgotten, or a compaction (edits folded into the store). A hash in each line shows changes. The edit count of the store shows missing lines. One command replays the log up to a chosen moment and counts what was learned by then. The log holds no document text.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="What a store had learned at an earlier moment">
-<meta property="og:description" content="NXDB logs every edit of a store: a document taught, a document forgotten, or a compaction (edits folded into the store). Each line carries a hash of the line before, so a changed line shows. One command replays the log up to a chosen moment and counts what the store had learned by then. The log holds no document text.">
+<meta property="og:description" content="NXDB logs every change of a store: a text taught, a text forgotten, or a compaction (edits folded into the store). A hash in each line shows changes. The edit count of the store shows missing lines. One command replays the log up to a chosen moment and counts what was learned by then. The log holds no document text.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
@@ -45,17 +45,17 @@
 <article class="content prose">
 
 <h1>What a store had learned at an earlier moment</h1>
-<p class="lead">NXDB logs every edit of a store: a document taught, a document forgotten, or a compaction (edits folded into the store). Each line carries a hash of the line before, so a changed line shows. One command replays the log up to a chosen moment and counts what the store had learned by then. The log holds no document text.</p>
-<p><span class="chip chip-warn">Off by default. You switch it on</span> Runs only when you call nxdb store history STORE --at MOMENT. Without --at the moment is now. It reads the log and changes nothing. The other half of this feature, nxdb explain, is not shown in this lab.</p>
+<p class="lead">NXDB logs every change of a store: a text taught, a text forgotten, or a compaction (edits folded into the store). A hash in each line shows changes. The edit count of the store shows missing lines. One command replays the log up to a chosen moment and counts what was learned by then. The log holds no document text.</p>
+<p><span class="chip chip-warn">Off by default. You switch it on</span> Runs only when you call nxdb store history STORE --at MOMENT. Without --at the moment is now. It reads the log and the state of the store and changes nothing. The other half of this feature, nxdb explain, is not shown in this lab.</p>
 <div class="lab-embed" data-lab-scene="nxdb-explain-timetravel"></div>
 <aside class="callout plain"><p class="callout-title">How to read this lab</p><div class="callout-body"><p>The <strong>Claude view</strong> walks through the steps one at a time. The <strong>Gemini view</strong> charts the main number across the whole range of the first slider and marks your setting. Move a slider or pick another case and both views work the result out again. Numbers are worked out in your browser from the formula. They are not measurements.</p></div></aside>
 <h2 id="formula">Formula</h2>
-<div class="code" data-lang="text" data-title="Formula"><div class="code-title">Formula</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">believed = lines before the first one whose number, previous hash or own hash is wrong;  skipped = a line whose generation the next line repeats;  learned and not forgotten = teaches − forgets of learned documents, up to the moment</code></pre></div>
+<div class="code" data-lang="text" data-title="Formula"><div class="code-title">Formula</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">believed = lines before the first bad number or hash;  skipped = lines whose generation is used again or was never reached;  missing = edits and compactions without a line;  learned = teaches − forgets of learned documents, up to then</code></pre></div>
 <h2 id="where-this-is-in-the-code">Where this is in the code</h2>
 <p>The model in this lab follows these files. The names after each file are the functions, types or constants it uses.</p>
 <ul>
-<li><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/store_edit.rs"><code>crates/nxdb/src/store_edit.rs</code></a>: <code>history_at</code>, <code>HistoryAt</code>, <code>LogEntry</code>, <code>LOG_FILE</code>, <code>log_hash</code>, <code>learned_live</code>, <code>built_forgotten</code>, <code>uncommitted</code></li>
-<li><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a>: <code>history_at</code>, <code>parse_moment</code>, <code>first_bad_line</code></li>
+<li><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/store_edit.rs"><code>crates/nxdb/src/store_edit.rs</code></a>: <code>history_at</code>, <code>LogEntry</code>, <code>LOG_FILE</code>, <code>log_hash</code>, <code>Logged</code>, <code>log_fault</code>, <code>missing_edits</code>, <code>uncommitted</code></li>
+<li><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a>: <code>history_at</code>, <code>parse_moment</code>, <code>log_fault</code>, <code>missing_edits</code></li>
 </ul>
 
 </article>

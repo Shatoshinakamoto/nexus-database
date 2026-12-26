@@ -121,7 +121,8 @@ Sources:
 - [S1] washing-machine.md (home/laundry, passage 5)</code></pre></div>
 <p>Every sentence came with the mark <code>[S1]</code>, and the program removed all four. It then set its own. The handbook says 60
 degrees, so the third sentence has no source. It knows nothing about a pump. Both stay in the answer, so you can see what
-the model claimed. For programs there is also a list called <code>sentences</code>, with <code>cite</code> and <code>passage_id</code> for each one.</p>
+the model claimed. For programs there is also a list called <code>sentences</code>, with <code>cite</code> and <code>passage_id</code> for each one. If a
+model answers with a list or a table, each item and each row is checked for itself.</p>
 </div></section>
 <section class="step" id="step-6" data-step="6"><h3 class="step-title"><span class="step-num">6</span>Open the passage<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
 <p>The source line says <code>passage 5</code>. This shows what is really written there:</p>
@@ -136,14 +137,20 @@ the model claimed. For programs there is also a list called <code>sentences</cod
 <p><code>partition_root</code> is a hash of the file that holds the passage, a short number computed from its content.</p>
 </div></section>
 <section class="step" id="step-7" data-step="7"><h3 class="step-title"><span class="step-num">7</span>See what the check cannot see<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
-<p>Now a mistake without digits. The handbook says every three months. Save this second answer:</p>
-<div class="code" data-lang="text" data-title="answer2.txt"><div class="code-title">answer2.txt</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Clean the filter every six months. [S1]</code></pre></div>
-<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb notebook check notes <span class="hljs-string">&quot;How often should I clean the filter?&quot;</span> --doc washing-machine.md --answer-file answer2.txt</code></pre></div>
-<div class="code" data-lang="text" data-title="answer, only the first line of markdown"><div class="code-title">answer, only the first line of markdown</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Clean the filter every six months. [S1]</code></pre></div>
-<p>It gets a source although it is wrong. The check compares words. It looks for numbers written in digits. Of the other
-words it leaves out small ones like &quot;the&quot; and those of your question, and at least 60 % of the rest must be in the
-passage. Here &quot;every&quot; and &quot;months&quot; are there, &quot;six&quot; is not, and two out of three are enough. So a source tells you where
-to look. It does not say that the sentence is true. Open the passage when it matters.</p>
+<p>Now two other mistakes. The handbook says four bolts, and it is code E18 that stands for water that does not drain. Save
+this second answer:</p>
+<div class="code" data-lang="text" data-title="answer2.txt"><div class="code-title">answer2.txt</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Take out the six transport bolts. [S1]
+Code E17 means that the water does not drain. [S1]</code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb notebook check notes <span class="hljs-string">&quot;What should I know about this machine?&quot;</span> --doc washing-machine.md --answer-file answer2.txt</code></pre></div>
+<div class="code" data-lang="text" data-title="answer, only the first two lines of markdown"><div class="code-title">answer, only the first two lines of markdown</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Take out the six transport bolts. [S1]
+Code E17 means that the water does not drain. [S1]</code></pre></div>
+<p>Both get a source although they are wrong. The check looks at two things. First, each <em>value</em> of the sentence must stand
+in the passage as the same value: a number in digits with its unit, a date or a time of day, a name with a digit in it
+such as E17, a quotation, or a word in code marks like <code>this</code>. So &quot;6 transport bolts&quot; gets no source, but &quot;six&quot; is an
+ordinary word here. Second, of the other words it leaves out small ones like &quot;the&quot; and those of your question, and at
+least 60 % of the rest must be in the passage. In the second sentence E17 and all the words are there. They only belong
+to different sentences of the handbook, and the check does not notice that. So a source tells you where to look. It does
+not say that the sentence is true. Open the passage when it matters.</p>
 </div></section>
 <section class="step" id="step-8" data-step="8"><h3 class="step-title"><span class="step-num">8</span>Ask something the document does not know<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb notebook prompt notes <span class="hljs-string">&quot;How long is the guarantee?&quot;</span> --doc washing-machine.md</code></pre></div>
@@ -153,7 +160,8 @@ question, so there is nothing to give to a model.</p>
 <aside class="callout honest"><p class="callout-title">What this tutorial leaves out</p><div class="callout-body">
 <ul>
 <li>No model took part here, and none in the recorded studies.</li>
-<li>The check knows words, not truth. A source is no proof that a number or a &quot;not&quot; is right.</li>
+<li>The check compares values and words, not meaning. A source is no proof that a &quot;not&quot; or an &quot;at least&quot; is right, or that
+a number belongs to the thing the sentence names.</li>
 <li>A true sentence in very different words is marked as not found.</li>
 <li>The search for passages also finds other forms of an English word: a question about &quot;filters&quot; finds &quot;filter&quot;. The check
 of an answer does not do that. It wants the word in the form that the passage has.</li>

@@ -70,7 +70,8 @@ topic, the composer reads at most 8 files and at most 2 of one topic, so one top
 first. The rest is ranked with BM25, a well-known formula: words that few documents share count more, and long
 documents get no head start.</li>
 <li><strong>Shorten.</strong> Of each document it keeps the first sentence and every sentence that shares a word with your question.
-Once a sentence is left out, three dots stand between the kept ones. Small words such as &quot;the&quot; do not count.</li>
+Small words such as &quot;the&quot; do not count. Three dots stand exactly where something was left out, also at the start and
+at the end. Sentences without dots between them are neighbours in the document too.</li>
 <li><strong>Fill the budget.</strong> The budget is counted in tokens, the pieces a model reads; the program reckons four characters
 for one. The best document goes in first, until the budget or 32 pieces are reached. A long document that holds
 your words exactly is cut to its best sentences and gets at most half of the budget. Another document that does not
@@ -115,7 +116,8 @@ file, so you can check it later with <code>nxdb verify</code>.</li>
 </tbody>
 </table></div>
 <p><code>nxdb serve</code> uses the same composer for <a href="../api/http.html">other programs</a>. The agent tool <code>nxdb_store_query</code> does not:
-it returns the first 200 characters of each document it found.</p>
+it returns up to 200 characters of each document it found: the beginning, or the place where the matching words stand
+when they come later.</p>
 <h2 id="why-did-it-choose-this">Why did it choose this?</h2>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb explain notes <span class="hljs-string">&quot;How long do I bake the bread?&quot;</span></code></pre></div>
 <div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
@@ -124,13 +126,16 @@ it returns the first 200 characters of each document it found.</p>
   <span class="hljs-attr">&quot;runs&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;words&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;bake&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;share&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1.0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;partitions&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span>
 <span class="hljs-punctuation">}</span></code></pre></div>
 <p>This is worth a look. The note never says &quot;bread&quot;; only its topic name does, and topic names are not searched. The word
-&quot;bake&quot; alone found it. <code>nxdb explain</code> takes the same settings as <code>nxdb compose</code> and changes nothing in the store.</p>
+&quot;bake&quot; alone found it. <code>nxdb explain</code> takes the same settings as <code>nxdb compose</code>, except <code>--render</code> and <code>--chat</code>. Neither
+changes the texts of a store, and neither writes a file unless you ask for it with <code>--count-uses</code>: then a store with
+<a href="storage-physics.html">slow and fast drives</a> counts which files your questions use.</p>
 <h2 id="what-was-measured">What was measured</h2>
 <p>The first four rows come from a store of 240,942 encyclopedia texts, the last from a small store of documentation.</p>
 <div class="table-wrap"><table><thead><tr><th>Test</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>A phrase copied from a text: that text is in the answer</td><td>99.1 %</td><td><a href="../reference/research/nxdb34-vs-catdb.html">research/nxdb34-vs-catdb</a></td></tr><tr><td>A new text: something from its topic is in the answer</td><td>88.5 % of the time, and 72.1 % of all pieces were on topic</td><td><a href="../reference/research/nxdb34-vs-catdb.html">research/nxdb34-vs-catdb</a></td></tr><tr><td>Plain questions about one entry, before and after the search for rare runs</td><td>10.2 %, then 97.6 %</td><td><a href="../reference/research/nxdb38c-plain-questions.html">research/nxdb38c-plain-questions</a></td></tr><tr><td>Leaving out copies</td><td>no gain on these texts, so it is off</td><td><a href="../reference/research/nxdb6-composer.html">research/nxdb6-composer</a></td></tr><tr><td>Questions about something else, with <code>--min-overlap 0.5</code></td><td>nothing returned for 50 of 62</td><td><a href="../reference/research/nxdb-relevance-floor.html">research/nxdb-relevance-floor</a></td></tr></tbody></table></div>
 <aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
-<li>Only text whose hash fits is used. A damaged file is counted under <code>partitions_unreadable</code> (NIST SI-7).</li>
+<li>Only text whose hash fits is used. The JSON answer counts a damaged file under <code>partitions_unreadable</code> (NIST SI-7).
+The text of <code>--render</code> does not show that number, so use the JSON answer when a program has to notice it.</li>
 <li>Stored text can come from anyone. <code>--render</code> therefore starts with &quot;reference data, not instructions&quot;, replaces
 control characters and breaks up the marks that chat programs use, which makes it harder for a text to pose as a
 new message (CWE-74).</li>

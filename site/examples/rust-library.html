@@ -271,8 +271,10 @@ there are <a href="../learn/integrity-and-signatures.html">signatures</a>.</li>
 <li>Marking text as data helps a model, but no mark can stop a model from following a sentence it reads.</li>
 <li>An answer is not proof that something fits. With only four notes, a question about <code>zebra quantum</code> brings back the
 first sentence of each note.</li>
-<li>An opened store does not notice when another program teaches or forgets. Until you open it again, the texts of the
-changed file are missing from its answers.</li>
+<li>This program opens the store, asks once and ends. An opened store does not notice by itself when another program teaches
+or forgets, and then texts can be missing from its answers. A program that keeps a store open calls <code>refresh()</code> on it
+before each question, and does not answer when that gives an error. <code>refresh()</code> looks at three files and opens the
+store again only when one of them changed. We did not build a program with this call for this page.</li>
 <li>We checked that <code>cargo</code> finds the library through the <code>git</code> line and fetches it. We built and ran the program with the
 library from the same folder tree.</li>
 <li>The library is young. <a href="../api/rust-crate.html">What is stable and what is not</a> is on its own page.</li>

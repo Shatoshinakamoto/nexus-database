@@ -827,6 +827,31 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
                 Err(code) => Resp::err(status(code), code),
             }
         }
+        // NXDB-104: a replay report that names one app and one intent of the pack, signed by the node's key. The
+        // pack's own score (/votes) is not touched: a key that wants to rate the whole pack sends that instead.
+        (m, p) if p.ends_with("/replays") => {
+            let id = &p["/v1/packs/".len().min(p.len())..p.len() - "/replays".len()];
+            if !sp::valid_id(id) {
+                return Resp::err(400, "bad_id");
+            }
+            let now = now_ms();
+            let r = match m {
+                "GET" => crate::serve_intents::pack_rows(&cfg.root, id, min_publishers(cfg), now as i64),
+                "POST" => {
+                    // The same budget as a vote: both are replay reports from one node (CWE-770).
+                    if !hourly_budget(sh, "vote", policy, now) {
+                        return Resp::err(429, "vote budget exceeded");
+                    }
+                    crate::serve_intents::record(&cfg.root, id, &req.body, now as i64)
+                        .map(|a| serde_json::to_value(a).unwrap_or_default())
+                }
+                _ => return Resp::err(404, "not found"),
+            };
+            match r {
+                Ok(v) => Resp::json(200, &v),
+                Err(code) => Resp::err(status(code), code),
+            }
+        }
         (m, p) if p.ends_with("/votes") => {
             let id = &p["/v1/packs/".len().min(p.len())..p.len() - "/votes".len()];
             if !sp::valid_id(id) {
@@ -860,7 +885,7 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
     }
 }
 
-/// Takes one signed write (`what`: vote, advert) from the token's hourly budget; false when it is used up.
+/// Takes one signed write (`what`: vote, advert, gap) from the token's hourly budget; false when it is used up.
 ///
 /// SECURITY: per token and kind (CWE-770), keyed by the token's digest (CWE-316).
 fn hourly_budget(sh: &Shared, what: &str, policy: &TokenPolicy, now: u64) -> bool {
@@ -890,10 +915,15 @@ fn min_publishers(cfg: &ServeConfig) -> usize {
 
 /// True for the routes of `--embodied`.
 fn embodied_path(p: &str) -> bool {
-    p == "/v1/bodies" || p == "/v1/reputation" || p.starts_with("/v1/reputation/") || p == "/v1/embodied/gaps"
+    p == "/v1/bodies"
+        || p == "/v1/reputation"
+        || p.starts_with("/v1/reputation/")
+        || p == "/v1/embodied/gaps"
+        // NXDB-104: the board reads the gap rows of this server, so it belongs to the same switch.
+        || p == "/v1/embodied/gaps/board"
 }
 
-/// NXDB-58.W2 / W13: the body directory and the reputation book (serve_embodied.rs).
+/// NXDB-58.W2 / W13, NXDB-68: the body directory, the reputation book and the gap board (serve_embodied.rs).
 fn embodied_route(req: &Req, sh: &Shared, e: &crate::serve_embodied::Embodied, policy: &TokenPolicy) -> Resp {
     let cfg = &sh.cfg;
     let now = now_ms();
@@ -925,8 +955,29 @@ fn embodied_route(req: &Req, sh: &Shared, e: &crate::serve_embodied::Embodied, p
         ("POST", "/v1/reputation") if policy.role != Role::Admin => return Resp::err(403, "forbidden"),
         ("POST", "/v1/reputation") => e.event(&cfg.root, cfg.receipt_log_key.as_deref(), &req.body, now as i64),
         ("GET", p) if p.starts_with("/v1/reputation/") => e.reputation(&p["/v1/reputation/".len()..]),
-        ("GET", "/v1/embodied/gaps") => e.list_gaps(crate::serve_embodied::MIN_GAP_REPORTERS),
-        ("POST", "/v1/embodied/gaps") => e.report_gap(&req.body, now as i64),
+        ("GET", "/v1/embodied/gaps") => {
+            let p = |k: &str| parse_query_param(&req.query, k).filter(|v| !v.is_empty());
+            e.gaps(p("kind"), p("app"), min_publishers(cfg), now as i64)
+        }
+        // NXDB-104: which asked skills a published pack has answered. Reading only; the reports come in on
+        // `POST /v1/packs/{id}/replays` below.
+        ("GET", "/v1/embodied/gaps/board") => {
+            let p = |k: &str| parse_query_param(&req.query, k).filter(|v| !v.is_empty());
+            e.gap_board(
+                &cfg.root,
+                p("app"),
+                p("intent"),
+                p("status"),
+                min_publishers(cfg),
+                now as i64,
+            )
+        }
+        ("POST", "/v1/embodied/gaps") => {
+            if !hourly_budget(sh, "gap", policy, now) {
+                return Resp::err(429, "gap report budget exceeded");
+            }
+            e.report_gap(&cfg.root, rk, &req.body, min_publishers(cfg), now as i64)
+        }
         _ => return Resp::err(404, "not found"),
     };
     Resp::json(status, &v)
@@ -1690,6 +1741,64 @@ impl NxdbClient {
         Ok(j)
     }
 
+    /// `POST /v1/packs/{id}/replays` (NXDB-104): a replay report that names one app and one intent of the pack,
+    /// signed with this node's key. The pack's own score is not touched; `vote` does that.
+    ///
+    /// # Errors
+    /// An invalid pack id, a transport error, or a status other than 200 (`bad_report`, `no_such_pair`, `own_pack`,
+    /// `stale_report`, `limit_reached`, `not_found`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn replay_intent(
+        &self,
+        key: &ring::signature::Ed25519KeyPair,
+        id: &str,
+        app: &str,
+        app_version: &str,
+        intent: &str,
+        ok: u32,
+        fail: u32,
+    ) -> Result<serde_json::Value, String> {
+        if !crate::serve_packs::valid_id(id) {
+            return Err("invalid pack id".into());
+        }
+        let r = crate::serve_intents::sign(key, id, app, app_version, intent, ok, fail, now_ms() as i64);
+        let body = serde_json::to_vec(&r).map_err(|e| e.to_string())?;
+        let (st, resp) = self.request("POST", &format!("/v1/packs/{id}/replays"), Some(&body))?;
+        let j: serde_json::Value = serde_json::from_slice(&resp).map_err(|_| "malformed response".to_string())?;
+        if st != 200 {
+            return Err(format!("replay status {st}: {}", j["error"].as_str().unwrap_or("?")));
+        }
+        Ok(j)
+    }
+
+    /// `GET /v1/embodied/gaps/board[?app=&intent=&status=]` (NXDB-104): the asked "cannot do yet" rows with the packs
+    /// that answered them.
+    ///
+    /// # Errors
+    /// A filter that is not allowed, a transport error, or a status other than 200.
+    pub fn gap_board(
+        &self,
+        app: Option<&str>,
+        intent: Option<&str>,
+        status: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        // SECURITY: the filters are checked here as well as on the server, so a typo is an error of this call and
+        // nothing unchecked reaches the query string (CWE-20).
+        if app.is_some_and(|a| !crate::serve_votes::valid_app(a))
+            || intent.is_some_and(|i| !crate::body_skills::SKILL_INTENTS.contains(&i))
+            || status.is_some_and(|s| s != "open" && s != "closed")
+        {
+            return Err("bad_filter".into());
+        }
+        let target = format!(
+            "/v1/embodied/gaps/board?app={}&intent={}&status={}",
+            app.unwrap_or(""),
+            intent.unwrap_or(""),
+            status.unwrap_or("")
+        );
+        self.json("gap board", &target, None)
+    }
+
     /// `GET /v1/pack-warnings[?app=]`: app-update early warnings (at least k distinct voters).
     pub fn pack_warnings(&self, app: Option<&str>) -> Result<serde_json::Value, String> {
         let target = match app {
@@ -1731,6 +1840,37 @@ impl NxdbClient {
             None => String::new(),
         };
         self.json("consensus", &format!("/v1/pack-consensus?kind={kind}{app}"), None)
+    }
+
+    /// `POST /v1/embodied/gaps`: one gap report of this machine, signed with its key (NXDB-68). `report` is a body of
+    /// `body_gaps::reports`.
+    pub fn report_gap(
+        &self,
+        key: &ring::signature::Ed25519KeyPair,
+        report: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let s = crate::serve_gaps::sign(key, report, now_ms() as i64)?;
+        self.json(
+            "gap report",
+            "/v1/embodied/gaps",
+            Some(serde_json::to_vec(&s).map_err(|e| e.to_string())?),
+        )
+    }
+
+    /// `GET /v1/embodied/gaps[?kind=&app=]`: what agents cannot do yet and how accessible apps are, from k machines on
+    /// (NXDB-68).
+    pub fn gaps(&self, kind: Option<&str>, app: Option<&str>) -> Result<serde_json::Value, String> {
+        if kind.is_some_and(|k| k != "cannot_do" && k != "a11y")
+            || app.is_some_and(|a| !crate::serve_votes::valid_app(a))
+        {
+            return Err("bad_filter".into());
+        }
+        let target = format!(
+            "/v1/embodied/gaps?kind={}&app={}",
+            kind.unwrap_or(""),
+            app.unwrap_or("")
+        );
+        self.json("gaps", &target, None)
     }
 
     /// `POST /v1/bodies`: this machine's signed advert or withdrawal (NXDB-58.W2).

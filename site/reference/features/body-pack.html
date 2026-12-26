@@ -126,7 +126,7 @@ the NXDB body with embodb's rules (only listed apps, deny-by-default trust, peer
 <li><strong>Export</strong> is a one-shot <code>nxdb body pack export ... --out -</code> (the pack on stdout) in the read-only jail. The keys
 are the embodb backend's files in the embodb folder (created first by the runtime), so a node keeps one publisher
 identity whichever backend it uses. App names starting with <code>-</code> are never passed (CWE-88).</li>
-<li><strong>Import</strong> must go through the process that holds the body's writer lock: the runtime's <code>nxdb mcp --allow-write</code>
+<li><strong>Import</strong> goes through the process that writes the body for the agent: the runtime's <code>nxdb mcp --allow-write</code>
 helper, started with <code>--pack-inbox &lt;embodb dir&gt;/nxdb-inbox</code>. That turns on one JSON-RPC method,
 <code>nxdb/pack_import</code>, which is <strong>not a tool</strong>: it is never listed, <code>tools/call</code> cannot reach it, so a model cannot
 import packs (OWASP LLM06). It takes a bare file name (<code>&lt;64 lower hex&gt;.pack</code>) inside the inbox, the person's

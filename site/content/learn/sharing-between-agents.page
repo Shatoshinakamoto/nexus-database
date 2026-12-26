@@ -153,10 +153,11 @@ A **vote** is a signed count such as "five times fine, never failed, on version 
 signs and sends it; there is no command for it. For each version, a newer vote from the same key replaces the older
 one. The key that signed a pack cannot vote on it.
 
-A **warning** appears when at least five keys voted on a version and at least half of them saw failures, while the pack
-worked on another version. In a trial for this page, three keys reported success on 1.0 and five reported failure on
-2.0. The score fell from 0.438 to 0.137, and the warning came with the fifth report. `--warn-k` changes the number
-five; three is the smallest. The same number holds for the consensus.
+A **warning** appears when at least five keys voted on a version and the pack failed for at least half of them, while it
+worked on another version. If this holds for several versions, the warning names the newest one, and 10.0 counts as newer
+than 9.0. A vote with as many failures as successes counts as a failure. In a trial for this page, three keys reported
+success on 1.0 and five reported failure on 2.0. The score fell from 0.438 to 0.137, and the warning came with the fifth
+report. `--warn-k` changes the number five; three is the smallest. The same number holds for the consensus.
 
 With `--embodied`, the server also keeps a list of computers that offer to do work, and a **reputation** for each. It
 rises with each finished task that has a receipt in a public log and no complaint. A new computer starts at 0. Only the

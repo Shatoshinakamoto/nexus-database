@@ -91,7 +91,7 @@ to another.</p>
 <td>a JSON file instead of the name</td>
 </tr>
 <tr>
-<td>Bytes stored per weight</td>
+<td>Bytes stored per weight, built-in models</td>
 <td>0.5625 (about 4.5 bits) unless you say otherwise</td>
 <td><code>--bpp 2.0</code> for 16-bit weights</td>
 </tr>
@@ -140,7 +140,8 @@ does help is a faster drive, smaller weights, or having the needed experts in me
 tried with <code>--hit</code>:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb bound --model deepseek-v3 --machine desktop-5900x --hit 0.9</code></pre></div>
 <p>If nine tenths of the experts were already in memory, the desktop could reach 2.29 tokens a second instead of 0.58.
-Nobody measured that 0.9; it is a &quot;what if&quot;.</p>
+Nobody measured that 0.9; it is a &quot;what if&quot;. For a model without experts <code>--hit</code> changes nothing, and the notes in the
+answer say <code>the hit rate was not used: this model has no routed experts</code>.</p>
 <h3 id="your-own-machine">Your own machine</h3>
 <p>Write its four figures into a small file. This one is an example, not a real laptop:</p>
 <div class="code" data-lang="json" data-title="my-laptop.json"><div class="code-title">my-laptop.json</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;my-laptop&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;model_ram_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">8000000000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;mem_bw_gb_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">25</span><span class="hljs-punctuation">,</span>
@@ -150,7 +151,8 @@ and the billions of calculations a second the processor really reaches.</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb bound --model twil-8b --machine my-laptop.json</code></pre></div>
 <p>The answer is 5.06 tokens a second, held up by memory. A model file has five fields: <code>name</code>, <code>always_params</code>,
 <code>routed_active_params</code>, <code>routed_total_params</code> and <code>bytes_per_param</code>. With such a file the size per weight comes from
-the file, and <code>--bpp</code> is not used.</p>
+the file. <code>--bpp</code> together with a model file is refused with exit code 2, and the message tells you to change
+<code>bytes_per_param</code> in the file.</p>
 <h2 id="how-it-works-step-by-step">How it works, step by step</h2>
 <ol>
 <li>The model description says how many weights every token needs, how many expert weights are used per token, and how
@@ -172,14 +174,19 @@ drive. Your own list goes in with <code>--devices</code>:</p>
  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;ssd&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;capacity_gb&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bandwidth_gb_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1.2</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span></code></pre></div>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb bandwidth-plan 50 --devices my-drives.json</code></pre></div>
 <div class="code" data-lang="text" data-title="answer, the last line"><div class="code-title">answer, the last line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">"recommendation": "Place 50.00 GB working set on 'ssd' (1.2 GB/s, 41666.67 ms full-pass scan)."</code></pre></div>
+<p>If no single place is large enough, <code>&quot;selected_tier&quot;</code> is <code>null</code> and the last line says how to divide the data, the
+fastest place first. If all places together are too small, it says how much is missing. For 1,020 GB and for 5,000 GB
+on the same list:</p>
+<div class="code" data-lang="text" data-title="two answers, the last line of each"><div class="code-title">two answers, the last line of each</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">"recommendation": "No single tier holds 1020.00 GB. Split it, fastest first: 32.00 GB on 'memory', 988.00 GB on 'ssd'."
+"recommendation": "5000.00 GB do not fit: the 2 listed devices hold 1032.00 GB together. Add at least 3968.00 GB or use a smaller working set."</code></pre></div>
 <h2 id="worked-examples-from-the-study">Worked examples from the study</h2>
 <p>These are <strong>calculated</strong> with the same command, not measured. The laptop has 16 GB of memory, 10 GB of it for the
 model; the desktop has 64 GB, 48 GB of it for the model; the graphics card has 24 GB, 22 GB of it for the model.</p>
 <div class="table-wrap"><table><thead><tr><th>Model and machine</th><th>Best case, calculated</th><th>Study</th></tr></thead><tbody><tr><td>A 671B model with experts, laptop</td><td>0.26 tokens a second, held up by the drive; 2,085 minutes for 32,768 tokens</td><td><a href="../reference/research/nxdb-physics-bounds.html">research/nxdb-physics-bounds</a></td></tr><tr><td>The same model, desktop</td><td>0.58 tokens a second, held up by the drive; 935 minutes</td><td><a href="../reference/research/nxdb-physics-bounds.html">research/nxdb-physics-bounds</a></td></tr><tr><td>The same, if 0.9 of the experts were in memory (assumed)</td><td>2.29 tokens a second, held up by memory; 238 minutes</td><td><a href="../reference/research/nxdb-physics-bounds.html">research/nxdb-physics-bounds</a></td></tr><tr><td>The same model, graphics card</td><td>2.26 tokens a second, held up by the link to the rest of the computer; 242 minutes</td><td><a href="../reference/research/nxdb-physics-bounds.html">research/nxdb-physics-bounds</a></td></tr><tr><td>An 8B model without experts, laptop</td><td>8.09 tokens a second, held up by memory; 67.5 minutes</td><td><a href="../reference/research/nxdb-physics-bounds.html">research/nxdb-physics-bounds</a></td></tr><tr><td>The same 8B model, graphics card</td><td>182 tokens a second, held up by memory; 3 minutes</td><td><a href="../reference/research/nxdb-physics-bounds.html">research/nxdb-physics-bounds</a></td></tr></tbody></table></div>
 <aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
-<li>Zero and negative sizes are refused, for example with <code>machine numbers must be finite and &gt; 0</code>. A strange but
-positive figure is accepted, and then the answer is strange too.</li>
+<li>Zero and negative sizes are refused, for example with <code>machine numbers must be finite and &gt; 0</code>. A <code>--hit</code> outside 0
+to 1 is refused for every model. A strange but positive figure is accepted, and then the answer is strange too.</li>
 <li>A mistyped option such as <code>--hti 0.9</code> stops the command with exit code 2, so you do not read a figure that was worked
 out without it.</li>
 <li>A model or machine file may be at most 64 MiB, a drive list 1 MiB with at most 1,024 entries. The limit is applied
@@ -199,8 +206,8 @@ conversations and the overhead of real software are left out.</li>
 true figure is usually better.</li>
 <li>A graphics card is only a memory size and a few speeds here. Several cards, or a model shared between card and
 processor, cannot be described.</li>
-<li>When nothing on the list is large enough, <code>nxdb bandwidth-plan</code> answers <code>&quot;selected_tier&quot;: null</code> and a fixed sentence
-about splitting. It does not work out the split.</li>
+<li><code>nxdb bandwidth-plan</code> divides by size only. It uses the full sizes in your list, not the space that is still free, and
+it does not know which part of your data is read most often. It ends with exit code 0 even when the data does not fit.</li>
 <li>Nothing on this page was tried on Windows.</li>
 </ul>
 </div></aside>
