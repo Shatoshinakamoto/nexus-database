@@ -37,7 +37,7 @@
 <details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
 <details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
 <details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
-<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">5</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li><li><a href="../learn/engram-tables.html">Engram tables</a></li></ul></details>
 <details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html" aria-current="page">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
 <details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
 <main id="main" class="main">
@@ -45,7 +45,7 @@
 <p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Tasks, skills and waiting times</span></p>
 <article class="content prose">
 <h1 id="tasks-skills-and-waiting-times">Tasks, skills and waiting times</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">Tasks, proof, skills, track record, trails and waiting times have commands, tests and studies on Linux. Promises for later and continuing an interrupted skill run are library code without a command. Nothing on this page was tried on Windows.</span></p><p class="meta-links"><a class="pill" href="../tutorials/embodied-body-ledger.html">Follow along: A task list and skills for an agent</a><a class="pill" href="../reference/features/body-done.html">Full document: Done criteria on the body</a><a class="pill" href="../reference/features/body-skills.html">Full document: Skills on the body</a><a class="pill" href="../reference/features/body-competence.html">Full document: Competence ledger on the body</a><a class="pill" href="../reference/features/body-trails.html">Full document: Associative trails on the body</a><a class="pill" href="../reference/features/body-waits.html">Full document: Learned settle waits on the body</a><a class="pill" href="../reference/features/body-prospective.html">Full document: Prospective memory (signed triggers)</a></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">Tasks, proof, skills, track record, trails and waiting times have commands, tests and studies on Linux. A skill runs over MCP only, also after a cut; one kind of cut step is confirmed by a person with a command. Promises for later are library code without a command. Nothing on this page was tried on Windows.</span></p><p class="meta-links"><a class="pill" href="../tutorials/embodied-body-ledger.html">Follow along: A task list and skills for an agent</a><a class="pill" href="../reference/features/body-done.html">Full document: Done criteria on the body</a><a class="pill" href="../reference/features/body-skills.html">Full document: Skills on the body</a><a class="pill" href="../reference/features/body-competence.html">Full document: Competence ledger on the body</a><a class="pill" href="../reference/features/body-trails.html">Full document: Associative trails on the body</a><a class="pill" href="../reference/features/body-waits.html">Full document: Learned settle waits on the body</a><a class="pill" href="../reference/features/body-prospective.html">Full document: Prospective memory (signed triggers)</a></p></div>
 
 <aside class="callout plain"><p class="callout-title">The idea</p><div class="callout-body">
 <p>A good new colleague keeps a list, ticks something off only when it is really finished, and notes &quot;in this program,
@@ -77,7 +77,7 @@ counted and checked.</p>
 <tr>
 <td>Skills</td>
 <td>Ready</td>
-<td><code>nxdb body skill</code> makes them; an agent runs them over MCP, which needs <code>--allow-write</code></td>
+<td><code>nxdb body skill</code> makes them; an agent runs them over MCP, also after a restart in the middle. This needs <code>--allow-write</code></td>
 </tr>
 <tr>
 <td>Track record</td>
@@ -149,17 +149,80 @@ nxdb body skill compile my-agent open-menu --from MAIN --goal MENU</code></pre><
 <p>An agent runs a skill over MCP, one step at a time. <code>skill_begin</code> gives the first click. The agent does it, looks at
 the screen and calls <code>skill_observe</code>. The answer is the next click, <code>done</code>, or <code>diverged</code> when a different screen
 came up, together with a new route if the map has one. Each whole run counts for or against the skill.</p>
-<p>You can write to the same body in a terminal while a run is open, and the run goes on. If you remove or change the skill
-meanwhile, the run ends: the next call answers <code>unknown_run</code>.</p>
-<p><strong>A run that was interrupted.</strong> The MCP server keeps a run in its memory only. A program of your own can note the place
-in the body with the Rust library: <code>save_run_checkpoint</code> stores the skill's hash, the step number, a hash of the
-screen and the reason for the pause. Both hashes must have 64 digits and letters (SHA-256), so the shorter screen id
-that <code>observe</code> prints does not fit. Later your program reads the screen again and calls <code>resume_run_checkpoint</code>. If the
-hash of the screen is the same, it gets the step number back and can do the remaining steps itself. If not, the run is
-marked <code>diverged</code> and that note cannot be used any more. It has no field for typed text, so your program has to supply
-such text again. The library compares the screen only, so let your program check that the skill is still the same,
-and ask a person before a step that is final, such as Send. There is no command and no MCP tool for this; <code>skill_begin</code> always starts at the first
-step.</p>
+<p>You can write to the same body in a terminal while a run is open, and the run goes on. If you remove the skill meanwhile,
+its runs end, also when you make a new one with the same name: the next call answers <code>unknown_run</code>.</p>
+<p><strong>Text that was typed on the way.</strong> When an agent fills in a field, the list of controls often stays the same. Such a step
+is not on the route, and the skill would press Save on an empty form. So <code>skill compile</code> stops and asks you:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body skill compile my-agent save-note --from FORM --goal SAVED</code></pre></div>
+<div class="code" data-lang="text" data-title="answer when text was typed on the first screen, shortened"><div class="code-title">answer when text was typed on the first screen, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: typing_left_out: on a screen of this route, text was typed that the route does not hold, ...
+Nothing was compiled.</code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>You add</th>
+<th>The skill</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--typing include</code></td>
+<td>types into this field, too. This step must also have worked three times. Each run asks the agent for the text (<code>text_1</code>)</td>
+</tr>
+<tr>
+<td><code>--typing skip</code></td>
+<td>does not type. <code>left_out</code> in the answer names the step, with a warning</td>
+</tr>
+</tbody>
+</table></div>
+<p>Over MCP, <code>skill_compile</code> does the same and takes <code>typing</code>. A text that opened another screen for a moment, such as a
+list of suggestions, cannot be part of a skill. <code>left_out</code> names it, also with <code>include</code>. Fill it in before the skill goes
+on, or make two skills.</p>
+<p><strong>A run that was cut.</strong> The server may be restarted in the middle, or you take over for a moment. Then the run can go
+on. Before each step the body notes where the run is: the skill, a hash of its content, the number of the step and the
+time. <code>skill_list</code> shows runs that did not end under <code>unfinished</code>, also one that another server is still working on. Let
+one agent at a time go on with a run: whoever goes on takes it over and may get the last step again, and the other server
+answers <code>run_moved</code> and gives out no more steps. The agent reads the screen again and calls <code>skill_resume</code>. Real calls and
+answers, shortened:</p>
+<div class="code" data-lang="text" data-title="calls and answers over MCP, after a restart"><div class="code-title">calls and answers over MCP, after a restart</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">skill_list     {}
+               {"skills":[...],"unfinished":[{"index":1,"of":3,"run":"6e6db06a...","skill":"send-mail"}]}
+skill_resume   {"run": "6e6db06a...", "observed": "fa0a9578...", "args": {"text_1": "ann@example.org"}}
+               {"action":{"kind":"type","target":"textbox:To"},"index":1,"of":3,"status":"next"}</code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>The screen now</th>
+<th>The answer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The one on which the last step starts</td>
+<td>The same step again. With <code>maybe_done: true</code> when that step does not change the screen: then the agent has to look whether it was done</td>
+</tr>
+<tr>
+<td>The same, and the step sends, pays or deletes</td>
+<td><code>ask_person</code>. The step is not given out again. A person looks whether it was done, and does it if not</td>
+</tr>
+<tr>
+<td>The one to which the last step leads</td>
+<td>The next step, or <code>done</code></td>
+</tr>
+<tr>
+<td>Any other</td>
+<td><code>diverged</code>, as above</td>
+</tr>
+</tbody>
+</table></div>
+<p>After <code>ask_person</code> the run goes on when the screen behind that step is reported. But typing into a field &quot;Send to&quot; often
+leaves the screen as it was. Then look, do the step if it is missing, and say that it is done:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body skill runs my-agent
+nxdb body skill step-done my-agent RUN 0</code></pre></div>
+<div class="code" data-lang="json" data-title="answer to the second command, the run is shortened"><div class="code-title">answer to the second command, the run is shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;done&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;next&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;of&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;run&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;3a49f8d8...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;skill&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;send&quot;</span> <span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>skill runs</code> shows the same runs as <code>skill_list</code>, each with the number (<code>index</code>) and the action of its step. After
+<code>step-done</code> the agent calls <code>skill_resume</code> again and gets the next step. No MCP tool does this, so an agent without a
+terminal cannot confirm its own payment.</p>
+<p>Texts are never noted, so the agent has to give the texts of the remaining steps again in <code>args</code>. <code>skill_abort</code> ends a cut
+run and counts it as a failure. Both need <code>--allow-write</code>.</p>
 <p><strong>Routes and skills from another computer.</strong> They can come in a signed <a href="sharing-between-agents.html">pack</a>. The program
 uses such a route as a hint when it plans, but not as proof: <code>skill compile</code> answers <code>not_proven</code> until the route has
 worked here often enough. A step whose button name says that it sends, pays, publishes, deletes or touches passwords is
@@ -168,8 +231,10 @@ with <code>nxdb body skill export</code>:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body skill import my-agent send.json --peer</code></pre></div>
 <div class="code" data-lang="text" data-title="answer for a skill that clicks on Send, shortened"><div class="code-title">answer for a skill that clicks on Send, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: irreversible_step: nothing was imported.</code></pre></div>
 <p>The name of a screen that came with a pack is marked as borrowed. <code>nxdb body pack export --labels</code> leaves it out until
-you name the screen yourself with <code>nxdb body label</code>, so you do not pass on another person's words as your own. If an
-<code>nxdb</code> from before 24 December 2026 imported packs into this body, leave <code>--labels</code> away.</p>
+you name the screen yourself with <code>nxdb body label</code>, so you do not pass on another person's words as your own.
+<code>names_left_out</code> in the answer counts such names. Screens that this computer has never seen itself are not in your pack
+at all, and are not counted. If an older <code>nxdb</code> ran <code>nxdb body trim</code>, nobody knows any more who gave the earlier names.
+Then your own stay here too, until you give them again.</p>
 <h2 id="track-record-when-to-ask-a-person">Track record: when to ask a person</h2>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body competence record my-agent tool:pdf-export --ok
 nxdb body competence assess my-agent tool:pdf-export</code></pre></div>
@@ -202,7 +267,11 @@ your own program must report each one.</p>
 <li>No MCP tool can add or change a proof rule (NIST AC-6, OWASP LLM06). A task with a rule cannot be closed as done
 without a proof that fits.</li>
 <li>Only a hash of the lease token is stored, so the files do not give it away.</li>
-<li>Skills hold no typed text. A step that types asks for the text each time.</li>
+<li>Skills hold no typed text, and neither does the note of an open run. A step that types asks for the text each time
+(CWE-359).</li>
+<li>A run that was cut at a step that sends, pays or deletes does not give that step out a second time (OWASP LLM06). Only the
+next screen or a person can say that it was done.</li>
+<li>Of two servers that hold the same run, only the one that moved it last gives out steps (CWE-362).</li>
 <li>A trail does not take a link that carries a token, a key or a password (<code>link_secret</code>, CWE-522).</li>
 <li>Triggers are signed with Ed25519, checked at every event and may fire at most once a second (CWE-347, CWE-770).</li>
 </ul>
@@ -213,10 +282,14 @@ without a proof that fits.</li>
 open the mail program to look. A rule also covers only tasks that were added with its type.</li>
 <li>Advice such as <code>ask_person</code> stops nobody. The program around the model has to follow it.</li>
 <li>A skill that you made on this computer may contain a click on a button named Send or Delete. Nothing on this page
-stops that. The <a href="agent-safety.html">safety guide</a> shows what can. Only packs and skills imported with <code>--peer</code> are
-checked for such steps, and only by English button names.</li>
-<li>If the MCP server stops, its skill runs are gone. Without a program of your own that notes the place, a run starts
-again from the first screen.</li>
+stops that. The <a href="agent-safety.html">safety guide</a> shows what can. Only packs, skills imported with <code>--peer</code> and runs
+that were cut are checked for such steps, and only by English names.</li>
+<li>After a restart no run goes on until the agent asks for it.</li>
+<li><code>skill compile</code> asks only about typed text. Any other step that left the screen as it was, such as a ticked box, is not in
+the skill. <code>left_out</code> names it, without a warning.</li>
+<li>A text that opened another screen is noticed only if a single step led straight back.</li>
+<li>An older <code>nxdb</code>, one without <code>--typing</code>, left typed text out without a word. Look at the skills it made with
+<code>nxdb body skill export</code>. If a text is missing, make a new skill.</li>
 <li>After an app update, screens can look new. Then the old skill does not start (<code>wrong_start</code>) and has to be learned
 again.</li>
 <li>The waiting test used made-up times for simulated buttons, not real apps.</li>
@@ -228,7 +301,7 @@ again.</li>
 <li>Proof rules: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_done.rs" rel="noopener noreferrer" class="src-link">body_done.rs</a></li>
 <li>Map of screens and skills: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_atlas.rs" rel="noopener noreferrer" class="src-link">body_atlas.rs</a>,
 <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_skills.rs" rel="noopener noreferrer" class="src-link">body_skills.rs</a></li>
-<li>The place of an interrupted run: <code>save_run_checkpoint</code> in <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_saga.rs" rel="noopener noreferrer" class="src-link">body_saga.rs</a></li>
+<li>Running a skill, and going on after a cut: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_runs.rs" rel="noopener noreferrer" class="src-link">body_runs.rs</a></li>
 <li>Track record, trails, waiting times: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_competence.rs" rel="noopener noreferrer" class="src-link">body_competence.rs</a>,
 <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_trails.rs" rel="noopener noreferrer" class="src-link">body_trails.rs</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_waits.rs" rel="noopener noreferrer" class="src-link">body_waits.rs</a></li>
 <li>Triggers: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_prospective.rs" rel="noopener noreferrer" class="src-link">body_prospective.rs</a></li>
@@ -250,7 +323,7 @@ again.</li>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (235)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

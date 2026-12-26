@@ -1,0 +1,148 @@
+---
+title: Engram tables
+description: One file that keeps many small texts under a number each, so that a program can fetch one of them without reading the rest. Three commands make, read and look at such a file.
+group: Models
+order: 50
+status: tested
+status_note: The three commands have tests and were run on Linux for this page. Nothing here was tried on Windows, and no program of this project reads such a table while a model runs.
+ref: docs/features/engram-table.md
+lab: nxdb-memory-layers
+---
+# Engram tables
+
+:::plain The idea
+Think of a wall of numbered post boxes. If you know the number, you walk straight to one box and open it. You do not
+look into the others, and it does not matter how many there are. But the wall does not help you if you only remember
+what the letter was about. An engram table is such a wall in one file: a number leads to a text.
+:::
+
+The word comes from research on language models: facts that never change are
+[looked up instead of worked out](https://arxiv.org/abs/2601.07372) by the model. `nxdb` gives you the file and three
+commands. For finding a text by its words, use [a store](../tutorials/quickstart-store.html) instead.
+
+| Part | State | How to use it |
+|---|---|---|
+| Keep a text or a file under a number | works | `nxdb engram put` |
+| Read one record | works | `nxdb engram get` |
+| See how many records there are | works | `nxdb engram inspect` |
+| Add many records and write the file once | library code, no command | `ColdNvmeEngramStore` in Rust |
+| Use the table while a model runs | not here | your own program must do it |
+
+## Try it
+
+The first line makes the file. The second one stores the content of a small text file; `@` stands in front of its name:
+
+```sh
+nxdb engram put facts.nxengm 16 "Water boils at 100 degrees Celsius at sea level."
+echo "The backup of the shop server runs at 02:30 every night." > backup.txt
+nxdb engram put facts.nxengm 17 @backup.txt
+nxdb engram get facts.nxengm 16
+```
+
+```json title="answer to the last line"
+{
+  "bytes_len": 48,
+  "found": true,
+  "key_hash": 16,
+  "utf8": "Water boils at 100 degrees Celsius at sea level."
+}
+```
+
+`key_hash` is the number, and `utf8` is the text. You choose the numbers yourself. They can also be written in the form
+that programmers use: `0x10` is the same number as 16. A second `put` with a number that is taken replaces its text.
+
+A number that is not in the table is a normal answer, with exit code 0:
+
+```json title="answer to: nxdb engram get facts.nxengm 99"
+{
+  "found": false,
+  "key_hash": 99
+}
+```
+
+For a record that is not text, `utf8` is `null`. The command then shows only the length, and a Rust program can read the
+bytes with `lookup_on_disk`.
+
+```sh
+nxdb engram inspect facts.nxengm
+```
+
+```json title="answer, two fields left out"
+{
+  "format": "NXENGM01",
+  "page_align_bytes": 4096,
+  "record_count": 2,
+  "index_offset": 12288,
+  "file_bytes": 16384
+}
+```
+
+## How it works, step by step
+
+1. The file begins with a header of 4,096 bytes. It says how many records there are and where the index stands.
+2. Each record starts on a new page of 4,096 bytes. That is why two short texts take 16,384 bytes: one page for the header,
+   two for the texts and one for the index.
+3. The index at the end has one entry of 56 bytes for each record, sorted by number: the number, the place, the length and
+   a SHA-256 hash.
+4. `get` reads the header and halves the index until it finds the number. That takes at most 20 looks, also with a
+   million entries. Then it reads the one record and compares its hash before it shows anything. If the number is not
+   there, it first checks the records on both sides of the place where the number would be, and only then says so.
+5. `put` reads and checks the whole table, writes a new file beside it and gives it the old name. If the computer stops in
+   the middle, the old table is still there.
+
+```gen consts names=MAX_RECORDS,MAX_PAYLOAD_BYTES,MAX_FILE_BYTES file=crates/nxdb/src/engram_nvme_table.rs
+```
+
+The file limit is reached first: every record takes at least one page, so a table holds about 130,000 short texts.
+
+We changed one letter of the first text inside the file and asked again:
+
+```text title="answer to get 16, exit code 1"
+nxdb: engram payload failed SHA-256 verification on disk (CWE-345)
+```
+
+Number 17 could still be read. `put` refused the whole table with `engram record SHA-256 mismatch on load (CWE-345)` and
+changed nothing. Then we asked for number 5, which was never stored. Its place is beside the damaged record, so the
+program does not say "not found". The number in the index could be the damaged part:
+
+```text title="answer to get 5, exit code 1"
+nxdb: the key was not found beside a damaged record, so it may be there: engram payload failed SHA-256 verification on disk (CWE-345)
+```
+
+:::secure How it is kept safe
+- A record is shown only when its hash fits (CWE-345, NIST SI-7). The hash covers the number too, so a changed number in
+  the index gives an error and not a wrong "not found".
+- Sizes, counts and places are compared with the limits and with the length of the file before memory is taken (CWE-125,
+  CWE-400).
+- `put` refuses a table whose records overlap or whose numbers do not rise (CWE-770).
+- A path with `..` in it is refused, for reading and for writing (CWE-22).
+- The new file is synced to the drive before it takes the old name (CWE-459).
+:::
+
+:::honest What it does not do
+- **Nothing here makes a model better or faster by itself.** A converter in NEXUS Engine writes the same file format, but
+  no program of this project reads such a table while a model runs.
+- The speed was not measured, and there is no comparison with a store.
+- **One writer at a time.** There is no lock: of two `put` commands at the same moment, one is lost.
+- `put` writes the whole table again each time, and these writes are not counted in the
+  [write ledger](wear-budgets.html). For many records, add them in a Rust program and save once.
+- There is no command that removes a record.
+- `inspect` and `get` do not check the whole table. `inspect` looks at the header only, so its `header_sha256_hex` can be
+  the same for two tables with different texts. `get` checks the header and the one record that it finds, or the two
+  records beside the place when it finds none. `put` is the only command that checks every record and the order of the
+  index.
+- The hashes find damage. They do not show who made the file, and nothing in it is encrypted.
+- A text that you type in the command can be seen by other users of the computer while it runs (CWE-214). Use `@file` for
+  anything private.
+:::
+
+:::code Where this lives in the code
+- The file, its limits and its checks: [engram_nvme_table.rs](repo:crates/nxdb/src/engram_nvme_table.rs)
+- The feature document with the file format byte by byte: [engram-table.md](doc:docs/features/engram-table.md)
+:::
+
+## Next
+
+- [A model as records](model-schema.html) shows how `nxdb` keeps the tables of a whole model.
+- The [memory lab](../lab/nxdb-memory-layers.html) shows how one record is found, with numbers you can change.
+- [Partition files](partition-files.html) are the files that a store is made of.
