@@ -518,7 +518,7 @@ fn read_hits(dir: &Path, epoch: u64) -> Result<HashMap<String, u64>, String> {
         .read_to_end(&mut b)
         .map_err(|_| "cannot read the research hit log".to_string())?;
     let mut out = HashMap::new();
-    for r in b.chunks_exact(HIT_RECORD) {
+    for r in b.as_chunks::<HIT_RECORD>().0 {
         if u64::from_le_bytes(r[32..].try_into().expect("8 bytes")) == epoch {
             *out.entry(hex(&r[..32])).or_insert(0u64) += 1;
         }

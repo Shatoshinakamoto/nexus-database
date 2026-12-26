@@ -510,7 +510,7 @@ pub(crate) fn parse_hashes(b: &[u8], jsonl_len: u64) -> Option<Vec<(u64, u64)>> 
     }
     let mut out = Vec::with_capacity(b.len() / HASH_RECORD);
     let mut last: Option<u64> = None;
-    for r in b.chunks_exact(HASH_RECORD) {
+    for r in b.as_chunks::<HASH_RECORD>().0 {
         let k = u64::from_le_bytes(r[..8].try_into().ok()?);
         let off = u64::from_le_bytes(r[8..].try_into().ok()?);
         if off >= jsonl_len || last.is_some_and(|l| off <= l) {

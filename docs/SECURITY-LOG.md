@@ -1,5 +1,18 @@
 # Security log
 
+## 2026-12-26 — Replacing a file on Windows waits for a short lock, with a limit
+- **Type:** hardening (reliability of an atomic write)
+- **CVE / CWE / advisory:** none; CWE-367 (one step, never a mix), CWE-400 (the wait ends)
+- **Severity:** not scored; a write failed, no data was lost or shown.
+- **Affected:** `crates/nxdb/src/` `partition.rs`, `store_edit.rs`, `store_journal.rs`, on Windows only
+- **What changed:** one function renames for all three. It tries again only for access denied (5), a sharing violation (32) and a
+  lock violation (33), at most 80 times with 25 ms between.
+- **Why it is secure now:** the replacement is still one rename, so a reader sees the old file or the new one. Any other error, and a
+  lock that lasts, is returned, and the temp file is removed as before.
+- **Dependencies:** none added or changed.
+- **Verification:** a test holds the old file for 200 ms and then checks the new content; the library and integration tests and
+  clippy, on the owner's Windows PC.
+
 ## 2026-12-22 — Seven faults in how records from other computers are read, found by fuzzing (NXDB-92)
 - **Type:** patch and hardening
 - **CVE / CWE / advisory:** no CVE requested. CWE-20 (app ids), CWE-359 (recipes with values, voice without consent), CWE-345 (peer counts as proof, consensus ties), CWE-367 (caches), CWE-672 (a list from the future)

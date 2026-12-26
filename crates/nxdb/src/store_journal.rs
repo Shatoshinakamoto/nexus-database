@@ -551,7 +551,7 @@ impl NewFile {
         f.sync_all().map_err(err)?;
         drop(f);
         // On failure `self` drops here and its Drop removes the temp file.
-        std::fs::rename(&self.tmp, &self.dest).map_err(err)?;
+        crate::partition::rename_atomic(&self.tmp, &self.dest).map_err(err)?;
         self.published = true;
         #[cfg(unix)]
         if let Some(d) = self.dest.parent() {

@@ -1,0 +1,7 @@
+# Line endings that must not change on a Windows checkout.
+# The manifest of the project memory holds a SHA-256 per file (NIST SI-7).
+docs/project-memory/** text eol=lf
+# Shell scripts run in WSL and Linux, where CRLF breaks them.
+*.sh text eol=lf
+# Tests read some source files as text (crates/nxdb/tests/help_text.rs), so they need the same bytes everywhere.
+*.rs text eol=lf

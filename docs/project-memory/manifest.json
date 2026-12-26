@@ -1,0 +1,298 @@
+{
+  "schema": "nexus-project-memory/v1",
+  "project": "NexusEngine",
+  "repository": "nexus-engine",
+  "snapshot_utc": "2026-12-23T09:45:00Z",
+  "source": "Claude project memory (/channel_private/) and project settings; cross-project architecture, implementation progress and test evidence through 2026-12-23",
+  "privacy": "public",
+  "redaction_rules": [
+    {
+      "id": "R01",
+      "description": "personal and machine names (hashed deny list)"
+    },
+    {
+      "id": "R02",
+      "description": "Windows paths with a drive letter"
+    },
+    {
+      "id": "R03",
+      "description": "Windows temp-folder paths"
+    },
+    {
+      "id": "R04",
+      "description": "bare drive letters of the owner's PC"
+    },
+    {
+      "id": "R05",
+      "description": "internal thread/project/session ids"
+    },
+    {
+      "id": "R06",
+      "description": "e-mail addresses"
+    },
+    {
+      "id": "R07",
+      "description": "UUID-shaped references (e.g. vendor submission refs)"
+    },
+    {
+      "id": "R08",
+      "description": "hosting deployment ids"
+    }
+  ],
+  "redaction_counts": {
+    "R01": 9,
+    "R02": 41,
+    "R03": 3,
+    "R04": 27,
+    "R05": 15,
+    "R07": 1,
+    "R08": 1
+  },
+  "files": [
+    {
+      "path": "PROJECT-INSTRUCTIONS.md",
+      "sha256": "aef974ef78cb4db8ccb07ed4eae0be8583ef8f7e72c18a2377562de2bc7d2686",
+      "bytes": 14790
+    },
+    {
+      "path": "README.md",
+      "sha256": "c8d5ca6368458b687db4fef496f45efd34bf0bad405cd4a0f45e190def2484e8",
+      "bytes": 3794
+    },
+    {
+      "path": "STANDING-RULES.md",
+      "sha256": "35e3f3a76b72a7d2afd2ebb7affcae8f1dc92b94d4995ab7d1f828c82f1083a1",
+      "bytes": 7551
+    },
+    {
+      "path": "memory/MEMORY.md",
+      "sha256": "72967797e67503df609a4317014decf86cfed695941e230d4169191190f7cc1c",
+      "bytes": 9036
+    },
+    {
+      "path": "memory/arena-suggestions.md",
+      "sha256": "dfa2cfada7ade0cb6730f1baffbd34802bb83cd31d563d88568822200c539bb5",
+      "bytes": 6136
+    },
+    {
+      "path": "memory/auto-tuning.md",
+      "sha256": "358a4c78e4836ab7c424311d54a609a858806f2aadfb831118604f77eacceb16",
+      "bytes": 1149
+    },
+    {
+      "path": "memory/benchmarks-and-drive-safeguards.md",
+      "sha256": "47fab29954e62db2ea270d1c802173c217ea4dfc8ed2099684e19621d2d82c71",
+      "bytes": 3616
+    },
+    {
+      "path": "memory/code-signing.md",
+      "sha256": "ed6cf6649f23dad005a42fd3a0c3ea9dbaa6484d7e8d11ade0986a76a750a5b0",
+      "bytes": 2251
+    },
+    {
+      "path": "memory/credits.md",
+      "sha256": "bd582642e9ed6301634ab1e9df789a8d76b48d97a79d009686d39f41a7c6a07f",
+      "bytes": 1125
+    },
+    {
+      "path": "memory/desktop-features.md",
+      "sha256": "05451ca7f9f31948ddb6731b518c4360dbd08d57a19a37798d974f4a4739e5bd",
+      "bytes": 3041
+    },
+    {
+      "path": "memory/desktop-parity-2.md",
+      "sha256": "6af3f080332b941bba41ffffc85f1295ed3fefd259ae48fccbf40a26d932d648",
+      "bytes": 2093
+    },
+    {
+      "path": "memory/desktop-redesign.md",
+      "sha256": "1eee32d2469725c814bf8a960b4af4a9622493daa5a50c2831baedfda88226b1",
+      "bytes": 4371
+    },
+    {
+      "path": "memory/develop-tab.md",
+      "sha256": "7826c302c477a17faa734ca0fbfe83160281049f6bde38a11bb2ced04a198b9f",
+      "bytes": 8714
+    },
+    {
+      "path": "memory/gpu-safety.md",
+      "sha256": "c47e01a2022049ffb75eddd06dee04a3b09de7f3dae331bdb716a2e8e6bd2f6b",
+      "bytes": 1828
+    },
+    {
+      "path": "memory/growth-limits.md",
+      "sha256": "ebdb3a1e285e77bb9d9ebf6ae8a978dfb85ddc763e86528a5c6d89ce70fbadb0",
+      "bytes": 1363
+    },
+    {
+      "path": "memory/latency-audit.md",
+      "sha256": "e560debcdbd58455b9443c0f673f7c40eb898260570937f98ed8642780c511cc",
+      "bytes": 4556
+    },
+    {
+      "path": "memory/licence-routing.md",
+      "sha256": "eb319b6cde29af5efac7d5308e0901086e83aac60c081c85407ea134b848348e",
+      "bytes": 2836
+    },
+    {
+      "path": "memory/long-runs.md",
+      "sha256": "004aea0ddf889da19edd106eb6666899f05a7f9f71a1a4b131d8b70589e45051",
+      "bytes": 4106
+    },
+    {
+      "path": "memory/mid-prompt-injection.md",
+      "sha256": "dde02510bac972f422ed27dc89beb01ccf06ad8f5db808caa0f2b30629c11f40",
+      "bytes": 7937
+    },
+    {
+      "path": "memory/mock-audit.md",
+      "sha256": "a6709c4eee0575c28e27266027889a18cf74ca401b84c367e07cde9dd1b5ab1b",
+      "bytes": 4046
+    },
+    {
+      "path": "memory/model-growth.md",
+      "sha256": "8a246897ae0fbf57c16dce2b65f5ef3fbe5d6964f73386c03ef54c4aba808ca3",
+      "bytes": 2479
+    },
+    {
+      "path": "memory/multi-device-compute.md",
+      "sha256": "03193e1ecabdb18d88595ca23fd15b7f1ed9963666d8f00fb58ef0fac113d41e",
+      "bytes": 2158
+    },
+    {
+      "path": "memory/native-backends.md",
+      "sha256": "fbe2355e6e89dd7c52808cf6558916d0554f9c6568854a7f9142c628c2e7fe47",
+      "bytes": 1495
+    },
+    {
+      "path": "memory/native-format-loading.md",
+      "sha256": "dc4c467aaf73c8bd5b5be7c78d342550e1e66c9de99102c2a8796d670883e03f",
+      "bytes": 1488
+    },
+    {
+      "path": "memory/native-runtime.md",
+      "sha256": "4cff64bab8d614e0a614e60257bfef1ef0662353f101b99a54dbe006d7bc9b9e",
+      "bytes": 4638
+    },
+    {
+      "path": "memory/network-training.md",
+      "sha256": "9cda1380341bf35c8d7d0b3c78b6cb96f15564e6e510f044ae84770cdfa0b9ff",
+      "bytes": 5177
+    },
+    {
+      "path": "memory/neuro-synaptic.md",
+      "sha256": "8082ed93dd7a0f1252ef8502fdbbad5ae7e979b466accd431dc2070a9876b5f8",
+      "bytes": 5221
+    },
+    {
+      "path": "memory/omnimodal-generative-cortex.md",
+      "sha256": "04c069db4c470f1ca4318be929a49ce7d07d48d16e0150fffe24b3a4acc5bc8f",
+      "bytes": 3566
+    },
+    {
+      "path": "memory/open-prs.md",
+      "sha256": "0b2a75bcda32e3cc239b3a64603529fbe730ccfa26b292112063f0f9a4ef0810",
+      "bytes": 1477
+    },
+    {
+      "path": "memory/p2p-nexus-restructure.md",
+      "sha256": "c46e09394f35425d99454e58a6c1d5bdacdd41db36413b14878ab806eb0b554e",
+      "bytes": 6011
+    },
+    {
+      "path": "memory/pc-run-queue.md",
+      "sha256": "62fcde7187ab3f480e24918d02f5b41245584145e1f2a0a15f8edef43e689443",
+      "bytes": 1936
+    },
+    {
+      "path": "memory/peer-swarm-history.md",
+      "sha256": "22862da9656e8dbaf864b041725640a679e135e4db3112d1a4b388a68e3965d3",
+      "bytes": 4663
+    },
+    {
+      "path": "memory/peer-swarm.md",
+      "sha256": "e1304aa0f2e1b5c6621a5113a5e51e4958b8cf59b369718500873e8486f8f181",
+      "bytes": 1948
+    },
+    {
+      "path": "memory/public-site.md",
+      "sha256": "ad624e96f3c4d2e3b89e4011992eed6d8d5eaccd2c15d5218d71761c00edcd02",
+      "bytes": 1713
+    },
+    {
+      "path": "memory/public-website.md",
+      "sha256": "5e7762f3788131c04c5a4006c3a017c99a57e54b0203a469ee31b24c7c660d27",
+      "bytes": 1425
+    },
+    {
+      "path": "memory/real-media-production.md",
+      "sha256": "52177ba65cf04129f87c42b2247d735883635982fde70d53b81f26476e00b473",
+      "bytes": 2641
+    },
+    {
+      "path": "memory/real-run-test-plan.md",
+      "sha256": "6059c4a5e05f572ecc14639dcc06dee7ffa68b05303f8daeb824c9fe4c5ea351",
+      "bytes": 1178
+    },
+    {
+      "path": "memory/router9.md",
+      "sha256": "1f61d57b7ee9348db8f811709c994b1d0e84917057282c30fc303611872f4659",
+      "bytes": 6851
+    },
+    {
+      "path": "memory/rubiks-cube-runtime.md",
+      "sha256": "2b94aee748e479a6e7cc0170659cdbc65787ddcb155c2b16069882029a32aa53",
+      "bytes": 4058
+    },
+    {
+      "path": "memory/runtime-methods.md",
+      "sha256": "b184007792c7cbb4a6f5927711bad091685239579e86f57aab4bd774f16bd38e",
+      "bytes": 4631
+    },
+    {
+      "path": "memory/security-scans.md",
+      "sha256": "8f588587022be34e152da87f223f938b8215d15c50c0d5d38e3499f1f90789af",
+      "bytes": 2303
+    },
+    {
+      "path": "memory/serving-wiring.md",
+      "sha256": "0481db630f7618d3c6d1a1080baf32bf6a1c81f8ea3318c8475974f3226357f8",
+      "bytes": 2236
+    },
+    {
+      "path": "memory/sweep-modes.md",
+      "sha256": "661559d865f997430d17b38b2199b9837b82b68d215f4e59c9ece7191eb56cc4",
+      "bytes": 2266
+    },
+    {
+      "path": "memory/universal-nxm-plan.md",
+      "sha256": "39738bc170d3454bc2e49bd2fea9f4cf83255a7153146a6247c2e03eb0883a88",
+      "bytes": 4019
+    },
+    {
+      "path": "memory/universal-roadmaps.md",
+      "sha256": "5026a08a524358dc44242adead9751d53255da195f93662a9252942e7c1a749b",
+      "bytes": 6717
+    },
+    {
+      "path": "memory/unx-implementation.md",
+      "sha256": "2f193e1925c5bba6bf7e2cb1e4e80b1c4c488fb6ca7a09ff2f3a01897ea4752e",
+      "bytes": 3213
+    },
+    {
+      "path": "memory/w8-roadmap-verification.md",
+      "sha256": "71bf8680f6878f75c6d0d1b5b36c943e97cb387bea1b0e5abfead68625a9136c",
+      "bytes": 1189
+    },
+    {
+      "path": "memory/workflow-usage-limit.md",
+      "sha256": "fb38bb8ab5ed5f3aee7c361507254b98bdffba818dbf90850005a7dbd129b75b",
+      "bytes": 1115
+    },
+    {
+      "path": "memory/cross-project-agent-workflows.md",
+      "sha256": "89e899cef7b753844010afd900925c04073d79b0805b6b4e749ac140641ce7f1",
+      "bytes": 10792
+    }
+  ]
+}

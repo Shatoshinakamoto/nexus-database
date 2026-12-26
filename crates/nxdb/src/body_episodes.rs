@@ -357,11 +357,13 @@ fn masks_from_hex(s: &str) -> Result<Vec<u32>, String> {
             _ => Err(DAMAGED.into()),
         }
     };
-    b.chunks_exact(8)
+    b.as_chunks::<8>()
+        .0
+        .iter()
         .map(|c| {
             // Little-endian bytes, each written high nibble first.
             let mut m = 0u32;
-            for (k, pair) in c.chunks_exact(2).enumerate() {
+            for (k, pair) in c.as_chunks::<2>().0.iter().enumerate() {
                 m |= ((nib(pair[0])? << 4) | nib(pair[1])?) << (8 * k);
             }
             Ok(m)
