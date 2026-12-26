@@ -2943,6 +2943,10 @@ pub struct VerifyReport {
     pub undo_files_checked: u64,
     /// Code edits whose undo bytes were dropped under the budget (they can no longer be undone).
     pub undo_files_expired: u64,
+    /// Stored values whose fractions differ from the journal in the last bits only: an nxdb before 2026-12-26 read them
+    /// so and wrote them into the checkpoint. The body is sound.
+    #[serde(skip_serializing_if = "none_rounded")]
+    pub values_rounded: u64,
     /// NXDB-58.11d: the tail index (`body.tail`): `none`; `ok` (it equals a replay of the journal to its record);
     /// `unused` (it names another checkpoint, its header does not check, or its record is not on the journal:
     /// readers ignore it); `damaged` (a block fails its hash: readers drop it when they reach that block). An index
@@ -2952,6 +2956,11 @@ pub struct VerifyReport {
     /// given; then nothing vouches for the records after the latest checkpoint being all there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head_found: Option<bool>,
+}
+
+/// Whether [`VerifyReport::values_rounded`] has nothing to say.
+fn none_rounded(n: &u64) -> bool {
+    *n == 0
 }
 
 /// What [`Body::fork_at`] took over beside the records.
@@ -5593,7 +5602,24 @@ impl Body {
         }
         // Every faculty decoded on both sides (no pass-through): a malformed segment fails here.
         let want = latest.segments(false)?;
-        let mut matched = c.seq == c.base_seq && fac.segments(false)? == want;
+        let mut values_rounded = 0;
+        // Equal byte for byte, or equal but for the last bits of fractions in the records (see `values_rounded`).
+        let mut same = |fac: &Faculties| -> Result<bool, String> {
+            let got = fac.segments(false)?;
+            if got == want {
+                return Ok(true);
+            }
+            let others_equal = got.len() == want.len()
+                && got.iter().zip(&want).all(|(a, b)| a == b || (a.0 == b.0 && a.0 == "records/kb"));
+            let rounded = if others_equal {
+                fac.records()?.differ_by_rounding(latest.records()?)
+            } else {
+                None
+            };
+            values_rounded = rounded.unwrap_or(0);
+            Ok(rounded.is_some())
+        };
+        let mut matched = c.seq == c.base_seq && same(&fac)?;
         let mut at_ckpt = None;
         if c.seq == c.base_seq {
             fac.tracking_reset();
@@ -5607,7 +5633,7 @@ impl Body {
                 .map_err(|e| format!("journal record {} breaks a faculty rule: {e}", rec.seq))?;
             if rec.seq == c.seq {
                 at_ckpt = Some((rec.h().to_string(), end));
-                matched = fac.segments(false)? == want;
+                matched = same(&fac)?;
                 // The keyed faculties' changes are tracked from the checkpoint on, as a writer's are.
                 fac.tracking_reset();
             }
@@ -5690,6 +5716,7 @@ impl Body {
             checkpoint_bytes: cbytes,
             undo_files_checked: checked,
             undo_files_expired: expired,
+            values_rounded,
             tail_index: tail_state.to_string(),
             head_found,
         })
@@ -9241,6 +9268,43 @@ mod tests {
         segs[0].1 = atlas.replace(",\"peer_label\":true", "").into_bytes();
         let names: Vec<&str> = segs.iter().map(|s| s.0).collect();
         rewrite_checkpoint(&cp, FORMAT, &names, &(c, segs.clone()));
+    }
+
+    /// Fractions in stored records: a folded body opens and verifies, also when an older nxdb read one of them a last bit
+    /// off before it wrote the checkpoint. Any other difference still fails.
+    #[test]
+    fn stored_fractions_do_not_damage_a_body() {
+        let d = tmp("fractions");
+        let mut b = Body::create(&d).unwrap();
+        let mut x = 0.123_456_789_f64;
+        for i in 0..200 {
+            x = 3.7 * x * (1.0 - x);
+            b.stores_write(vec![RecSet::put("aff", &format!("k{i}"), serde_json::json!({ "p": x }))])
+                .unwrap();
+        }
+        b.fold().unwrap();
+        drop(b);
+        let v = Body::verify(&d).unwrap();
+        assert!(v.checkpoint_matches && v.values_rounded == 0, "{v:?}");
+        assert!(!serde_json::to_string(&v).unwrap().contains("values_rounded"));
+        use crate::body_records::RecordsView;
+        let last = |b: &Body| b.stores().unwrap().get("aff", "k199").unwrap()["p"].as_f64().unwrap();
+        assert_eq!(last(&Body::open(&d).unwrap()).to_bits(), x.to_bits());
+
+        let refold = |steps: u64| {
+            let mut b = Body::open_rw(&d).unwrap();
+            let y = f64::from_bits(x.to_bits() + steps);
+            b.task_add(None, "one", None, 1).unwrap();
+            let p = [RecSet::put("aff", "k199", serde_json::json!({ "p": y }))];
+            b.fac.0.records.get_mut(&dec_records).unwrap().apply(&p).unwrap();
+            b.fold().unwrap();
+        };
+        refold(1);
+        let v = Body::verify(&d).unwrap();
+        assert!(v.checkpoint_matches && v.values_rounded == 1, "{v:?}");
+        refold(100);
+        assert!(Body::verify(&d).unwrap_err().contains("does not equal a replay"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// NXDB-99 for bodies that an older nxdb folded: the names other machines gave are found again in the journal, so
