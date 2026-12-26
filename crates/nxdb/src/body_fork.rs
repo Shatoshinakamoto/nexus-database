@@ -275,7 +275,7 @@ mod tests {
                 b.task_add(None, &format!("task {n}"), None, 1).unwrap();
             }
             2 | 3 => {
-                b.competence_record("nav:ed", n % 3 > 0).unwrap();
+                b.competence_record("nav:ed", !n.is_multiple_of(3)).unwrap();
             }
             4 => {
                 let before = format!("before {n}").repeat(20);

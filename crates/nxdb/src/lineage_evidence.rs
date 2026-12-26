@@ -363,7 +363,8 @@ mod tests {
         assert_eq!(all["max_line_bytes"], MAX_LINE);
         let cases = all["cases"].as_array().unwrap();
         for c in cases {
-            let e = EvidenceLine::parse(text(&c["line"]).as_bytes()).expect(text(&c["name"]));
+            let e = EvidenceLine::parse(text(&c["line"]).as_bytes())
+                .unwrap_or_else(|err| panic!("{}: {err}", text(&c["name"])));
             // Nothing is lost or added when a line is kept.
             let back: Value = serde_json::from_str(text(&c["line"])).unwrap();
             assert_eq!(serde_json::to_value(&e).unwrap(), back, "{}", c["name"]);

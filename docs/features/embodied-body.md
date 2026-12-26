@@ -150,7 +150,8 @@ flowchart LR
   attribute `body_needs`. A program without it answers `body_needs: this body uses <name>, ...` instead of calling the
   body damaged. The list is taken from the bytes about to be written, so no writer can forget it, and it is renewed
   with each checkpoint: between two checkpoints the journal can hold a newer record than the list says. Programs
-  from before 2026-12-23 do not read the attribute. One name so far: `peer_labels` (NXDB-99).
+  from before 2026-12-24 do not read the attribute (it landed with NXDB-93 in `dc8689b`). One name so far:
+  `peer_labels` (NXDB-99).
 * **Compact small checkpoints** (NXDB-58.33c): a checkpoint with under 1 MiB of segment data keeps a tight manifest
   reserve and puts its segments on 64-byte boundaries (partition attribute `segment_align`, covered by the root and
   checked by readers) instead of a 20 KiB header and 4 KiB per segment. A trimmed turn-taking store drops from 112 KB

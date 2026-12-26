@@ -2,6 +2,52 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — Records are read from named fields only, and nine rows of the plan are built or corrected
+
+### Fixed
+- **Every signed record (CWE-436):** a record written as a bare JSON list instead of named fields is refused, at every
+  depth, as the Go and JavaScript readers already refuse it. This covers packs and all their segments, votes, tree
+  heads, revocation lists, adverts, reputation events and gap reports. Before, the Rust reader accepted the list form,
+  so the same signed bytes could count here and not elsewhere. The hole was real: a shared skill, its body, a step or
+  an action written as a list was not seen by the check for steps that cannot be undone, so the pack commons stored
+  and served a pack with a "Send" step. Checked against a build from before the fix, which stored all four such packs
+  ([features/embodied-network.md](features/embodied-network.md)). A pack whose skills are malformed in any other way
+  is now skipped at import as `bad_export` instead of being read as a skill without steps.
+- **`nxdb body fork` (NXDB-87):** the options of the command are checked against the shared table, so a mistyped
+  option is a usage error instead of being ignored.
+- **Word forms in the notebook (NXDB-97):** a form of a word is never counted as rarer than the word itself, and a
+  label line still scores nothing.
+
+### Added
+- **`nxdb lineage evidence` (NXDB-73):** stores measured scores beside a model's lineage and shows them, reading the
+  lines that nexus-engine's `nexus-bench evidence` writes. Only results from the same benchmark and settings are
+  compared ([features/lineage.md](features/lineage.md)).
+- **`skill_resume` (NXDB-70):** an interrupted skill run goes on at the right step after a restart, and an action
+  that cannot be undone is never repeated ([features/body-skills.md](features/body-skills.md)).
+- **Signed gap reports and the gap board (NXDB-68):** every report is signed by the machine that made it, and the
+  database server and the P2P-AI gateway answer alike on one shared test file ([features/body-gaps.md](features/body-gaps.md)).
+- **`nxdb body fork` (NXDB-87):** copies a body up to a chosen moment, works on a body whose history was trimmed,
+  takes the kept files along, and leaves nothing behind when it fails ([features/embodied-body.md](features/embodied-body.md)).
+- **One key is one voice (NXDB-102):** pack scores count voters, not messages, and the answer carries `reporters` and
+  `more_versions` ([features/embodied-network.md](features/embodied-network.md)).
+- **Word forms (NXDB-97):** search and notebook answers follow every form of a word both ways. With two of four
+  question words in another form the right passage comes first for 697 of 900 test questions (389 before); plain
+  questions stay within 6 of 900 ([research/nxdb97-notebook-inflections.md](research/nxdb97-notebook-inflections.md)).
+- **The needs list (NXDB-93) and peer labels (NXDB-99):** a body names the features its reader must know, and a label
+  that came from another machine's pack is never published as this body's own.
+- Fourteen pages that the index did not link, and new pages for the measurements and bench scripts of NXDB-77,
+  NXDB-82 and NXDB-97.
+
+### Changed
+- **Roadmap honesty (asked for through the coordinator by the project-sites thread, checked 2026-12-26):** sixteen
+  rows marked done are relabelled **library, nothing calls it yet** after searching for callers in this crate and in
+  nexus-engine (NXDB-4, 11, 12..17, 22, 23, 24, 28, 30, 33, 62, 63, 9d, 9e, 9h). Nothing was deleted, and the plan now
+  says what each status word means. Three rows were corrected: NXDB-9b..d is open again, because nexus-engine does not
+  mount `/v1/nexus/nxdb/guards`; NXDB-8's proof is arithmetic over made-up confidences, not a model evaluation; and
+  NXDB-21 stores four theorem lines, not the Mathlib corpus.
+- **README.md:** it still said "20 unit tests" and listed five commands. It now names the 48 command groups, the real
+  test commands and 763 tests, and says which rows are libraries.
+
 ## 2026-12-22 — NXDB-49 is measured on the PC in full
 
 ### Added

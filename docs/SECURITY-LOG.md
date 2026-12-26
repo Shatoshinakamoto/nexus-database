@@ -1,5 +1,36 @@
 # Security log
 
+## 2026-12-26 — A signed record written as a bare list counted here and not elsewhere (NXDB-100)
+- **Type:** patch and hardening
+- **CVE / CWE / advisory:** no CVE requested. CWE-436 (the readers of one format disagree), CWE-693 (a check was
+  skipped because the data did not look the way the check expected)
+- **Severity:** not scored; not listed in KEV (own code, no CVE). The signature itself was never weaker: every record
+  still had to be signed by a key the reader trusts. What a publisher could do is make one reader see a skill with
+  steps and another see none, so a step that cannot be undone passed the check that is meant to hold it back. Reaching
+  a machine needs a pack from a publisher it trusts, or the commons' upload route
+- **Affected:** `crates/nxdb/src/` `named_json.rs` (new), `body_pack.rs`, `body_directory.rs`, `serve_packs.rs`,
+  `serve_embodied.rs`, `serve_votes.rs`, `serve_witness.rs`, `serve_consensus.rs`. Never in a release: the
+  pre-releases up to v0.1.0-alpha.5 have no packs and none of these server routes
+- **What changed:** `serde` reads a struct from a bare JSON list in field order as well as from named fields. The Go
+  and JavaScript readers of the same formats refuse a list, so one signed text could be read here and refused there.
+  Every record from another computer now goes through `named_json::read`, which refuses a list wherever a type asks
+  for named fields, at every depth. A pack's skills are read into typed shapes before the check for steps that cannot
+  be undone, and a skill that does not fit is skipped as `bad_export` instead of counting as a skill without steps.
+- **Why it is secure now:** one text has one meaning for every reader of the format (NIST SI-10, CISA Secure by
+  Design: parse once, strictly). A check that depends on the shape of the data cannot be stepped around by writing the
+  same data another way (NIST SI-7).
+- **Accepted risk:** an enum that serde buffers before it chooses a branch (`#[serde(tag = ...)]`) hides the structs
+  inside it, so the server's event route reads the inner record a second time through the strict reader instead of
+  refusing it in one pass. A pack stored by an older build is still served; its readers refuse it. nexus-engine's
+  `nexus-embodb` reads the same pack format with serde and has to be checked for the same hole (NXDB-101).
+- **Dependencies:** none added or changed.
+- **Verification:** on 2026-12-26 with Rust 1.97.0: `cargo test --locked -p nxdb --tests --examples` 763 passed, 0
+  failed, 3 ignored (the ignored three are measurements); `cargo clippy --locked -p nxdb --all-targets -- -D warnings`
+  clean; `gitleaks` no leak. `tests/fuzz_network_records.rs` signs a list form of every record and checks that each
+  reader refuses it (16 tests). Proof that the hole was real: a server built from the commit before this change
+  (loopback, `--packs --embodied`) stored all four list-form packs, including one with a "Send" step; the build with
+  the change refuses all four.
+
 ## 2026-12-22 — Seven faults in how records from other computers are read, found by fuzzing (NXDB-92)
 - **Type:** patch and hardening
 - **CVE / CWE / advisory:** no CVE requested. CWE-20 (app ids), CWE-359 (recipes with values, voice without consent), CWE-345 (peer counts as proof, consensus ties), CWE-367 (caches), CWE-672 (a list from the future)

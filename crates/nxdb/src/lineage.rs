@@ -215,6 +215,12 @@ pub struct Lineage {
     pub output_sha256: Option<String>,
 }
 
+/// Key of one comparison row in [`Lineage::evaluate_evidence`]: the benchmark's name and its number of items.
+type BenchmarkKey<'a> = (&'a str, u32);
+
+/// The two sides of one comparison row: the output's best score and the best source's best score.
+type BestScores = (Option<u32>, Option<u32>);
+
 impl Lineage {
     /// Sets the output beside its best source, benchmark by benchmark (NXDB-73).
     ///
@@ -222,7 +228,8 @@ impl Lineage {
     /// benchmark and number of items, a [`ResultRec`] with one of the same benchmark, version and settings. Anything
     /// else gets a row of its own, with the other side empty.
     pub fn evaluate_evidence(&self) -> EvidenceComparison {
-        let mut rows: BTreeMap<(&str, u32), (Option<u32>, Option<u32>)> = BTreeMap::new();
+        // One row per (benchmark, items): the output's best score and the best source's best score.
+        let mut rows: BTreeMap<BenchmarkKey<'_>, BestScores> = BTreeMap::new();
         for e in &self.evidence {
             let row = rows.entry((&e.benchmark, e.items)).or_default();
             let side = if e.subject == "output" { &mut row.0 } else { &mut row.1 };

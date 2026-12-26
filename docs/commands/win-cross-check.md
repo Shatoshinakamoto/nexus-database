@@ -20,7 +20,8 @@ python3 -I scripts/win_cross_check.py [--dry-run] [--offline] [--json] [--target
 | `--json` | switch | off | prints one JSON line with the result |
 | `--target-dir DIR` | path inside the repository or the system's temporary folder | `target/wincheck-nxdb` | cargo's build folder; anywhere else is refused (CWE-22) |
 
-Exit codes: 0 compiles, 2 the Rust target is missing, otherwise cargo's exit code. The build folder takes about WINSIZE.
+Exit codes: 0 compiles, 2 the Rust target is missing, otherwise cargo's exit code. The build folder is a full second
+build of the crate for another target, so plan for a few gigabytes and point `--target-dir` at a drive with room.
 
 ```sh
 python3 -I scripts/win_cross_check.py --dry-run
