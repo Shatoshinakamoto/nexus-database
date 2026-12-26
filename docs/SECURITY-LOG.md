@@ -53,8 +53,13 @@
   write to the store folder can write the log anew, and only a copy kept elsewhere shows it (NIST AU-9 (2)); the pages
   now say so. Zeros added to a partition file are not reported. A program that is killed stays charged with its
   planned bytes.
-- **Dependencies:** no new package. `serde_json` 1.0.157 is built with its own feature `float_roundtrip`. @AUDIT@
-- **Verification:** @VERIFY@
+- **Dependencies:** no new package. `serde_json` 1.0.157 is built with its own feature `float_roundtrip`. `cargo audit --deny warnings`
+  on 2026-12-26 lists no advisory for the 89 packages of the lock file (1,691 advisories loaded). KEV and NVD were not asked.
+- **Verification:** locally on 2026-12-26 with the commands of `ci.yml` and Rust 1.97.0: `cargo clippy --locked -p nxdb --all-targets
+  -- -D warnings` clean; `cargo test --locked -p nxdb --tests --examples` 871 passed, 0 failed, 3 ignored (measurements) in 43
+  programs; gitleaks over the files and the history clean. Nearly every repair has a test of its own that failed before, among them
+  `two_servers_never_both_hand_out_the_steps_of_one_run`, `a_damaged_index_key_is_never_answered_as_not_found` and
+  `old_damage_does_not_stop_a_body_of_an_older_nxdb`. Not run on Windows yet
 
 ## 2026-12-26 — A pack cannot claim it closed a gap it has no signed skill for
 - **Type:** hardening (a new surface, built with its checks)
