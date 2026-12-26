@@ -29,7 +29,8 @@ echo "The old oven needs 45 minutes for the bread." | nxdb store teach notes --l
 ```
 
 `--leaf` is the topic, one to six names with slashes between them. A new topic is made if it does not exist. `--source`
-is a name or link that is shown with the text later.
+is a name or link that is shown with the text later. A link with a password, a token or a key in it is refused, and
+nothing is stored.
 
 ```json title="answer to the second line, shortened"
 {
@@ -93,8 +94,9 @@ many edits, and a [shared copy](sharing-and-serving.html) needs it:
 nxdb store compact notes
 ```
 
-Run it also after you forget something private. `forget` takes the text out of its file at once, but the journal still
-lists the single words of that text, with counts, until you compact.
+Run it also after you forget something private. `forget` takes the text out of its file at once, but the single words
+of that text, with counts, stay in the journal until you compact. For a text that was already in the store at the build
+or at the last `compact`, they also stay in the router file until then.
 
 ## Look back
 
@@ -166,13 +168,18 @@ All of this ran on a Linux computer with 4 cores and the files already in memory
 - An edited file must have exactly the root hash that the journal names. A swapped file is refused (NIST SI-7).
 - The log and the journal are chains of hashes, so a changed line shows (NIST AU-10).
 - Texts are limited in size, and topic names may hold only certain characters (CWE-20, CWE-400).
+- A source that is a link with a secret in it is refused, because the source is shown with every answer (CWE-522). The
+  check goes by the names and the look of the parts after `?` and `#`. It does not see a secret in the path of a link or
+  under an ordinary name such as `q=`.
 :::
 
 :::honest What it does not do
 - The log has no signature. Someone who can write to the folder can cut lines off its end or write a new log. Keep a
   copy elsewhere if that matters to you.
-- *Forget* changes the live file of this store. It does not reach older copies of that file: backups, other stores,
-  snapshots, or a [warm or archive folder](storage-physics.html). A drive may also keep old blocks for a while. The log
+- *Forget* changes the live file of this store and deletes an older copy in the store's own
+  [warm folder](storage-physics.html). A sealed archive is never changed. The answer lists under `text_may_remain_in`
+  each archive, and a warm copy that could not be deleted, and the program prints what to do about them. Backups, other
+  stores, snapshots and copies are not reached and not listed. A drive may also keep old blocks for a while. The log
   keeps the hash and the topic of the forgotten text.
 - `nxdb store history` gives numbers, not old texts. Texts that were in the store when it was built are not counted as
   learned.

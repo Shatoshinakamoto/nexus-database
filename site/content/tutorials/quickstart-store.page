@@ -65,8 +65,8 @@ Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake 
 ```
 
 `--budget 200` allows about 200 tokens, which is about 800 characters. Sentences that share no word with the question
-can be left out, and three dots stand between the parts that were kept. `nxdb` writes no answer of its own: you give this text to a
-model, or read it yourself.
+can be left out, and three dots stand between the parts that were kept. `nxdb` writes no answer of its own: you give
+this text to a model, or read it yourself.
 
 Leave `--render` away and you get JSON with more detail, for example that one partition was read, and its hash.
 ::::
@@ -77,7 +77,8 @@ echo "The old oven needs 45 minutes for the bread." | nxdb store teach notes --l
 ```
 
 `--leaf` is the topic. `--file -` reads the text from the line before it. `--source` is a name that is shown with the
-text later. Now ask again:
+text later. It can also be a web address, but one without a password or token in it: `nxdb` refuses an address in which
+it sees one. Now ask again:
 
 ```sh
 nxdb compose notes "How long does the old oven need for the bread?" --budget 200 --render
@@ -110,8 +111,8 @@ nxdb verify notes/parts/p000001.nxdbp
 ```
 
 The program reads every block again and compares it with its hash. If a block was damaged, the command ends with an
-error. The hash shows that the file is unchanged, not who made it. To show that as well, see
-[sign and verify](sign-and-verify.html).
+error. The hash shows that the file is unchanged, not who made it. The answer says so itself, under `not_checked`. To
+show that as well, see [sign and verify](sign-and-verify.html).
 ::::
 
 :::honest What this tutorial leaves out

@@ -112,7 +112,8 @@ nxdb: wear budget: drive vda has 0.00 of 0.00 GB used today and this job plans 0
 ```
 
 No file was made. The amounts are shown in GB, so ours round to zero. Without `--enforce-wear` the same command writes
-the file and prints a warning. The difference is meant that way:
+the file and prints a warning. With `--enforce-wear` but no ledger, a command stops before it writes, because there is
+no budget it could keep to. The difference between warning and refusing is meant that way:
 
 | Who writes | Over the budget |
 |---|---|
@@ -120,14 +121,20 @@ the file and prints a warning. The difference is meant that way:
 | You start it with `--enforce-wear` | It is refused before it writes |
 | A store moves files between drives (`nxdb store tiers`) | Each move that does not fit is refused; the files stay where they are |
 
+If a move you asked for with `nxdb store tiers notes move` is refused, the command ends with exit code 1. So a script
+that goes on to delete something can stop. `apply` moves by the store's own rules. It ends with 0 and tries again the
+next time you run it. In the ledger, these moves are counted under `background`, jobs you start by hand under `operator`.
+
 ## Which commands take the ledger
 
 | Command | Ledger |
 |---|---|
 | `nxdb pack`, `nxdb store build`, `nxdb store slice` | `--wear-ledger`, and `--enforce-wear` if you want |
 | `nxdb gguf import`, `nxdb gguf export`, `nxdb model import`, `nxdb model export` | the same |
+| `nxdb convert import`, `nxdb convert export` | the same |
 | `nxdb probe-write` | the same |
-| `nxdb store tiers` with `apply` or `move` | required, unless you use `--dry-run` |
+| `nxdb store tiers` with `apply` or `move` | `--wear-ledger` is required, unless you use `--dry-run` |
+| `nxdb store tiers` with `attach` | `--wear-ledger` if you want |
 
 ## Limits of the ledger
 
@@ -144,8 +151,8 @@ the file and prints a warning. The difference is meant that way:
 
 :::honest What it does not do
 - It counts only jobs that got `--wear-ledger`. Other programs, and `nxdb` jobs without it, are not in the ledger.
-- What `nxdb store teach`, `nxdb store forget` and `nxdb store compact` write is not counted. For now, use the ledger
-  with the commands in the table above.
+- What `nxdb store teach`, `forget`, `import`, `research-remember` and `compact` write is not counted. The help text names
+  the ledger for them too, but with it they stop without a change. For now, use it with the commands in the table above.
 - It is a limit you set for yourself, not protection against someone else. Whoever can edit the ledger can change it.
 - It counts the bytes that `nxdb` hands to the computer. The file system and the drive write some more by themselves, so
   the real wear is higher. The small share leaves room for that.

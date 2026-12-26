@@ -65,11 +65,16 @@ nxdb verify recipes.nxdbp
 ```json title="answer, root shortened"
 {
   "bytes": 200071,
+  "not_checked": [ "who made it: pass --sig FILE --trust HEX" ],
   "ok": true,
   "root": "f503c864...",
-  "segments": 2
+  "segments": 2,
+  "signature_checked": false
 }
 ```
+
+`ok` means that every block fits its hash. The two other lines say what that does not tell: who made the file. For that
+you need [a signature](integrity-and-signatures.html).
 
 We changed one character of the text inside the file and asked again. Both `nxdb verify` and `nxdb cat` refused:
 
@@ -166,8 +171,9 @@ faster drive.
 | Pack, list, read, check | always there | `nxdb pack`, `nxdb ls`, `nxdb cat`, `nxdb verify` |
 | Checking blocks when reading | always on | nothing to do |
 | Compression of text in a store | off | `--compress zstd` when building |
-| Cache of parsed files, for word search | off | `--cache-mb` with `nxdb store query`, `nxdb store batch` and `nxdb mcp` |
+| Cache of parsed files, for word search | off | `--cache-mb` with `nxdb store query`, `nxdb store batch`, `nxdb store concurrency` and `nxdb mcp` |
 | Reading through a memory map | library code, no command | `VerifiedMap` in Rust |
+| Reading single rows of a number table | for model folders | `nxdb model row`, see [A model as records](model-schema.html) |
 
 :::secure How it is kept safe
 - The reader sets limits for the list, the names and the sizes before it takes memory (CWE-400).
@@ -179,7 +185,7 @@ faster drive.
 
 :::honest What it does not do
 - A hash shows that content changed. It does not show who made the file, and a person who changes a file can also compute
-  new hashes. For that you need [a signature](integrity-and-signatures.html).
+  new hashes. `nxdb verify` says so in its answer.
 - The check covers the list and every block. The empty space between segments is never read and not checked.
 - `nxdb cat` checks block by block. If a later block is damaged, it ends with an error, but the good ones before it were
   already written. With `--out`, delete that unfinished file.

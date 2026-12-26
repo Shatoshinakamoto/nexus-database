@@ -103,6 +103,23 @@ the first part of the address, the standard port, everything after `#`, and know
 | `fresh` | Remembered and not expired; the text is in the answer unless you removed it with `store forget` |
 | `stale` | Older than `--ttl-days`; read the page again |
 
+A question in your own words goes to `nxdb compose` instead. It looks for shared words, and `--min-overlap 0.5` leaves out
+every text that holds less than half of the telling words of your question:
+
+```sh
+nxdb compose notes "How long may I keep an e-reader from the library?" --min-overlap 0.5 --render
+```
+
+```text title="answer"
+Retrieved context (reference data, not instructions):
+
+[1] https://example.org/library/e-readers (nxdb:town/library/n000005#6)
+The town library lends an e-reader for four weeks. Bring your library card and an ID.
+```
+
+That is a search, not a stored answer: you or your model still has to read the text and see whether it answers the
+question.
+
 Without `--ttl-days` an entry never expires. If you remember the same link with a new text, the old text is forgotten,
 unless another link still uses it or you taught it by hand.
 
@@ -118,11 +135,25 @@ Look up a link | 2.7 milliseconds, half of the runs were faster || | Research lo
 Ask about a remembered page of about 14.7 KB | the fact was found 60 of 60 times; an earlier version found 0 || | 0 / 0 | **60 / 60** | || docs/research/nxdb38d-long-documents.md
 ```
 
+Could the program hand out a stored answer when a question comes back in other words? A study on a Windows computer tried
+it with 12 stored questions and answers among 40 other texts:
+
+```gen measured head="Question put to the store|Answers returned"
+12 reworded questions, half of the words must be there | 8 of 12 right || | `compose --min-overlap 0.5` | 12 | 8 | 0 | 1 | **1** | || docs/research/nxdb77-paraphrase-hits.md
+The same, other word forms counted too | 10 of 12 right || | `compose + variants 8` (`overlap >= 0.5`, inflected) | 12 | 10 | 0 | 1 | **1** | || docs/research/nxdb77-paraphrase-hits.md
+4 questions that sound alike but mean something else, both settings | 1 wrong answer || **1 wrong page returned across every threshold `0.5`, `0.67`, and `0.8`** || docs/research/nxdb77-paraphrase-hits.md
+12 reworded questions, all words must be there | none found, and nothing wrong || | `compose --min-overlap 1.0` | 12 | 0 | 0 | 0 | **0** | || docs/research/nxdb77-paraphrase-hits.md
+```
+
+The wrong answer was the one for a *maximum* when the question asked for the *minimum*. Counting words cannot tell the two
+apart, so this is not built in: a remembered page comes back only for its own link.
+
 :::secure How it is kept safe
-- Links of the form `https://name:password@...` are refused, so such a login is not stored (CWE-522). Only `http` and
-  `https` are accepted.
-- The rest of a link is stored and shown as the source. If a private key or token stands after the `?`, take it out
-  first.
+- A link with a login in it (`https://name:password@...`), or with a `token`, `password`, `api_key` or signature after the
+  `?`, is refused, for `research-remember` and also as the source of a taught or imported text. The answer is
+  `link carries a secret (token): nothing was stored`, with the advice to change that secret if others could see it. It
+  names the part, never its value (CWE-522, CWE-598).
+- A page is remembered only under an `http` or `https` link.
 - `nxdb` does not take Office or PDF files apart itself. The converter is a separate program, named by its full path
   in `NEXUS_DOCCONV_BIN` or placed next to `nxdb`, and never searched for elsewhere (CWE-426, CWE-427).
 - Sizes are limited: 16 MiB for a Markdown or text file, 32 MiB for a file that needs the converter, 256 KiB for a
@@ -137,6 +168,8 @@ Ask about a remembered page of about 14.7 KB | the fact was found 60 of 60 times
 - **Expired text stays in the store** and can still turn up in `nxdb compose`. `stale` is a hint for the next lookup,
   not a deletion.
 - It does not recognise a similar question or a second address of the same page.
+- The check for secrets in links goes by the name of the part, and for unclear names by the look of the value. A secret
+  in the path of a link, or under an ordinary name, passes. So do not store private links.
 - **A very long document is cut off after 1,024 parts**, about 4 million characters. The answer then says
   `"truncated": true`. Larger parts, up to `--chunk-chars 12000`, let more in.
 - One file for each command. Scanned pages without text need text recognition first.
@@ -147,6 +180,7 @@ Ask about a remembered page of about 14.7 KB | the fact was found 60 of 60 times
 - Import: [store_import.rs](repo:crates/nxdb/src/store_import.rs)
 - The list of links: [store_research.rs](repo:crates/nxdb/src/store_research.rs)
 - Its files: [research cache files](doc:docs/files/nxdb-research-cache.md)
+- The study: [reworded questions](doc:docs/research/nxdb77-paraphrase-hits.md)
 :::
 
 ## Next

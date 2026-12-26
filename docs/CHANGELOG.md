@@ -2,6 +2,25 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — Public site: the pages follow the changes of 22 to 25 December, and old addresses work again
+
+### Added
+- Guides: merge recipes, closeness of two models and test results on the record (lineage); a copy of a body from an earlier
+  moment; the list of skills that agents lack; notes for an interrupted skill run; word forms in the notebook; what
+  rows with few bits cost to read; and what a study says about answers to reworded questions.
+- Command line page: what `nxdb` answers to a mistyped option, and `nxdb body fork`, which the help text does not list.
+- HTTP page: `GET` and `POST /v1/embodied/gaps`, and the shortest token for an address that other computers can reach.
+
+### Changed
+- All 52 guides, tutorials, examples and API pages were compared with the program of 25 December. Commands whose answer
+  had changed were run again, and a second reader checked every page against the code.
+- `site/tools/serve.mjs` does the slash step before the redirects, as the public host does
+  ([configuration/site-vercel.md](configuration/site-vercel.md)).
+
+### Fixed
+- Old addresses without `.html`, such as `/architecture` or `/wiki`, and folders under `/site/` ended at "not found".
+  They lead to the new pages again. A test follows every old address in `site/vercel.json` to a page.
+
 ## 2026-12-22 — NXDB-49 is measured on the PC in full
 
 ### Added

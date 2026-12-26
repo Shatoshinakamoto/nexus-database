@@ -123,8 +123,12 @@ nxdb body vault put my-agent address.street --value-file street.txt --allow 'sit
 nxdb body vault list my-agent --key-dir keys
 ```
 
-`list` prints the name, where it may be used and how often a day, and never the value. An agent whose server was
-started with `--vault-key-dir keys` can ask whether a text with a placeholder could be filled in:
+`list` prints the name, where it may be used and how often a day, and never the value. **Name the
+same key folder for this body every time.** A folder without a key is refused with `no_key`, and a value can only be
+opened with the key it was stored with.
+
+An agent whose server was started with `--vault-key-dir keys` can ask whether a text with a placeholder could be filled
+in:
 
 ```text title="calls and answers over MCP"
 vault_check  {"template": "{vault:address.street}", "target": "site:www.shop.example"}
@@ -159,7 +163,8 @@ Space on the drive | 4.21 to 4.22 MB, against 1.25 to 1.47 MB in the older progr
   CWE-59).
 - No MCP tool can approve a step. A model that writes "the person said yes" into a saga is refused.
 - Secrets are encrypted with AES-256-GCM, and each value is tied to its name, so two cannot be swapped (CWE-311).
-- The key file is kept outside the body and is made readable for its owner alone (CWE-732).
+- The key file is kept outside the body and is made readable for its owner alone (CWE-732). On Linux and macOS a key
+  file that others can read or change is not used: the command stops with `key_not_private` and says what to do.
 - No command, MCP tool or error message shows a stored value (CWE-532).
 :::
 

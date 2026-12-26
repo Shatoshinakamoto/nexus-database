@@ -157,8 +157,10 @@ nxdb safeguards verify card.signed.json --trust PUT-THE-PUBLIC-KEY-HERE \
   --input card=README.md --input template=chat_template.jinja</code></pre></div>
 <p><code>nxdb key</code> makes a key pair and prints the <code>public_key</code>; put that in place of the placeholder. The folder <code>keys</code> holds
 the private half: keep it to yourself, and give the other person the public key by a way they trust. The check answers
-with the publisher's key, the label, the time and the report. Add one line to the card afterwards and the same command
-ends with <code>signature check failed: input_mismatch</code>; leave <code>--trust</code> out and it refuses to check at all.</p>
+with the publisher's key, the label, the time and the report, and lists under <code>inputs_checked</code> which files it compared.
+That list is empty when you leave out <code>--input</code>: then only the report itself was checked. Add one line to the card
+afterwards and the same command ends with <code>signature check failed: input_mismatch</code>; leave <code>--trust</code> out and it refuses
+to check at all.</p>
 <h2 id="what-was-measured">What was measured</h2>
 <div class="table-wrap"><table><thead><tr><th>Question</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Cards whose publisher says the model was changed this way</td><td>all 5 flagged, 4 as &quot;modified&quot;, 1 as &quot;likely_modified&quot;</td><td><a href="../reference/research/nxdb9f-safeguard-detectors.html">research/nxdb9f-safeguard-detectors</a></td></tr><tr><td>Clean cards wrongly flagged</td><td>none of 6, the guard model's own safety-heavy card included</td><td><a href="../reference/research/nxdb9f-safeguard-detectors.html">research/nxdb9f-safeguard-detectors</a></td></tr><tr><td>A dataset against a copy from which such answers had been deleted</td><td>8.05 % of answers against 0.15 %</td><td><a href="../reference/research/nxdb9f-safeguard-detectors.html">research/nxdb9f-safeguard-detectors</a></td></tr><tr><td>Are the counted answers really refusals for safety?</td><td>mostly not: 1 of 20 hits in one set, 4 of 20 in another</td><td><a href="../reference/research/nxdb9f-safeguard-detectors.html">research/nxdb9f-safeguard-detectors</a></td></tr><tr><td>Does a low share show that refusals were taken out?</td><td>no: a general set scored 0.10 %, as low as the stripped copy</td><td><a href="../reference/research/nxdb9f-safeguard-detectors.html">research/nxdb9f-safeguard-detectors</a></td></tr></tbody></table></div>
 <p>The gap between the first two datasets is partly expected: the copy was made by deleting answers with phrases much
@@ -175,6 +177,9 @@ field. A card report repeats the licence, base model and dataset names from the 
 <li>The signature covers the report text and the fingerprint of every input file. A key you listed as revoked is refused
 even if it is also trusted (NIST SI-7, AU-10).</li>
 <li><code>--out</code> writes a new file and never replaces one. A dataset file that changes while it is read is refused.</li>
+<li>On Linux and macOS a private key that other accounts can read is not used. The command stops with <code>key_not_private</code> and
+says what to do (CWE-732).</li>
+<li>A mistyped option stops the command, so a check that you asked for is not left out in silence.</li>
 </ul>
 </div></aside>
 <aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
@@ -222,7 +227,7 @@ or whether the model is safe.</li>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

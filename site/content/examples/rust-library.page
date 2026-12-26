@@ -162,8 +162,8 @@ from that answer. A program that must not miss anything should treat `partitions
 - Hashes show damage. They do not show who made the store: someone who rewrites a file can write new hashes too. For that
   there are [signatures](../learn/integrity-and-signatures.html).
 - Marking text as data helps a model, but no mark can stop a model from following a sentence it reads.
-- An answer is not proof that something fits. With only four notes, a question about `zebra quantum` brings back the first
-  sentence of each note.
+- An answer is not proof that something fits. With only four notes, a question about `zebra quantum` brings back the
+  first sentence of each note.
 - An opened store does not notice when another program teaches or forgets. Until you open it again, the texts of the
   changed file are missing from its answers.
 - We checked that `cargo` finds the library through the `git` line and fetches it. We built and ran the program with the

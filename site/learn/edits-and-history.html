@@ -59,7 +59,8 @@ old line without breaking the ones after it.</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build corpus.jsonl notes
 <span class="hljs-built_in">echo</span> <span class="hljs-string">&quot;The old oven needs 45 minutes for the bread.&quot;</span> | nxdb store teach notes --leaf home/kitchen/bread --file - --<span class="hljs-built_in">source</span> my-note</code></pre></div>
 <p><code>--leaf</code> is the topic, one to six names with slashes between them. A new topic is made if it does not exist. <code>--source</code>
-is a name or link that is shown with the text later.</p>
+is a name or link that is shown with the text later. A link with a password, a token or a key in it is refused, and
+nothing is stored.</p>
 <div class="code" data-lang="json" data-title="answer to the second line, shortened"><div class="code-title">answer to the second line, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
   <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;teach&quot;</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5</span><span class="hljs-punctuation">,</span>
@@ -96,8 +97,9 @@ refuses to open and says that it is damaged. We tried this by putting an old fil
 <p>The changes stay beside the router file until you fold them in with <code>compact</code>. It keeps the store quick to open after
 many edits, and a <a href="sharing-and-serving.html">shared copy</a> needs it:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store compact notes</code></pre></div>
-<p>Run it also after you forget something private. <code>forget</code> takes the text out of its file at once, but the journal still
-lists the single words of that text, with counts, until you compact.</p>
+<p>Run it also after you forget something private. <code>forget</code> takes the text out of its file at once, but the single words
+of that text, with counts, stay in the journal until you compact. For a text that was already in the store at the build
+or at the last <code>compact</code>, they also stay in the router file until then.</p>
 <h2 id="look-back">Look back</h2>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store <span class="hljs-built_in">log</span> notes --last 3</code></pre></div>
 <div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
@@ -168,14 +170,19 @@ content (CWE-367).</li>
 <li>An edited file must have exactly the root hash that the journal names. A swapped file is refused (NIST SI-7).</li>
 <li>The log and the journal are chains of hashes, so a changed line shows (NIST AU-10).</li>
 <li>Texts are limited in size, and topic names may hold only certain characters (CWE-20, CWE-400).</li>
+<li>A source that is a link with a secret in it is refused, because the source is shown with every answer (CWE-522). The
+check goes by the names and the look of the parts after <code>?</code> and <code>#</code>. It does not see a secret in the path of a link or
+under an ordinary name such as <code>q=</code>.</li>
 </ul>
 </div></aside>
 <aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
 <ul>
 <li>The log has no signature. Someone who can write to the folder can cut lines off its end or write a new log. Keep a
 copy elsewhere if that matters to you.</li>
-<li><em>Forget</em> changes the live file of this store. It does not reach older copies of that file: backups, other stores,
-snapshots, or a <a href="storage-physics.html">warm or archive folder</a>. A drive may also keep old blocks for a while. The log
+<li><em>Forget</em> changes the live file of this store and deletes an older copy in the store's own
+<a href="storage-physics.html">warm folder</a>. A sealed archive is never changed. The answer lists under <code>text_may_remain_in</code>
+each archive, and a warm copy that could not be deleted, and the program prints what to do about them. Backups, other
+stores, snapshots and copies are not reached and not listed. A drive may also keep old blocks for a while. The log
 keeps the hash and the topic of the forgotten text.</li>
 <li><code>nxdb store history</code> gives numbers, not old texts. Texts that were in the store when it was built are not counted as
 learned.</li>
@@ -209,7 +216,7 @@ of the changed file.</li>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

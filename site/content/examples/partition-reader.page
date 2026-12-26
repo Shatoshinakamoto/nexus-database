@@ -16,8 +16,8 @@ and checks that nobody changed it. The file stays on your computer.
 
 :::plain What does the check tell me?
 A partition carries a fingerprint of every piece of its data. The reader computes the fingerprints again and compares
-them. If one byte is different, it says which piece is damaged. It does not say who made the file: that is what
-[signatures](../learn/integrity-and-signatures.html) are for.
+them. If one byte of a piece is different, it says which piece is damaged. It does not say who made the file: that is
+what [signatures](../learn/integrity-and-signatures.html) are for.
 :::
 
 ## Try it
@@ -47,11 +47,18 @@ nxdb verify sample.nxdbp
 ```json title="what nxdb verify prints"
 {
   "bytes": 258867,
+  "not_checked": [
+    "who made it: pass --sig FILE --trust HEX"
+  ],
   "ok": true,
   "root": "35e6d9106099efb465972ac6ec0aca8f6eb9105e76e8e61a8cd7ab490c611f44",
-  "segments": 4
+  "segments": 4,
+  "signature_checked": false
 }
 ```
+
+`bytes` counts the data only. The file is larger: the list of fingerprints at the front takes room too, and each of the
+four parts starts at a multiple of 4,096 bytes, with zeros filling the room before it.
 
 ## How the reader works
 
@@ -89,6 +96,8 @@ This part checks one chunk. The bytes are handed out only when their hash is rig
 - **zstd.** A store built with `--compress zstd` keeps its text compressed. Not every browser can unpack zstd, so for
   those chunks the reader compares the stored bytes only and says so. `nxdb verify` does the full check.
 - **Signatures.** Use `nxdb verify --sig` with the public key of the person who made the file.
+- **The filling.** A change in the empty room between the pieces touches none of your data. Neither the reader nor
+  `nxdb verify` reports it.
 - **The last word.** If the reader and `nxdb verify` ever disagree about a file, `nxdb verify` is right.
 
 Tried in Chromium at desktop and phone size on 2026-12-22, with the sample, with a changed copy, with a compressed

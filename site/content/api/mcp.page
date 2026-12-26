@@ -85,10 +85,10 @@ your stores.
 | `--code-root DIR` | a folder with source code | off | Switches on the code tools |
 | `--code-index FILE` | a file from `nxdb code index` | the code is read at the start | Needs `--code-root` |
 | `--stores LIST` | names with commas between them, or `all` | none | More parts of the memory, see below. Needs `--body` |
-| `--vault-key-dir DIR` | a folder for the key | off | Lists names of stored form values, never the values. A key is made in the folder if there is none. Needs `--body` |
+| `--vault-key-dir DIR` | a folder for the key | off | Lists names of stored form values, never the values. If the body holds stored values and the folder has no key, the server does not start. Without stored values a key is made there. Needs `--body` |
 | `--journal-root DIR` | a folder | off | File changes in this folder that can be undone, for files up to 16 MiB. Needs `--body` |
 | `--doctwin-root DIR` | a folder | off | Reads and changes single cells, keys or sections of documents in this folder. Needs `--body` |
-| `--pack-inbox DIR` | an existing folder | off | Switches on the method `nxdb/pack_import`. Needs `--body` and `--allow-write` |
+| `--pack-inbox DIR` | an existing folder | off | Switches on the method `nxdb/pack_import`. Needs `--body` and `--allow-write`. With `NEXUS_REQUIRE_PQ=1` in its environment the server refuses packs that carry only the older kind of signature |
 
 If a folder is missing or a value is not allowed, the server does not start and says why on the error channel. After you
 changed the start command, look at the list of tools once: it shows what is really switched on.
@@ -123,7 +123,8 @@ What the agent program sends:
 {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nxdb_teach","arguments":{"store":"notes","topic":"work/server","text":"x"}}}
 ```
 
-What it gets back, complete, from the `notes` store of the [first tutorial](../tutorials/quickstart-store.html):
+What it gets back, complete, from the `notes` store of the [first tutorial](../tutorials/quickstart-store.html), just
+after it was built:
 
 ```json title="answers"
 {"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{}},"protocolVersion":"2025-06-18","serverInfo":{"name":"nxdb","version":"0.1.0"}}}
@@ -144,8 +145,8 @@ These come with `--store`, `--partitions` and `--guards`:
 ```
 
 The values they take. `store` is always one of the names you gave. A `topic` is 1 to 6 words with `/` between them, like
-`home/kitchen/bread`; the words may hold letters, digits and `_`. Sizes of texts are in bytes: a plain letter is one byte,
-a letter with an accent is two.
+`home/kitchen/bread`; the words may hold letters, digits and `_`. Sizes of texts are in bytes: a plain letter is one
+byte, a letter with an accent is two.
 
 | Tool | Must have | May have |
 |---|---|---|
@@ -165,6 +166,9 @@ a letter with an accent is two.
 `nxdb_store_query` finds words that stand next to each other in a text. It shows the first 200 characters of each text it
 found, also when the words stand further back. For a whole question, `lessons_context` in the next section is the better
 tool: it picks single sentences from several texts and names their sources.
+
+When the answer to `nxdb_forget` has a list `text_may_remain_in`, an older copy of the text may still be in the places
+named there, such as an archive file.
 
 ## Tools for lessons
 
@@ -268,9 +272,9 @@ that the tool does not know is refused too, not skipped. The codes of the store 
 |---|---|
 | `unknown_tool` | No such tool, or it is not switched on |
 | `bad_arguments` | A value is missing, too long, out of range or unknown, or the store name is not one of yours |
-| `bad_topic`, `bad_text`, `bad_source`, `bad_title`, `bad_url`, `bad_ttl` | This value has the wrong form |
+| `bad_topic`, `bad_text`, `bad_source`, `bad_title`, `bad_url`, `bad_ttl` | This value has the wrong form. The codes for a source and a web address also mean: `nxdb` saw a password, token or key in it |
 | `unknown_id` | No document with this number |
-| `id_taken`, `edit_refused` | The change could not be made |
+| `id_taken`, `edit_refused` | The change could not be made, for example because its file lies in an archive |
 | `store_busy` | Another program is changing the store, or changed it since the server started. Try once more; if the code stays, start the server again |
 | `write_budget_spent` | The number in `--max-writes` is used up |
 | `store_damaged` | The word index of the store does not match its hash |
@@ -293,9 +297,9 @@ The lesson tools have these codes of their own:
 | `lessons_unavailable` | The lessons cannot be read or written |
 
 The memory tools say what is wrong in the same way: `not_ready` for a task that is taken or waits, `proof_required`,
-`criteria_unmet`, `not_proven`, `needs_approval` and more. `not_configured` means that this part was not switched on.
-`refused`, `internal` and `io` stand for a fault inside, whose details go to nobody. When `nxdb/pack_import` refuses a
-pack, the result is `{"error": ...}` with a code.
+`criteria_unmet`, `not_proven`, `irreversible_step`, `needs_approval` and more. `not_configured` means that this part
+was not switched on. `refused`, `internal` and `io` stand for a fault inside, whose details go to nobody. When
+`nxdb/pack_import` refuses a pack, the result is `{"error": ...}` with a code.
 
 ## Sizes and limits
 
@@ -310,8 +314,8 @@ pack, the result is `{"error": ...}` with a code.
 ## The log
 
 Refused calls, changes to stores, and packs that were taken or refused are written as JSON lines to the error channel
-(*standard error*). A refused change to a store leaves two lines, one for the call and one for the store. Many agent
-programs keep this channel in a file. The text that was taught is not in it:
+(*standard error*). A change that the store refuses leaves two lines. Many agent programs keep this channel in a file.
+The text that was taught is not in it:
 
 ```json title="two log lines"
 {"code":"unknown_tool","event":"nxdb_mcp_tool_refused","tool":"nxdb_teach","ts_ms":1797955539633}
@@ -319,7 +323,8 @@ programs keep this channel in a file. The text that was taught is not in it:
 ```
 
 :::secure How it is kept safe
-- Writing is off from the start, and has separate switches for stores and for the agent's memory (NIST AC-6, OWASP LLM06).
+- Writing is off from the start, and has separate switches for stores and for the agent's memory (NIST AC-6, OWASP
+  LLM06).
 - The agent names a store, not a path. File names in tools are checked and must stay in the folder you gave (CWE-22).
 - Every call is checked against the list of allowed values, and unknown values are refused (CWE-20).
 - The size of a message, the size of each text and the number of changes to stores have limits (CWE-400).
@@ -336,7 +341,8 @@ programs keep this channel in a file. The text that was taught is not in it:
   has taught something that `lessons_context` should find.
 - While a server with `--body` and `--allow-write` runs, it alone can write in that folder. Commands that change the
   same folder fail after a few seconds.
-- It speaks over standard input and output only. For other computers there is [`nxdb serve`](http.html), which is not MCP.
+- It speaks over standard input and output only. For other computers there is [`nxdb serve`](http.html), which is not
+  MCP.
 - It offers tools only. The other parts of MCP, *resources* and *prompts*, answer `method not found`.
 :::
 
