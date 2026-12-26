@@ -55,6 +55,9 @@ pub const MAX_VOTES_PACK: usize = 4096;
 pub const MAX_VERSIONS: usize = 32;
 /// Most votes in one commons.
 pub const MAX_VOTES_TOTAL: usize = 200_000;
+/// NXDB-105: signed votes handed out in one `export` answer, so a replica's pull is bounded (CWE-400). A replica
+/// that wants more asks again after the id it last saw.
+pub const MAX_EXPORT: usize = 500;
 /// Default and smallest k for warnings.
 pub const DEFAULT_WARN_K: usize = 5;
 pub const MIN_WARN_K: usize = 3;
@@ -93,12 +96,26 @@ pub struct Vote {
     pub signature: String,
 }
 
-/// What is kept per (voter, version): the vote (more successes than failures) and its time.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+/// What is kept per (voter, version): the vote (more successes than failures), its time, and — since NXDB-105 — the
+/// counts and signature it came with, so a replica can check the vote itself instead of trusting this server.
+///
+/// Entries written before 2026-12-26 have no `signature`, and those are never handed to a replica: a server cannot
+/// prove they were ever signed, so `export` leaves them out (fail closed). They still score here, where the
+/// signature was checked when the vote arrived.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Stored {
     ok: bool,
     signed_at: i64,
+    /// Successes the voter reported. 0 on an entry written before NXDB-105.
+    #[serde(default)]
+    ok_n: u32,
+    /// Failures the voter reported. 0 on an entry written before NXDB-105.
+    #[serde(default)]
+    fail_n: u32,
+    /// The vote's Ed25519 signature, 128 lowercase hex characters. Empty on an entry written before NXDB-105.
+    #[serde(default)]
+    signature: String,
 }
 
 /// votes.json: pack id -> "voter|version" -> stored vote.
@@ -414,6 +431,11 @@ pub fn record(root: &Path, id: &str, body: &[u8], now_ms: i64) -> Result<Tally, 
         Stored {
             ok: v.ok > v.fail,
             signed_at: v.signed_at,
+            // NXDB-105: kept so a replica can verify this vote with the voter's key, instead of taking this
+            // server's word for it. The signature was checked above, before anything was stored.
+            ok_n: v.ok,
+            fail_n: v.fail,
+            signature: v.signature.clone(),
         },
     );
     let t = tally_of(&v.pack, book.get(&v.pack));
@@ -423,6 +445,66 @@ pub fn record(root: &Path, id: &str, body: &[u8], now_ms: i64) -> Result<Tally, 
     // the length and the modified time of the one before (CWE-367).
     VOTES_STORED.fetch_add(1, Ordering::SeqCst);
     Ok(t)
+}
+
+/// NXDB-105: the signed votes this server holds, so a replica can mirror them and check each one itself.
+///
+/// * `root` — the store folder (type: &Path).
+/// * `after` — the cursor of the previous page: votes are ordered by `"<pack>|<voter>|<version>"` and only keys
+///   strictly greater than this are returned (type: Option<&str>, at most 256 characters).
+/// * `limit` — votes in this answer (type: usize, 1..=[`MAX_EXPORT`]; anything larger is clamped).
+///
+/// Returns the votes and the cursor to ask from next, or `None` when the last page was reached.
+///
+/// # Errors
+/// `io` when the vote file cannot be read, `bad_cursor` when `after` is longer than 256 characters.
+///
+/// Security: only entries that still carry their signature are returned, so a replica never receives a vote it
+/// cannot verify (fail closed, CWE-345); entries written before NXDB-105 have none and are skipped. The answer is
+/// capped (CWE-400) and holds nothing but what the voter signed: pack, app version, counts, time, key and
+/// signature. A voter key is public in a vote by design (it is the voice), and no question text, token or path is
+/// part of an entry (CWE-359).
+pub fn export(root: &Path, after: Option<&str>, limit: usize) -> Result<(Vec<Vote>, Option<String>), &'static str> {
+    if after.is_some_and(|a| a.len() > 256) {
+        return Err("bad_cursor");
+    }
+    let limit = limit.clamp(1, MAX_EXPORT);
+    let book = load(root)?;
+    let mut out = Vec::new();
+    let mut last = None;
+    'packs: for (pack, votes) in &book {
+        for (key, st) in votes {
+            // The cursor orders by pack first, then by the "voter|version" key, which is how the maps are ordered,
+            // so a page never repeats or skips an entry even while new votes arrive (CWE-662).
+            let cursor = format!("{pack}|{key}");
+            if after.is_some_and(|a| cursor.as_str() <= a) {
+                continue;
+            }
+            // SECURITY: an entry that cannot be proved is not handed on (see `Stored`).
+            if st.signature.is_empty() {
+                continue;
+            }
+            let Some((voter, app_version)) = key.split_once('|') else {
+                continue;
+            };
+            out.push(Vote {
+                pack: pack.clone(),
+                app_version: app_version.to_string(),
+                ok: st.ok_n,
+                fail: st.fail_n,
+                signed_at: st.signed_at,
+                voter: voter.to_string(),
+                signature: st.signature.clone(),
+            });
+            last = Some(cursor);
+            if out.len() >= limit {
+                break 'packs;
+            }
+        }
+    }
+    // A full page means there may be more; a short one is the end.
+    let next = if out.len() >= limit { last } else { None };
+    Ok((out, next))
 }
 
 /// The tally of one pack (zeros when nobody voted).
@@ -691,9 +773,15 @@ mod tests {
     fn a_full_pack_takes_no_new_voter_but_renews_votes() {
         let (d, id) = one_pack("full");
         let me = crate::partition::hex(ring::signature::KeyPair::public_key(&key(9)).as_ref());
+        // An entry as a server wrote it before NXDB-105: no counts and no signature kept. Such an entry still
+        // scores and still holds its place at the caps; `export` leaves it out, which
+        // `the_export_leaves_out_an_entry_that_kept_no_signature` checks.
         let vote = |at: i64| Stored {
             ok: true,
             signed_at: at,
+            ok_n: 0,
+            fail_n: 0,
+            signature: String::new(),
         };
         let mut votes: BTreeMap<String, Stored> = (0..MAX_VERSIONS as i64)
             .map(|i| (format!("{me}|1.{i}"), vote(NOW - 1000 + i)))
@@ -783,5 +871,43 @@ mod tests {
         assert_eq!(wilson(0, 0), 0.0);
         assert!(wilson(1, 1) < 0.3, "one vote is worth little");
         assert!(wilson(95, 100) > 0.88);
+    }
+
+    /// NXDB-105: an entry written before this row kept no signature, so a replica is never handed it.
+    #[test]
+    fn the_export_leaves_out_an_entry_that_kept_no_signature() {
+        let (d, id) = one_pack("export-old");
+        // One old-style entry (no signature) and one real, signed vote.
+        let old: BTreeMap<String, Stored> = [(
+            format!("{:064x}|1.0", 7),
+            Stored {
+                ok: true,
+                signed_at: NOW - 1000,
+                ok_n: 0,
+                fail_n: 0,
+                signature: String::new(),
+            },
+        )]
+        .into();
+        let book: Book = [(id.clone(), old)].into();
+        serve_packs::replace_file(&d, "votes.json", &serde_json::to_vec(&book).unwrap()).unwrap();
+        let (votes, next) = export(&d, None, MAX_EXPORT).unwrap();
+        assert!(
+            votes.is_empty(),
+            "an entry with no signature is not handed on: {votes:?}"
+        );
+        assert!(next.is_none());
+
+        send(&d, &id, 9, "1.0", true, NOW).unwrap();
+        let (votes, _) = export(&d, None, MAX_EXPORT).unwrap();
+        assert_eq!(votes.len(), 1, "the signed vote is handed on");
+        assert_eq!((votes[0].ok, votes[0].fail), (1, 0), "with the counts the voter signed");
+        // A page that is full means there may be more; the cursor moves forward.
+        let (one, next) = export(&d, None, 1).unwrap();
+        assert_eq!(one.len(), 1);
+        assert!(next.is_some(), "a full page hands back a cursor");
+        let (rest, _) = export(&d, next.as_deref(), MAX_EXPORT).unwrap();
+        assert!(rest.is_empty(), "nothing after the last vote: {rest:?}");
+        assert_eq!(export(&d, Some(&"x".repeat(257)), 1), Err("bad_cursor"));
     }
 }

@@ -1216,3 +1216,79 @@ fn the_gap_board_names_the_pack_that_closed_a_gap() {
     let rows = c.gaps(Some("cannot_do"), Some("ed")).unwrap();
     assert_eq!(rows["data"][0]["intent"], "print", "{rows}");
 }
+
+/// NXDB-105: a replica mirrors the primary's signed votes and checks every one of them itself.
+///
+/// The plan's note on rows 58.40..47 said votes were "not replicated (stored unsigned)": the server kept only
+/// "more successes than failures" and the time, so a replica had nothing to verify. This test pins the new
+/// behaviour: the export hands out the vote as the voter signed it, a replica stores it through the same path a
+/// node's vote takes, the mirrored score matches the primary's, and a vote the replica cannot verify is refused.
+#[test]
+fn a_replica_mirrors_the_signed_votes_and_checks_them_itself() {
+    let d = tmp("votes-export");
+    let srv = Srv::start(ServeConfig {
+        root: d.0.clone(),
+        packs: true,
+        warn_k: 5,
+        ..Default::default()
+    });
+    let c = srv.client("admin");
+    let bytes = pack(1, T, "ed", "skills", &skill("ed", "print", &["File", "Print"]));
+    let id = c.publish_pack(&bytes).unwrap()["pack"]["sha256"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Three nodes report on two app versions; the counts are what each voter signed. The POST answers with the
+    // pack's tally, so the last one is the primary's score with every vote in.
+    let mut before = serde_json::Value::Null;
+    for (seed, version, ok, fail) in [(11u8, "1.0", 9u32, 1u32), (12, "1.0", 7, 2), (13, "2.0", 1, 8)] {
+        before = c.vote(&key(seed), &id, version, ok, fail).unwrap();
+    }
+
+    // The export hands over each vote whole: counts, time, voter and signature.
+    let (votes, next) = c.export_votes(None, 500).unwrap();
+    assert_eq!(votes.len(), 3, "{votes:?}");
+    assert!(next.is_none(), "one page holds three votes");
+    let one = votes.iter().find(|v| v.app_version == "2.0").unwrap();
+    assert_eq!((one.ok, one.fail), (1, 8), "the counts are the voter's own");
+    assert_eq!(one.voter, public(&key(13)));
+    assert_eq!(one.signature.len(), 128);
+    // The signature verifies away from the server, which is the whole point.
+    let unhex = |h: &str| -> Vec<u8> {
+        (0..h.len() / 2)
+            .map(|i| u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).unwrap())
+            .collect()
+    };
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &unhex(&one.voter))
+        .verify(
+            &nxdb::serve_votes::message(&one.pack, &one.app_version, one.ok, one.fail, one.signed_at),
+            &unhex(&one.signature),
+        )
+        .expect("the exported signature verifies with the voter's key alone");
+
+    // A second store pulls packs and votes from the first; it re-verifies everything.
+    let r = tmp("votes-replica");
+    let rep = nxdb::serve_packs::pull(&c, &r.0, nxdb::body_pack::Policy::from_env()).unwrap();
+    assert_eq!((rep.added, rep.refused), (1, 0), "{rep:?}");
+    assert_eq!((rep.votes_kept, rep.votes_skipped), (3, 0), "{rep:?}");
+    // The mirrored tally is the primary's tally, computed again from the votes themselves.
+    let after = nxdb::serve_votes::tally(&r.0, &id).unwrap();
+    let mirrored = serde_json::to_value(&after).unwrap();
+    assert_eq!(mirrored["score_micro"], before["score_micro"], "{mirrored} vs {before}");
+    assert_eq!(mirrored["ok_votes"], before["ok_votes"]);
+    assert_eq!(mirrored["fail_votes"], before["fail_votes"]);
+
+    // Pulling again changes nothing: every vote is already here and the older copy is refused (CWE-294).
+    let again = nxdb::serve_packs::pull(&c, &r.0, nxdb::body_pack::Policy::from_env()).unwrap();
+    assert_eq!((again.votes_kept, again.votes_skipped), (0, 3), "{again:?}");
+
+    // A tampered vote is refused by the replica's own check, not by trust in the primary.
+    let mut bad = votes[0].clone();
+    bad.ok = bad.ok.saturating_add(1);
+    let body = serde_json::to_vec(&bad).unwrap();
+    assert_eq!(
+        nxdb::serve_votes::record(&r.0, &bad.pack, &body, nxdb::body_receipts::now_ms() as i64),
+        Err("bad_vote"),
+        "a changed count breaks the signature"
+    );
+}

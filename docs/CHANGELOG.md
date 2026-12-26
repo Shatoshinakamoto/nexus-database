@@ -2,6 +2,27 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — Replay votes keep their signature, so a replica can mirror them (NXDB-105)
+
+### Added
+- `GET /v1/pack-votes-export?after=&limit=`: the stored votes as their voters signed them (pack, app version,
+  counts, time, voter key, signature), ordered by `pack|voter|version`, at most 500 a page with a cursor.
+  `NxdbClient::export_votes` is the client side.
+- `nxdb replica pull-packs` now mirrors votes as well as packs, and prints `votes_kept` and `votes_skipped`. Every
+  vote goes through `serve_votes::record` on the replica, the same path a node's vote takes, so the signature, the
+  counts, the time window, the publisher-cannot-vote rule and every cap are checked there and not taken from the
+  primary. At most 64 pages a pull, and the cursor must move forward.
+
+### Changed
+- `serve_votes::Stored` keeps the counts and the signature of the vote it came from. Entries written before today
+  have neither (both fields default), still score where they are, and are never handed to a replica: a server
+  cannot prove they were ever signed, so `export` leaves them out.
+
+### Fixed
+- The plan's note on rows NXDB-58.40..47, "votes are not replicated (stored unsigned)", was the last open gap in the
+  pack commons. A replica could copy every pack but no vote, so it could not show a pack's score or an app-update
+  warning without asking the primary.
+
 ## 2026-12-26 — NXDB-88 design: body read replicas by journal shipping
 
 ### Added

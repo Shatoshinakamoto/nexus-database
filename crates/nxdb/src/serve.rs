@@ -647,6 +647,7 @@ fn route(req: &Req, sh: &Shared) -> (Resp, Option<AuditWho>) {
         && (req.path == "/v1/packs"
             || req.path.starts_with("/v1/packs/")
             || req.path == "/v1/pack-warnings"
+            || req.path == "/v1/pack-votes-export"
             || req.path == "/v1/pack-consensus")
     {
         packs_route(req, sh, policy)
@@ -683,6 +684,7 @@ fn tenant_route(req: &Req, sh: &Shared, i: usize, role: Role, ts: u64) -> (Resp,
         Some(r) => r,
         None if req.path.starts_with("/v1/packs")
             || req.path == "/v1/pack-warnings"
+            || req.path == "/v1/pack-votes-export"
             || req.path == "/v1/pack-consensus"
             || embodied_path(&req.path)
             || req.path == "/v1/receipt-heads"
@@ -802,6 +804,21 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
             let k = min_publishers(cfg);
             match sv::warnings(&cfg.root, app, k) {
                 Ok(w) => Resp::json(200, &serde_json::json!({ "warnings": w, "min_reporters": k })),
+                Err(code) => Resp::err(status(code), code),
+            }
+        }
+        // NXDB-105: the signed votes themselves, so a replica can mirror them and check each one with the voter's
+        // key. Read only, and it hands out nothing a vote did not already carry.
+        ("GET", "/v1/pack-votes-export") => {
+            let after = parse_query_param(&req.query, "after");
+            let limit = parse_query_param(&req.query, "limit")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(sv::MAX_EXPORT);
+            match sv::export(&cfg.root, after, limit) {
+                Ok((votes, next)) => Resp::json(
+                    200,
+                    &serde_json::json!({ "votes": votes, "next": next, "max": sv::MAX_EXPORT }),
+                ),
                 Err(code) => Resp::err(status(code), code),
             }
         }
@@ -1797,6 +1814,50 @@ impl NxdbClient {
             status.unwrap_or("")
         );
         self.json("gap board", &target, None)
+    }
+
+    /// `GET /v1/pack-votes-export[?after=&limit=]`: the primary's signed votes, for a replica to mirror (NXDB-105).
+    ///
+    /// * `after` — the cursor from the previous page, or `None` for the first page.
+    /// * `limit` — votes wanted in this answer; the server clamps it to [`crate::serve_votes::MAX_EXPORT`].
+    ///
+    /// Returns the votes as the primary sent them and the cursor to ask from next.
+    ///
+    /// # Errors
+    /// The server's error code, or a transport error.
+    ///
+    /// Security: the caller re-verifies every vote with the voter's own key before storing it; this method does not
+    /// trust the primary, it only fetches (CWE-345).
+    pub fn export_votes(
+        &self,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<(Vec<crate::serve_votes::Vote>, Option<String>), String> {
+        // SECURITY: the cursor goes into a query string, so only the characters a cursor can hold are sent
+        // (hex key, pack id and a version string; CWE-74, CWE-20).
+        if after
+            .is_some_and(|a| a.len() > 256 || !a.bytes().all(|b| b.is_ascii_alphanumeric() || b"|.:_-+".contains(&b)))
+        {
+            return Err("bad_cursor".into());
+        }
+        let mut path = format!(
+            "/v1/pack-votes-export?limit={}",
+            limit.min(crate::serve_votes::MAX_EXPORT)
+        );
+        if let Some(a) = after {
+            path.push_str("&after=");
+            path.push_str(a);
+        }
+        let resp = self.json("export votes", &path, None)?;
+        // SECURITY: named fields only, and a page longer than the server's own cap is refused rather than stored
+        // (CWE-400, CWE-436).
+        let votes: Vec<crate::serve_votes::Vote> =
+            serde_json::from_value(resp["votes"].clone()).map_err(|_| "bad answer".to_string())?;
+        if votes.len() > crate::serve_votes::MAX_EXPORT {
+            return Err("primary sent too many votes".into());
+        }
+        let next = resp["next"].as_str().map(str::to_string);
+        Ok((votes, next))
     }
 
     /// `GET /v1/pack-warnings[?app=]`: app-update early warnings (at least k distinct voters).
