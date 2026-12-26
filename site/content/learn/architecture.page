@@ -27,7 +27,8 @@ Everything is in one program, `nxdb`. You use it in a [terminal](../api/cli.html
 
 :::honest What it is not
 - It is not a chat program. It finds text and hands it over; a model of your choice writes the answer.
-- It is not linked into NEXUS Engine by default. The engine can call it for chat context when you switch that on.
+- It does not take over anything in NEXUS Engine by itself. That separate program contains this library so that it can
+  open models stored in this form. It asks a store for chat context only when you switch that on.
 - Splitting a model into files does not make it small. Every byte a model needs still has to be read. The
   [speed limits guide](speed-limits.html) shows the sums.
 :::

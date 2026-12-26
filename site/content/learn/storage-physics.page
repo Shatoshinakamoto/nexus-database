@@ -152,7 +152,24 @@ This brings everything back:
 ```sh
 nxdb store tiers notes move --to hot --all --wear-ledger wear.json
 ```
+
+If a file could not be moved, for example because its copy is damaged, the command ends with exit code 1. Do not delete
+an archive before it ends without an error.
 :::
+
+**Forgetting a text.** `nxdb store forget` also deletes the older copy of the file in the warm folder. If it cannot, the
+answer names `warm` under `text_may_remain_in`. A sealed archive that was made while the text was still there keeps it.
+The answer then names the archive, and the program prints the steps that remove the text. While the file that holds the
+text lies in the archive itself, `forget` refuses and prints the command that brings the file back first.
+
+**Copying or moving a store.** The warm and the archive folder belong to one store. A plain copy of the store folder
+can read them but never changes or deletes anything there. If you moved the store itself to another folder, or if an
+`nxdb` from before 22 December 2026 set up the two folders, say so once. Until then nothing is moved to them, and older
+copies in them stay, also those with a text you have forgotten:
+
+```sh
+nxdb store tiers notes claim
+```
 
 ```gen measured head="Moving 60 files of a store|Result"
 Files moved from hot to warm | 37 of 60, so the fast drive held 62 % fewer bytes || 37 of 60 ;; -62 % || docs/research/nxdb56-tiers.md
@@ -168,6 +185,8 @@ not the speed of a slower drive.
 - `nxdb probe-write` only creates a new file, never writes over one, and removes it also after an error (CWE-59).
 - A move copies the file, checks every block and the hash over all of them, and only then removes the old one. A copy
   that does not fit its hash is refused.
+- A store changes or deletes files in a warm or archive folder only if the note in that folder names it as the owner
+  (CWE-459).
 :::
 
 :::honest What it does not do
@@ -177,7 +196,8 @@ not the speed of a slower drive.
 - Age is counted in questions, not in days, and only `nxdb store query` counts. Questions asked with `nxdb compose`, by
   an agent or through the web server do not. For a store used that way, look at the plan before you apply it.
 - On Windows, moving files worked and the answers stayed the same. Hot and warm were equally fast there, because the
-  files were still in memory. A test with empty memory is open.
+  files were still in memory. A test with empty memory is open. Forgetting a text with these folders, and copying or
+  moving such a store, were tried on Linux only for this page.
 :::
 
 :::code Where this lives in the code

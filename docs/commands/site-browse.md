@@ -62,8 +62,8 @@ It does not judge whether the text is true. That is the job of `check-pages.mjs`
 node site/tools/serve.mjs [--port 8080] [--host 127.0.0.1]
 ```
 
-Shows the built site at `http://localhost:8080/` with the headers and redirects of `site/vercel.json`. `--port` takes 1024 to
-65535 (default 8080). `--host` takes only `127.0.0.1` (default) or `localhost`; anything else is refused, so no other computer
+Shows the built site at `http://localhost:8080/` with the headers and redirects of `site/vercel.json`. Like Vercel it
+puts the missing slash behind a folder address before it looks at the redirects. `--port` takes 1024 to 65535 (default 8080). `--host` takes only `127.0.0.1` (default) or `localhost`; anything else is refused, so no other computer
 can reach it (NIST SC-7). Only `GET` and `HEAD` are answered; dot-files and everything in `site/.vercelignore` are never served
 (CWE-22). Exit codes: 0 stopped with Ctrl-C, 1 the port is in use, 2 wrong usage.
 

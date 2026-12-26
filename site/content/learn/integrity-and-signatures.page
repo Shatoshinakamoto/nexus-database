@@ -29,13 +29,17 @@ nxdb verify recipes.nxdbp
 ```json title="answer, root shortened"
 {
   "bytes": 200071,
+  "not_checked": [
+    "who made it: pass --sig FILE --trust HEX"
+  ],
   "ok": true,
   "root": "f503c864...",
-  "segments": 2
+  "segments": 2,
+  "signature_checked": false
 }
 ```
 
-Nobody damaged this file. To add who made it, make a key and sign:
+This file is not damaged, and the answer says what was not looked at: who made it. To add that, make a key and sign:
 
 ```sh
 nxdb key keys
@@ -44,8 +48,9 @@ nxdb sign recipes.nxdbp --key-dir keys --label "from my laptop"
 
 `nxdb key` makes a pair of keys in the folder `keys` and prints the *public* one, 64 letters and digits. The *private*
 key stays in the file `keys/nxdb-signing.key` and is never shown. Whoever has that file can sign as you, so keep it to
-yourself. `nxdb sign` writes the small file `recipes.nxdbp.sig` and leaves `recipes.nxdbp` as it is. If that `.sig` file
-is already there, it stops with `exists`: delete the old one, or choose another name with `--out`.
+yourself. `nxdb sign` first reads and checks the whole file, writes the small file `recipes.nxdbp.sig` and leaves
+`recipes.nxdbp` as it is. If that `.sig` file is already there, it stops with `exists`: delete the old one, or choose
+another name with `--out`.
 
 Send both files to a friend, and the public key by another way, for example by phone. They put your public key at the end
 of this line:
@@ -61,12 +66,13 @@ nxdb verify recipes.nxdbp --sig recipes.nxdbp.sig --trust PUBLIC-KEY-HERE
   "signature": {
     "label": "from my laptop",
     "publisher": "85849ccf..."
-  }
+  },
+  "signature_checked": true
 }
 ```
 
-Look for the part named `signature`. Only `--sig` makes the program check who signed. A plain `nxdb verify` checks the
-lid, not the handwriting.
+Look for `"signature_checked": true`. Only `--sig` makes the program check who signed. A plain `nxdb verify` checks the
+lid, not the handwriting. If you give `--trust` and forget `--sig`, the command stops and checks nothing.
 
 ## How one hash covers a whole file
 
@@ -118,6 +124,8 @@ nxdb: signature check failed: root_mismatch
 | `bad_signature` | Someone changed the signature file, for example the label |
 | `revoked_key` | You listed this key as no longer valid |
 | `segment chunk 0 does not match its hash` | The file is damaged or was changed |
+| `damaged_partition` | You tried to sign a damaged file. Nothing was signed |
+| `key_not_private` | Others can read or change your private key file, so it was not used. The message says what to do |
 
 ## Keep a list of keys
 
@@ -164,12 +172,16 @@ must put the new one into their list themselves.
 
 A signature belongs to one file. For a whole store, make a signed snapshot: it holds a signed list of all files. The
 [sharing guide](sharing-and-serving.html) shows how. For several stores, sign the list that `nxdb db` keeps, the file
-`catalog.nxdbp`; `nxdb db verify FOLDER --full` then compares the stores with that list. After every change the lists and
-files are written again, and the old signature no longer fits. Then you sign again.
+`catalog.nxdbp`; `nxdb db verify FOLDER --full` then compares the stores with that list. Without `--full` it looks only at
+sizes and lists of contents, and says so under `not_checked`. After every change the lists and files are written again,
+and the old signature no longer fits. Then you sign again.
 
 :::secure How it is kept safe
 - Without a key you list, no signature is accepted (CWE-347).
 - The private key file is made for your account only, on Linux and on Windows (CWE-732). It is never printed (CWE-522).
+  On Linux and macOS a key file that others can read or change is refused. The program does not change the rights
+  itself, because it cannot know if somebody has already copied the key.
+- `nxdb sign` reads every block before it signs and refuses a damaged file (CWE-354).
 - A signature dated more than five minutes in the future is refused.
 - Signature files and notes are only written under new names, never over an old file (CWE-367).
 - After the full read the program compares the signed root once more with the file it has just read.
@@ -182,7 +194,6 @@ files are written again, and the old signature no longer fits. Then you sign aga
   new one is not enough.
 - Your friends learn about a stolen key only when you send them the new list. The program asks nobody on the internet.
 - There is no end date for a signature.
-- `nxdb sign` checks the list in the file, not every block. Run `nxdb verify` before you sign.
 - Ed25519 is not made to withstand future quantum computers.
 :::
 

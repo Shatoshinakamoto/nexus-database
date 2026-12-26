@@ -41,12 +41,14 @@ const ALWAYS_PRIVATE = ['tools', 'content'];
 
 /**
  * Turn a `source` of vercel.json into a regular expression. Vercel allows a regular expression in brackets, `(.*)`,
- * and named parts, `:path*` (any depth) and `:name` (one folder).
+ * and named parts, `:path*` (any depth, may be empty), `:path+` (any depth) and `:name` (one folder). As on Vercel the
+ * match is strict: a named part holds no empty folder name and no slash at its end, so "/a/:path*" does not match "/a/b/".
  * @param {string} source  for example "/site/:path*" or "/lab(\\.html)?"
  * @returns {RegExp} matches the whole path; a named part becomes a named group
  */
 export function sourcePattern(source) {
-  const body = source.replace(/\/:(\w+)\*/g, '(?:/(?<$1>.*))?').replace(/\/:(\w+)/g, '/(?<$1>[^/]+)');
+  const deep = '(?<$1>[^/]+(?:/[^/]+)*)';            // folder names with single slashes between them; linear, no ReDoS (CWE-1333)
+  const body = source.replace(/\/:(\w+)\*/g, `(?:/${deep})?`).replace(/\/:(\w+)\+/g, `/${deep}`).replace(/\/:(\w+)/g, '/(?<$1>[^/]+)');
   return new RegExp(`^${body}$`);
 }
 
@@ -57,9 +59,23 @@ export function sourcePattern(source) {
  * @returns {string} a path of this site
  */
 export function destination(to, m) {
-  const path = to.replace(/\$(\d)/g, (_all, n) => m[Number(n)] || '').replace(/:(\w+)\*?/g, (_all, name) => (m.groups && m.groups[name]) || '');
+  const path = to.replace(/\$(\d)/g, (_all, n) => m[Number(n)] || '').replace(/:(\w+)[*+]?/g, (_all, name) => (m.groups && m.groups[name]) || '');
   // SECURITY: "//name" would send the browser to another server (CWE-601), so leading slashes become one.
   return `/${path.replace(/^[/\\]+/, '')}`;
+}
+
+/**
+ * The slash step of `"trailingSlash": true`. Vercel does it BEFORE it looks at the redirects: "/wiki" is first sent to
+ * "/wiki/", so a redirect must match the address with the slash or the visitor ends on "not found".
+ * @param {string} path  decoded path of the request
+ * @returns {string|null} the address to send the browser to, or null when the path stays as it is
+ */
+export function slashStep(path) {
+  if (/^\/\.well-known(?:\/.*)?$/.test(path)) return null;
+  // SECURITY: neither pattern matches an empty folder name, so the answer never starts with "//" (CWE-601).
+  if (/^\/(?:[^/]+\/)*[^/.]+$/.test(path)) return `${path}/`;                       // a folder address gets a slash
+  if (/^\/(?:[^/]+\/)*[^/]+\.\w+\/$/.test(path)) return path.slice(0, -1);         // a file address loses it
+  return null;
 }
 
 /**
@@ -96,6 +112,8 @@ export function siteServer(site = SITE) {
     if (req.method !== 'GET' && req.method !== 'HEAD') { send(405, { Allow: 'GET, HEAD' }, 'method not allowed\n'); return; }
     let path;
     try { path = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { send(400, {}, 'bad request\n'); return; }
+    const slashed = config.trailingSlash === true ? slashStep(path) : null;
+    if (slashed) { send(308, { Location: encodeURI(slashed) }, ''); return; }
     for (const r of redirects) {
       const m = r.re.exec(path);
       if (m) { send(307, { Location: encodeURI(destination(r.to, m)) }, ''); return; }
@@ -108,7 +126,7 @@ export function siteServer(site = SITE) {
     if (path.includes('\0') || (abs !== site && !abs.startsWith(site + sep)) || parts.some((s) => s.startsWith('.')) || isPrivate(parts.join('/'))) { missing(); return; }
     let file = abs;
     if (existsSync(file) && statSync(file).isDirectory()) {
-      if (!path.endsWith('/')) { send(308, { Location: encodeURI(`/${parts.join('/')}/`) }, ''); return; }     // same as "trailingSlash": true
+      if (!path.endsWith('/')) { send(308, { Location: encodeURI(`/${parts.join('/')}/`) }, ''); return; }     // also without "trailingSlash"
       file = join(file, 'index.html');
     }
     if (!existsSync(file) || !statSync(file).isFile()) { missing(); return; }

@@ -133,7 +133,8 @@ nxdb mcp --store notes=notes --allow-store-write < write.jsonl
 
 The text is now note 5. In the entry for the agent program, add `"--allow-store-write"` to `args`. It switches on four
 tools: teach, forget, remember a web page, and import a document written as Markdown. One run of the server makes at
-most 1,000 changes; `--max-writes` sets another number.
+most 1,000 changes; `--max-writes` sets another number. A web address given as the source is refused when `nxdb` sees a
+password, token or key in it, so that such a secret does not end up in your store.
 
 Look at what the agent did:
 

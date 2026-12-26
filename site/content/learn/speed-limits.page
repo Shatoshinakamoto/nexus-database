@@ -149,6 +149,8 @@ The same 8B model, graphics card | 182 tokens a second, held up by memory; 3 min
 :::secure How it is kept safe
 - Zero and negative sizes are refused, for example with `machine numbers must be finite and > 0`. A strange but
   positive figure is accepted, and then the answer is strange too.
+- A mistyped option such as `--hti 0.9` stops the command with exit code 2, so you do not read a figure that was worked
+  out without it.
 - A model or machine file may be at most 64 MiB, a drive list 1 MiB with at most 1,024 entries. The limit is applied
   while reading (CWE-400). A drive list whose path holds `..` is refused (CWE-22).
 - The two commands start no other program, use no network and write no file. They read the files you name and print

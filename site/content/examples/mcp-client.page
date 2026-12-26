@@ -91,7 +91,8 @@ first line. On Linux and Mac, Ctrl+D ends it.
 If the server could not read one of its files, a warning says so, because texts may be missing then.
 
 The tool `nxdb_store_query` finds texts that hold your words in the same order. For a plain question it looks for the
-rarest group of neighbouring words, here `the backup of the shop server`. It returns the first 200 characters of each text.
+rarest group of neighbouring words, here `the backup of the shop server`. It returns the first 200 characters of each
+text.
 
 :::secure What protects you here
 - No shell is involved, so no character in a folder name can become a command (CWE-78). Folder and program are made

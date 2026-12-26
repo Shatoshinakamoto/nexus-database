@@ -156,8 +156,11 @@ undone. It marks these steps as undone and hands them out only once, so the prog
 <p>Put the value in a file, store it, and delete the file afterwards:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body vault put my-agent address.street --value-file street.txt --allow <span class="hljs-string">&#x27;site:*.shop.example&#x27;</span> --key-dir keys
 nxdb body vault list my-agent --key-dir keys</code></pre></div>
-<p><code>list</code> prints the name, where it may be used and how often a day, and never the value. An agent whose server was
-started with <code>--vault-key-dir keys</code> can ask whether a text with a placeholder could be filled in:</p>
+<p><code>list</code> prints the name, where it may be used and how often a day, and never the value. <strong>Name the
+same key folder for this body every time.</strong> A folder without a key is refused with <code>no_key</code>, and a value can only be
+opened with the key it was stored with.</p>
+<p>An agent whose server was started with <code>--vault-key-dir keys</code> can ask whether a text with a placeholder could be filled
+in:</p>
 <div class="code" data-lang="text" data-title="calls and answers over MCP"><div class="code-title">calls and answers over MCP</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">vault_check  {"template": "{vault:address.street}", "target": "site:www.shop.example"}
              {"needs_approval":[],"ready":["address.street"],"refused":[]}
 vault_check  {"template": "{vault:address.street}", "target": "site:other.example"}
@@ -184,7 +187,8 @@ seen only once, has often seen do something final, or has seen open a network co
 CWE-59).</li>
 <li>No MCP tool can approve a step. A model that writes &quot;the person said yes&quot; into a saga is refused.</li>
 <li>Secrets are encrypted with AES-256-GCM, and each value is tied to its name, so two cannot be swapped (CWE-311).</li>
-<li>The key file is kept outside the body and is made readable for its owner alone (CWE-732).</li>
+<li>The key file is kept outside the body and is made readable for its owner alone (CWE-732). On Linux and macOS a key
+file that others can read or change is not used: the command stops with <code>key_not_private</code> and says what to do.</li>
 <li>No command, MCP tool or error message shows a stored value (CWE-532).</li>
 </ul>
 </div></aside>
@@ -230,7 +234,7 @@ take that back too.</p>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

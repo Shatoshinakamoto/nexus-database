@@ -76,20 +76,24 @@ another way; that does no harm here.</p>
 <p>Keys come in pairs. The <em>private</em> key signs. It is in the file <code>laptop/keys/nxdb-signing.key</code>, it is never shown, and it
 stays with you. The <em>public</em> key checks signatures. It has 64 letters and digits, yours are different, and everyone may
 know it. Run the command again whenever you need to see it; it does not make a second key.</p>
+<p>On Linux and on a Mac only your own account can open the new folder. If others can read the key file, for example after
+you copied the folder from a memory stick, <code>nxdb</code> does not use it and stops with <code>key_not_private</code>. The message says
+what to do.</p>
 </div></section>
 <section class="step" id="step-3" data-step="3"><h3 class="step-title"><span class="step-num">3</span>Sign the file<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify laptop/recipe.nxdbp
 nxdb sign laptop/recipe.nxdbp --key-dir laptop/keys --label <span class="hljs-string">&quot;bread recipe December 2026&quot;</span></code></pre></div>
-<p>The first line makes sure that you sign an undamaged file. The second one writes <code>laptop/recipe.nxdbp.sig</code>, a small text
-file with the root, the time, the label, your public key and the signature. The partition file is not changed. A label
-may hold the letters a to z, large or small, digits, spaces and <code>._:-@/</code>, but no comma. If the <code>.sig</code> file is already
-there, the command stops with <code>exists</code>.</p>
+<p>The first line shows you whether the file is in order. <code>nxdb sign</code> looks at every block as well before it signs, and a
+damaged file gets no signature (<code>damaged_partition</code>). Then it writes <code>laptop/recipe.nxdbp.sig</code>, a small text file with
+the root, the time, the label, your public key and the signature. The partition file is not changed. A label may hold
+the letters a to z, large or small, digits, spaces and <code>._:-@/</code>, but no comma. If the <code>.sig</code> file is already there, the
+command stops with <code>exists</code>.</p>
 </div></section>
 <section class="step" id="step-4" data-step="4"><h3 class="step-title"><span class="step-num">4</span>Send it, and send the key another way<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">cp</span> laptop/recipe.nxdbp friend/recipe.nxdbp
 <span class="hljs-built_in">cp</span> laptop/recipe.nxdbp.sig friend/recipe.nxdbp.sig</code></pre></div>
-<p>These two files may travel by mail, chat or memory stick. The public key is not a secret, but it needs care: if someone on
-the way can swap it for their own, their signature looks right to your friend. So:</p>
+<p>These two files may travel by mail, chat or memory stick. The public key is not a secret, but it needs care: if someone
+on the way can swap it for their own, their signature looks right to your friend. So:</p>
 <ul>
 <li>Send the key by another way than the files, for example by phone, on paper or when you meet.</li>
 <li>Compare all 64 letters and digits, not only the first few. Write the letters small, as they are printed.</li>
@@ -129,7 +133,8 @@ nxdb verify friend/changed.nxdbp --sig friend/recipe.nxdbp.sig --trust-file frie
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb pack friend/forged.nxdbp --seg extent recipe friend/forged.txt
 nxdb verify friend/forged.nxdbp
 nxdb verify friend/forged.nxdbp --sig friend/recipe.nxdbp.sig --trust-file friend/trusted.txt</code></pre></div>
-<p>The second line says <code>&quot;ok&quot;: true</code>: the seal is unbroken, it is just another jar. The third one compares it with your
+<p>The second line says <code>&quot;ok&quot;: true</code>: the seal is unbroken, it is just another jar. It also says
+<code>&quot;signature_checked&quot;: false</code>, because you gave it no signature to look at. The third one compares the file with your
 signature and refuses it:</p>
 <div class="code" data-lang="text" data-title="answer to the third line"><div class="code-title">answer to the third line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: signature check failed: root_mismatch</code></pre></div>
 </div></section>
@@ -143,15 +148,15 @@ you see <code>untrusted_key</code> for a file from a real friend, look for a typ
 Do not simply add the key from the <code>.sig</code> file.</p>
 </div></section>
 <section class="step" id="step-8" data-step="8"><h3 class="step-title"><span class="step-num">8</span>Stop trusting a key<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
-<p>Your laptop is stolen, and the key file with it. You call your friend. The friend writes the same public key into a second
-file:</p>
+<p>Your laptop is stolen, and the key file with it. You call your friend. The friend writes the same public key into a
+second file:</p>
 <div class="code" data-lang="text" data-title="friend/revoked.txt"><div class="code-title">friend/revoked.txt</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"># laptop stolen, told by phone in December 2026
 PUBLIC-KEY-HERE</code></pre></div>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify friend/recipe.nxdbp --sig friend/recipe.nxdbp.sig --trust-file friend/trusted.txt --revoke-file friend/revoked.txt</code></pre></div>
 <div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: signature check failed: revoked_key</code></pre></div>
-<p>A key on this list is refused, also if it is still in <code>trusted.txt</code>, and also for files you signed before the theft. That
-is on purpose: whoever has the key can write an earlier date. Make a new key in a new folder, delete the old <code>.sig</code> files, sign
-your files again, and tell your friend the new public key by phone.</p>
+<p>A key on this list is refused, also if it is still in <code>trusted.txt</code>, and also for files you signed before the theft.
+That is on purpose: whoever has the key can write an earlier date. Make a new key in a new folder, delete the old <code>.sig</code>
+files, sign your files again, and tell your friend the new public key by phone.</p>
 </div></section>
 <aside class="callout honest"><p class="callout-title">What this tutorial leaves out</p><div class="callout-body">
 <ul>
@@ -184,7 +189,7 @@ stolen.</li>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

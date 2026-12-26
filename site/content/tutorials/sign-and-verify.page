@@ -66,6 +66,10 @@ nxdb key laptop/keys
 Keys come in pairs. The *private* key signs. It is in the file `laptop/keys/nxdb-signing.key`, it is never shown, and it
 stays with you. The *public* key checks signatures. It has 64 letters and digits, yours are different, and everyone may
 know it. Run the command again whenever you need to see it; it does not make a second key.
+
+On Linux and on a Mac only your own account can open the new folder. If others can read the key file, for example after
+you copied the folder from a memory stick, `nxdb` does not use it and stops with `key_not_private`. The message says
+what to do.
 ::::
 
 ::::step Sign the file
@@ -74,10 +78,11 @@ nxdb verify laptop/recipe.nxdbp
 nxdb sign laptop/recipe.nxdbp --key-dir laptop/keys --label "bread recipe December 2026"
 ```
 
-The first line makes sure that you sign an undamaged file. The second one writes `laptop/recipe.nxdbp.sig`, a small text
-file with the root, the time, the label, your public key and the signature. The partition file is not changed. A label
-may hold the letters a to z, large or small, digits, spaces and `._:-@/`, but no comma. If the `.sig` file is already
-there, the command stops with `exists`.
+The first line shows you whether the file is in order. `nxdb sign` looks at every block as well before it signs, and a
+damaged file gets no signature (`damaged_partition`). Then it writes `laptop/recipe.nxdbp.sig`, a small text file with
+the root, the time, the label, your public key and the signature. The partition file is not changed. A label may hold
+the letters a to z, large or small, digits, spaces and `._:-@/`, but no comma. If the `.sig` file is already there, the
+command stops with `exists`.
 ::::
 
 ::::step Send it, and send the key another way
@@ -86,8 +91,8 @@ cp laptop/recipe.nxdbp friend/recipe.nxdbp
 cp laptop/recipe.nxdbp.sig friend/recipe.nxdbp.sig
 ```
 
-These two files may travel by mail, chat or memory stick. The public key is not a secret, but it needs care: if someone on
-the way can swap it for their own, their signature looks right to your friend. So:
+These two files may travel by mail, chat or memory stick. The public key is not a secret, but it needs care: if someone
+on the way can swap it for their own, their signature looks right to your friend. So:
 
 - Send the key by another way than the files, for example by phone, on paper or when you meet.
 - Compare all 64 letters and digits, not only the first few. Write the letters small, as they are printed.
@@ -156,7 +161,8 @@ nxdb verify friend/forged.nxdbp
 nxdb verify friend/forged.nxdbp --sig friend/recipe.nxdbp.sig --trust-file friend/trusted.txt
 ```
 
-The second line says `"ok": true`: the seal is unbroken, it is just another jar. The third one compares it with your
+The second line says `"ok": true`: the seal is unbroken, it is just another jar. It also says
+`"signature_checked": false`, because you gave it no signature to look at. The third one compares the file with your
 signature and refuses it:
 
 ```text title="answer to the third line"
@@ -182,8 +188,8 @@ Do not simply add the key from the `.sig` file.
 ::::
 
 ::::step Stop trusting a key
-Your laptop is stolen, and the key file with it. You call your friend. The friend writes the same public key into a second
-file:
+Your laptop is stolen, and the key file with it. You call your friend. The friend writes the same public key into a
+second file:
 
 ```text title="friend/revoked.txt"
 # laptop stolen, told by phone in December 2026
@@ -198,9 +204,9 @@ nxdb verify friend/recipe.nxdbp --sig friend/recipe.nxdbp.sig --trust-file frien
 nxdb: signature check failed: revoked_key
 ```
 
-A key on this list is refused, also if it is still in `trusted.txt`, and also for files you signed before the theft. That
-is on purpose: whoever has the key can write an earlier date. Make a new key in a new folder, delete the old `.sig` files, sign
-your files again, and tell your friend the new public key by phone.
+A key on this list is refused, also if it is still in `trusted.txt`, and also for files you signed before the theft.
+That is on purpose: whoever has the key can write an earlier date. Make a new key in a new folder, delete the old `.sig`
+files, sign your files again, and tell your friend the new public key by phone.
 ::::
 
 :::honest What this tutorial leaves out

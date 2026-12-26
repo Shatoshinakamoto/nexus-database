@@ -45,8 +45,9 @@
 <aside class="callout plain"><p class="callout-title">What this page is</p><div class="callout-body">
 <p>HTTP is the way a browser talks to a web site, and other programs can use it too. <code>nxdb</code> has two servers that speak it.
 <code>nxdb serve</code> keeps your store and answers questions about it. <code>nxdb snapshot serve</code> hands out a frozen copy, which you
-can sign. A <em>route</em> is one address of a server together with what you may do there: <code>GET</code> asks for something, <code>POST</code> sends something.
-This page lists every route. To set a server up step by step, take the <a href="../tutorials/snapshot-http-server.html">tutorial</a>.</p>
+can sign. A <em>route</em> is one address of a server together with what you may do there: <code>GET</code> asks for something, <code>POST</code>
+sends something. This page lists every route. To set a server up step by step, take the
+<a href="../tutorials/snapshot-http-server.html">tutorial</a>.</p>
 </div></aside>
 <div class="table-wrap"><table>
 <thead>
@@ -126,6 +127,9 @@ nxdb snapshot new-token</code></pre></div><p class="src-note">Read from <a class
 </tr>
 </tbody>
 </table></div>
+<p>On an address that other computers can reach, the main and the reader token must have at least 16 characters. On
+<code>127.0.0.1</code> the server only warns about a shorter one. It cannot see how long a tenant's token is, because the file holds
+just the hash. <code>nxdb serve-tenants digest</code>, which makes that hash, warns about a short one.</p>
 <p><code>--token</code> puts the main token on the command line, where other users of the computer can see it. Use it for tests only.
 The examples below read the header line from a file, so that the token does not show in the list of programs. On Linux
 or a Mac:</p>
@@ -249,6 +253,18 @@ given answers 404.</p>
 <td>Reports the outcome of one task</td>
 </tr>
 <tr>
+<td><code>GET /v1/embodied/gaps</code></td>
+<td>main, reader</td>
+<td><code>--embodied</code></td>
+<td>What agents could not do, once at least 3 different keys reported it</td>
+</tr>
+<tr>
+<td><code>POST /v1/embodied/gaps</code></td>
+<td>main, reader</td>
+<td><code>--embodied</code></td>
+<td>Takes one such report</td>
+</tr>
+<tr>
 <td><code>GET /v1/receipt-heads</code></td>
 <td>main, reader</td>
 <td><code>--receipt-log-key HEX</code></td>
@@ -351,8 +367,9 @@ curl -H @header.txt http://127.0.0.1:8787/v1/revocations</code></pre></div>
 <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;head&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;log_key&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;2178462a...&quot;</span><span class="hljs-punctuation">}</span>
 <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;error&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;no list held&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
 <p>A fresh server knows little, so most lists are empty. <code>min_reporters</code> and <code>min_publishers</code> say how many different keys
-must agree before something shows; <code>--warn-k</code> sets it, from 3 to 1000. The two addresses with a hash take it whole. In
-place of <code>PACK-SHA256</code> put the long word after <code>sha256</code>, in place of <code>NODE-KEY</code> a machine's public key:</p>
+must agree before something shows; <code>--warn-k</code> sets it, from 3 to 1000. A vote or a new list of revoked keys counts from
+the next request on. The two addresses with a hash take it whole. In place of <code>PACK-SHA256</code> put the long word after
+<code>sha256</code>, in place of <code>NODE-KEY</code> a machine's public key:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt -o got.pack http://127.0.0.1:8787/v1/packs/PACK-SHA256
 curl -H @header.txt http://127.0.0.1:8787/v1/packs/PACK-SHA256/votes
 curl -H @header.txt http://127.0.0.1:8787/v1/reputation/NODE-KEY</code></pre></div>
@@ -360,6 +377,23 @@ curl -H @header.txt http://127.0.0.1:8787/v1/reputation/NODE-KEY</code></pre></d
 <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;node_key&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;ab48d40d...&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;reputation&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;disputed&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;done&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;good&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;logged&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;score&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0.0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;tasks&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;witness_rejected&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;witnessed&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span></code></pre></div>
 <p>A pack can carry a second signature, made to hold against quantum computers. Start the server with <code>NEXUS_REQUIRE_PQ=1</code>
 in its environment if it should take only such packs. Any other pack then gets <code>pq_required</code>.</p>
+<h3 id="examples-what-agents-could-not-do">Examples: what agents could not do</h3>
+<p>A <em>gap</em> is something an agent wanted to do in a program and had no skill for. Many machines can report their gaps to one
+server, so that you see which skill is missing most. In place of <code>REPORTER-KEY</code> put 64 characters of 0-9 and a-f, for
+example the public key of the machine:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt \
+  -d <span class="hljs-string">&#x27;{&quot;kind&quot;:&quot;cannot_do&quot;,&quot;app&quot;:&quot;notes&quot;,&quot;intent&quot;:&quot;print&quot;,&quot;reporter_key&quot;:&quot;REPORTER-KEY&quot;,&quot;count&quot;:2}&#x27;</span> \
+  http://127.0.0.1:8787/v1/embodied/gaps
+curl -H @header.txt http://127.0.0.1:8787/v1/embodied/gaps</code></pre></div>
+<div class="code" data-lang="json" data-title="answers"><div class="code-title">answers</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;accepted&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;gaps&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>One report is not enough to show up. After two more keys had reported the same with the counts 4 and 6, the list said:</p>
+<div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;gaps&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;app&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;notes&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;intent&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;print&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;cannot_do&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;median_count&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">4</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">3</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>median_count</code> is the one in the middle when the counts are sorted, and with an even number of reports the larger of the
+two in the middle. A new report from a key replaces its older one.
+<code>--warn-k</code> does not change the 3. Take the list as a hint and not as proof.
+<code>nxdb body gap reports</code> prints the gaps of a body, but not in this form: add <code>reporter_key</code> and <code>count</code>, and leave
+<code>app_version</code> out.</p>
 <p>What the other <code>POST</code> routes take:</p>
 <div class="table-wrap"><table>
 <thead>
@@ -389,6 +423,11 @@ in its environment if it should take only such packs. Any other pack then gets <
 <td><code>/v1/reputation</code></td>
 <td><code>op</code> (<code>outcome</code>, <code>logged</code>, <code>dispute</code> or <code>witness</code>), <code>node</code>, <code>task</code> and the values of that kind</td>
 <td>256 KiB</td>
+</tr>
+<tr>
+<td><code>/v1/embodied/gaps</code></td>
+<td><code>kind</code> (<code>cannot_do</code>, or <code>a11y</code> for controls without a name), <code>app</code>, <code>intent</code> (a kind of skill such as <code>print</code>; for <code>a11y</code> also <code>a11y</code>), <code>reporter_key</code>, <code>count</code> from 1 to 100,000</td>
+<td>256 KiB, 50 a day for each reporter key</td>
 </tr>
 <tr>
 <td><code>/v1/receipt-heads</code></td>
@@ -428,12 +467,12 @@ in its environment if it should take only such packs. Any other pack then gets <
 </tr>
 <tr>
 <td>400</td>
-<td><code>malformed request line</code>, <code>malformed header</code>, <code>truncated header</code>, <code>truncated body</code>, <code>transfer-encoding not supported</code></td>
+<td><code>malformed request line</code>, <code>malformed header</code>, <code>unreadable header</code>, <code>truncated header</code>, <code>truncated body</code>, <code>transfer-encoding not supported</code></td>
 <td>The request itself is broken, or sent in pieces (<em>chunked</em>)</td>
 </tr>
 <tr>
 <td>400</td>
-<td><code>bad_pack</code>, <code>irreversible_step</code>, <code>pq_required</code>, <code>bad_id</code>, <code>bad_vote</code>, <code>bad_app</code>, <code>bad_kind</code>, <code>bad_filter</code>, <code>bad_advert</code>, <code>bad_event</code>, <code>bad_node</code>, <code>bad_task</code>, <code>bad_head</code>, <code>bad_list</code>, <code>wrong_key</code>, <code>not_independent</code>, <code>receipt_mismatch</code> and other words with <code>bad_</code></td>
+<td><code>bad_pack</code>, <code>irreversible_step</code>, <code>recipe_has_values_or_bad_step</code>, <code>needs_consent</code>, <code>consent_not_share</code>, <code>consent_expired</code>, <code>pq_required</code>, <code>bad_id</code>, <code>bad_vote</code>, <code>bad_app</code>, <code>bad_kind</code>, <code>bad_filter</code>, <code>bad_advert</code>, <code>bad_event</code>, <code>bad_node</code>, <code>bad_task</code>, <code>bad_gap</code>, <code>bad_head</code>, <code>bad_list</code>, <code>list_from_future</code>, <code>wrong_key</code>, <code>not_independent</code>, <code>receipt_mismatch</code> and other words with <code>bad_</code></td>
 <td>What was sent to the pack, machine or receipt routes is refused</td>
 </tr>
 <tr>
@@ -460,6 +499,11 @@ in its environment if it should take only such packs. Any other pack then gets <
 <td>409</td>
 <td><code>stale_vote</code>, <code>stale_advert</code>, <code>stale_list</code>, <code>limit_reached</code>, <code>rollback</code>, <code>inconsistent</code></td>
 <td>It does not fit what the server already has, for example an older list</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>daily_cap_exceeded</code></td>
+<td>This reporter key has sent 50 gaps today</td>
 </tr>
 <tr>
 <td>409</td>
@@ -515,14 +559,17 @@ in its environment if it should take only such packs. Any other pack then gets <
 the seconds a slow sender gets for each piece. Each connection carries one request and is then closed
 (<code>Connection: close</code>). The server sends no headers for web pages of other sites, so a browser page cannot use it
 directly.</p>
-<p><strong>The log.</strong> <code>audit.jsonl</code> in the store folder gets one line for each request that was read, also for a refused token:
-time, method, path, kind of token and status. The question is not in it. <code>nxdb serve-audit verify notes/audit.jsonl</code>
-checks the chain of hashes between the lines.</p>
+<p><strong>The log.</strong> <code>audit.jsonl</code> in the store folder gets one line for each request, also for a refused token or a request
+that the server could not read: time, method, path, kind of token and status. The question, the part of an address after
+<code>?</code> and the address of the caller are not in it. Connections turned away with <code>server busy</code> are counted together, in at
+most one line every 10 seconds. <code>nxdb serve-audit verify notes/audit.jsonl</code> checks the chain of hashes between the lines.</p>
 <h2 id="nxdb-snapshot-serve-every-route">nxdb snapshot serve: every route</h2>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot serve shared</code></pre></div>
 <p>At the start it checks every file against the list in the snapshot and prints a report. Then it prints one line on the
-error channel for each request it could read, with the reader's name if there is one. Who may call the routes is the same
-for all: every program on this computer, or with <code>--users FILE</code> everyone with a token from that file.</p>
+error channel for each request: time, address, reader's name, method, route, status, size and duration. Requests that it
+could not read are there too. Connections it turned away because it was full are only counted, in at most one line every
+10 seconds. Who may call the routes is the same for all: every program on this computer, or with <code>--users FILE</code> everyone
+with a token from that file.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -586,7 +633,8 @@ file.</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot new-token</code></pre></div>
 <div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;token&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;113811b4...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;users_file_line&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;NAME 0aa2bfed...&quot;</span> <span class="hljs-punctuation">}</span></code></pre></div>
 <p>Give the token to the reader. Put the line into a file, with the reader's name in place of <code>NAME</code>, one line for each.
-The file holds only the hash of the token. Start with <code>nxdb snapshot serve shared --users users.txt</code>. A reader sets
+The file holds only the hash of the token. On Linux and on a Mac the server refuses a file that other accounts can
+change; <code>chmod 600 users.txt</code> helps. Start with <code>nxdb snapshot serve shared --users users.txt</code>. A reader sets
 <code>NXDB_SNAPSHOT_TOKEN</code> before <code>nxdb snapshot pull</code> or <code>query</code>, or sends the same <code>Authorization</code> line as above. With
 <code>--public</code> the server refuses to start without that file.</p>
 <h3 id="limits-and-headers">Limits and headers</h3>
@@ -680,7 +728,8 @@ one. Use it only if the tunnel always sets that header itself.</p>
 </table></div>
 <aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
-<li><code>nxdb serve</code> does not start without a token and compares tokens without giving hints through timing (CWE-208).</li>
+<li><code>nxdb serve</code> does not start without a token. On an address that others can reach, it refuses a short main or reader
+token (CWE-521). It compares tokens without giving hints through timing (CWE-208).</li>
 <li>Without encryption both servers listen on your own computer only (CWE-319). <code>nxdb serve</code> speaks TLS 1.3.</li>
 <li>A tenant's folder comes from the token, never from the request (CWE-639).</li>
 <li><code>POST /v1/snapshot/query</code>, <code>/v1/query</code> and <code>/v1/context</code> refuse values they do not know, and every size and number has
@@ -722,7 +771,7 @@ whole store, use a snapshot.</li>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/api/http.page"><code>site/content/api/http.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../api/mcp.html"><span>Previous</span>MCP tools</a><a class="pager-next" href="../api/rust-crate.html"><span>Next</span>Rust library</a></nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#nxdb-serve-tokens">nxdb serve: tokens</a></li><li class="toc-l2"><a href="#nxdb-serve-every-route">nxdb serve: every route</a></li><li class="toc-l3"><a href="#examples-asking-the-store">Examples: asking the store</a></li><li class="toc-l3"><a href="#examples-files">Examples: files</a></li><li class="toc-l3"><a href="#examples-packs-machines-receipts">Examples: packs, machines, receipts</a></li><li class="toc-l2"><a href="#nxdb-serve-errors">nxdb serve: errors</a></li><li class="toc-l2"><a href="#nxdb-serve-limits">nxdb serve: limits</a></li><li class="toc-l2"><a href="#nxdb-snapshot-serve-every-route">nxdb snapshot serve: every route</a></li><li class="toc-l3"><a href="#a-token-for-each-reader">A token for each reader</a></li><li class="toc-l3"><a href="#limits-and-headers">Limits and headers</a></li><li class="toc-l3"><a href="#errors">Errors</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#nxdb-serve-tokens">nxdb serve: tokens</a></li><li class="toc-l2"><a href="#nxdb-serve-every-route">nxdb serve: every route</a></li><li class="toc-l3"><a href="#examples-asking-the-store">Examples: asking the store</a></li><li class="toc-l3"><a href="#examples-files">Examples: files</a></li><li class="toc-l3"><a href="#examples-packs-machines-receipts">Examples: packs, machines, receipts</a></li><li class="toc-l3"><a href="#examples-what-agents-could-not-do">Examples: what agents could not do</a></li><li class="toc-l2"><a href="#nxdb-serve-errors">nxdb serve: errors</a></li><li class="toc-l2"><a href="#nxdb-serve-limits">nxdb serve: limits</a></li><li class="toc-l2"><a href="#nxdb-snapshot-serve-every-route">nxdb snapshot serve: every route</a></li><li class="toc-l3"><a href="#a-token-for-each-reader">A token for each reader</a></li><li class="toc-l3"><a href="#limits-and-headers">Limits and headers</a></li><li class="toc-l3"><a href="#errors">Errors</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -730,7 +779,7 @@ whole store, use a snapshot.</li>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

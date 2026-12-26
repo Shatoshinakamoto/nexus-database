@@ -4,7 +4,7 @@ description: Let a model answer from documents you picked, while the program dec
 group: Finding and choosing text
 order: 60
 status: partial
-status_note: The commands work, have tests and were run on Linux. This program calls no model, and no real model took part in the studies.
+status_note: The commands work, have tests and were run on Linux; the study on word forms ran on Windows. This program calls no model, and no real model took part in the studies.
 ref: docs/features/notebook-and-roles.md, docs/commands/nxdb-notebook.md, docs/commands/nxdb-roles.md
 tutorial: notebook-citations
 ---
@@ -66,6 +66,25 @@ The model sees only passages of the sources that you named: the six that share t
 one is shortened to 1,000 characters around the best sentence. If nothing fits, `refused` is `true` and you need no
 model.
 
+Common English endings do not stand in the way: a question about *backups* also finds a passage that says *backup*, and
+*importer* finds *import*. The exact word counts more. Try it with a note of the store:
+
+```sh
+nxdb notebook prompt notes "When are the backups made?" --topic work/server/backup
+```
+
+```json title="answer, shortened"
+{
+  "refused": false,
+  "shown": [
+    { "id": 4, "label": "S1", "topic": "work/server/backup", "text": "The backup of the shop server runs at 02:30 ..." }
+  ]
+}
+```
+
+This holds for choosing the passages only. In step 3 above a word still has to stand in the passage as it is in the
+sentence.
+
 - `--overview` in place of the question asks for a short overview.
 - `--expect` with the `shown_digest` from step 1 refuses the check when the shown text has changed.
 - Limits: 2,000 passages of your sources, the oldest first, and 4,000 characters of the answer. The rest is ignored.
@@ -73,7 +92,8 @@ model.
 ## Roles: who should do this?
 
 A *role* is a text file that describes a specialist. A folder with such files, sorted into sub-folders called
-divisions, is a *roster*. It needs at least two roles. File and folder names use small letters, digits and hyphens only.
+divisions, is a *roster*. It needs at least two roles; with only one, `roles pick` refuses. File and folder names use
+small letters, digits and hyphens only.
 Save these two files:
 
 ```md title="roster/garden/tree-surgeon.md"
@@ -105,15 +125,17 @@ even when nothing fits. The program only names a role.
 
 ```gen measured head="Test|Result"
 Can a model read the asked fact in the passages shown? 88 questions | yes for 86; before a change it was 73 || | **All** | **88** | **87** | **83** | **86** | **73** | **86** | || docs/research/nxdb91-notebook-retrieval.md
+The same 88 questions with and without word forms: the right passage stood first | 57 with, 55 without || `readable_first` rose from `55 -> 57` of 88 || docs/research/nxdb97-notebook-inflections.md
+12 new questions, written before the change: the right passage stood first | 8 with, 8 without || | First passage | 8 / 12 | 8 / 12 | || docs/research/nxdb97-notebook-inflections.md
 Copied sentences that got their source, in 263 questions | 261 || true sentences cited (NXDB / catdb) | 261 / 261 | 261 / 261 || docs/research/nxdb91-notebook-retrieval.md
 The same made-up sentence added to each answer: times it got a source | 0 || made-up sentences cited (NXDB / catdb) | 0 / 0 | 0 / 0 || docs/research/nxdb91-notebook-retrieval.md
 Tasks for which the right division was picked, 283 roles | 123 of 184 || | held-out 184, search (default) | 123 | || docs/research/nxdb54-notebook-roles.md
 The same with `--mode tree` | 88 of 184 || | held-out 184, tree | 88 | || docs/research/nxdb54-notebook-roles.md
 ```
 
-The sentences came from a script. The made-up one was always about giraffes on the moon, so this was an easy test; true
-sentences with one wrong word were not tried. One task in three went to the wrong division, so treat a pick as a
-suggestion.
+Word forms help a little, and no fact that could be read before was lost. The sentences came from a script. The made-up
+one was always about giraffes on the moon, so this was an easy test; true sentences with one wrong word were not tried.
+One task in three went to the wrong division, so treat a pick as a suggestion.
 
 :::secure How it is kept safe
 - If a file that it has to read is damaged, there is no answer at all (NIST SI-7, CWE-345). With `--doc` that is every
@@ -130,6 +152,8 @@ suggestion.
 - A true sentence in very different words, or about a part that was not shown, is marked "not found".
 - If your document is wrong, the cited answer is wrong too.
 - A pick needs shared words. "My bike makes a noise" finds no role above, because the file says "bicycle".
+- When the notebook picks passages, it knows English endings such as -s, -ed, -ing and -er. It does not know words with
+  the same meaning, or the endings of other languages.
 - `nxdb mcp` and `nxdb serve` do not offer this; use the command line or the Rust library.
 :::
 
@@ -137,7 +161,7 @@ suggestion.
 - The notebook: [notebook.rs](repo:crates/nxdb/src/notebook.rs)
 - Roles: [roles.rs](repo:crates/nxdb/src/roles.rs)
 - Studies: [what the notebook shows](doc:docs/research/nxdb91-notebook-retrieval.md),
-  [citations and roles](doc:docs/research/nxdb54-notebook-roles.md)
+  [word forms](doc:docs/research/nxdb97-notebook-inflections.md), [citations and roles](doc:docs/research/nxdb54-notebook-roles.md)
 :::
 
 ## Next

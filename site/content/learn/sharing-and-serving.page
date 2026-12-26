@@ -25,8 +25,10 @@ no page was swapped on the way. The first is `nxdb serve`, the second is `nxdb s
 
 ## The help desk: nxdb serve
 
-The server does not start without a token, a long secret word that every request must show. Make a long random one. It is
-read from the environment, so other users of the computer do not see it in the list of programs. `corpus.jsonl` is the
+The server does not start without a token, a long secret word that every request must show. Make a long random one, for
+example with `openssl rand -hex 32`. As soon as other computers can reach the server, a token of fewer than 16 characters
+is refused; on your own computer it only gives a warning. The token is read from the environment, so other users of the
+computer do not see it in the list of programs. `corpus.jsonl` is the
 file from the [first tutorial](../tutorials/quickstart-store.html); start in a new folder:
 
 ```sh
@@ -79,9 +81,9 @@ nxdb serve notes --tenants tenants.json
 
 A tenant's token opens only its own folder, whatever the request says.
 
-**Who asked when.** Every request with a token, and every one refused for a missing or wrong token, gets a line in
-`audit.jsonl` in the store folder: time, path, role and result, but not the question. The lines form a chain
-of hashes:
+**Who asked when.** Every request with a token, and every one that was refused, gets a line in `audit.jsonl` in the store
+folder: time, path, role and result, but not the question. That includes broken or too large requests, and connections
+turned away because the server was full (counted, one line per 10 seconds at most). The lines form a chain of hashes:
 
 ```sh
 nxdb serve-audit verify notes/audit.jsonl
@@ -115,7 +117,9 @@ nxdb snapshot pull shared copy --trust PUBLIC-KEY-HERE
 nxdb compose copy "How long do I bake the bread?" --budget 200 --render
 ```
 
-`pull` checks the signature and every file, and then you ask `copy` like any other store. To teach or forget in it, run
+`pull` checks the signature and every file, and then you ask `copy` like any other store. To check a copy without taking it
+over, use `nxdb snapshot verify shared --trust PUBLIC-KEY-HERE`. Without the key it still compares every file, and says
+under `not_checked` that nobody looked at who made it. To teach or forget in it, run
 `nxdb store index-ids copy` once. After such a change it no longer matches the signed list. In another copy we changed
 one character and pulled again:
 
@@ -155,7 +159,8 @@ nxdb db verify home --full
 ```
 
 `verify` names files that are missing, changed or not on the list. Keep `--full`: it reads all contents. Without it the
-check is faster, but a damaged byte inside a file can stay unseen. After a wanted change, commit again. `nxdb db log home`
+check is faster, but a damaged byte inside a file can stay unseen. The answer then says under `not_checked` how many
+files were not read. After a wanted change, commit again. `nxdb db log home`
 shows the chain of lists. Old lists stay, old files do not: this is a check, not a backup.
 
 `nxdb replica catalog` and `nxdb replica sync` copy the partition files that lie directly in one folder to another one. A
@@ -167,6 +172,9 @@ store keeps its texts in a sub-folder, so for a store use `nxdb snapshot`.
 - `nxdb snapshot pull` and `query` refuse to run without a key you trust or an exact hash (`--pin-root`) (CWE-347).
 - `nxdb serve` has limits for connections, request size and time (CWE-400). A tenant's folder comes from its token, never
   from the request (CWE-639).
+- On Linux and macOS a tenants file or a `--users` file that other accounts can change is refused. `nxdb serve` warns when
+  every account can read the key of the certificate (CWE-732).
+- A mistyped option stops the command, so `--tenant` in place of `--tenants` cannot start a server without tenants.
 :::
 
 :::honest What it does not do
@@ -176,6 +184,8 @@ store keeps its texts in a sub-folder, so for a store use `nxdb snapshot`.
 - `nxdb serve` cannot teach or forget. You do that on the computer with the store.
 - The log of `nxdb serve` does not show by itself that its last line was changed or that lines were cut off its end. Note
   the `head` value somewhere else and compare.
+- That log gets a line for every request, also a refused one, and nothing shortens it. Watch its size, and move it away
+  while the server is stopped. It does not hold the address of the caller.
 - Tokens are read when the server starts. To change one, start it again.
 - The servers were not tried between two computers yet, and web pages cannot call `nxdb serve` directly.
 :::

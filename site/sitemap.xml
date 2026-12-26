@@ -178,6 +178,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/files/site-ecosystem.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/files/site-example-programs.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/files/site-lab-specs.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/integration/nexus-workflow-storage-adapter.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb-chunk-compression.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb-physics-bounds.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb-relevance-floor.html</loc></url>
@@ -246,7 +247,10 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb61-lookup-native.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb64b-https-cost.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb7-escalation.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb77-paraphrase-hits.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb82-lowbit-lookup.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb91-notebook-retrieval.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb97-notebook-inflections.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb9c-guard-model.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb9f-safeguard-detectors.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/perspectives/01-ask-inventory.html</loc></url>
