@@ -3018,7 +3018,8 @@ impl Store {
         self.forget_from(id, None)
     }
 
-    /// [`Store::forget`], only when the document was taught with `source` (when one is given).
+    /// [`Store::forget`], only when the document came from `source` (when one is given): taught with that very source, or
+    /// as one of the parts `source#part-N` that a long document or page is stored in.
     ///
     /// Security: for a program part that forgets its own documents by a number it noted earlier. The number may be free
     /// or belong to another document since then (forgotten by hand, then compacted), and that one must stay (CWE-367,
@@ -3046,7 +3047,7 @@ impl Store {
         for line in raw.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
             let d: DocLine = serde_json::from_slice(line).map_err(|_| "a partition line is not valid".to_string())?;
             if d.id == id && text.is_none() {
-                if source.is_some() && d.source.as_deref() != source {
+                if source.is_some_and(|s| !d.source.as_deref().is_some_and(|own| crate::notebook::is_doc(own, s))) {
                     return Err(format!("no document with id {id} from this source"));
                 }
                 text = Some(d.text);

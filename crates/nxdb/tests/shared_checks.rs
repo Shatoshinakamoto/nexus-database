@@ -58,8 +58,24 @@ fn a_document_is_forgotten_only_for_the_source_it_came_from() {
         .teach_with_source("Base/Things/fruit", "the blue plum is ripe in autumn", None, Some(page))
         .unwrap()
         .id;
-    // Another page, a prefix of the right one, and a note without a link: none of them owns this document.
-    for other in ["https://docs.example/pears", "https://docs.example/", "chat", ""] {
+    let part = st
+        .teach_with_source(
+            "Base/Things/fruit",
+            "plum jam needs little sugar",
+            None,
+            Some(&format!("{page}#part-2")),
+        )
+        .unwrap()
+        .id;
+    // Another page, a prefix of the right one, a part of it, and a note without a link: none of them owns this document.
+    let second = format!("{page}#part-2");
+    for other in [
+        "https://docs.example/pears",
+        "https://docs.example/plum",
+        &second,
+        "chat",
+        "",
+    ] {
         let e = st.forget_from(id, Some(other)).unwrap_err();
         assert!(e.starts_with(&format!("no document with id {id}")), "{other:?}: {e}");
     }
@@ -68,8 +84,10 @@ fn a_document_is_forgotten_only_for_the_source_it_came_from() {
         let s = Store::open(&store, 64).unwrap();
         s.passages(None, 10, 0).unwrap().passages.len()
     };
-    assert_eq!(kept(), 3, "every document stayed");
+    assert_eq!(kept(), 4, "every document stayed");
     let mut st = EditStore::open(&store).unwrap();
+    // The page's link covers its further parts, as `store research-remember` and `store import` name them.
+    st.forget_from(part, Some(page)).unwrap();
     st.forget_from(id, Some(page)).unwrap();
     // A second time there is nothing left to forget, which a caller must be able to tell from a real error.
     assert!(st
@@ -77,6 +95,6 @@ fn a_document_is_forgotten_only_for_the_source_it_came_from() {
         .unwrap_err()
         .starts_with("no document with id"));
     drop(st);
-    assert_eq!(kept(), 2, "only the page's document is gone");
+    assert_eq!(kept(), 2, "only the page's documents are gone");
     std::fs::remove_dir_all(&dir).unwrap();
 }
