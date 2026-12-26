@@ -45,8 +45,7 @@
 <aside class="callout plain"><p class="callout-title">What this page is</p><div class="callout-body">
 <p><code>nxdb</code> is one program with many commands. You type <code>nxdb</code>, then what you want, then a folder or a file. The answer
 comes back as text that people can read and scripts can take apart. This page lists all 196 entries of the
-program's own help text. The help blocks are copied from the program's source when this site is built, so they say the
-same as <code>nxdb help</code>.</p>
+program's own help text. The help blocks are copied from its source, so they say the same as <code>nxdb help</code>.</p>
 </div></aside>
 <h2 id="build-it">Build it</h2>
 <p>You need <a href="https://rustup.rs" rel="noopener noreferrer" class="ext">Rust</a> 1.89 or newer and a C compiler, because some of the packages it uses contain C code.
@@ -179,7 +178,7 @@ JSON. When the program ends it also returns a number, the <em>exit code</em>, wh
 </tr>
 <tr>
 <td>1</td>
-<td>The command was understood but could not be done, or a check failed</td>
+<td>The command was understood but could not be done, was done only in part, or a check failed</td>
 <td><code>nxdb store stats nope</code>, a folder that does not exist</td>
 </tr>
 <tr>
@@ -231,11 +230,16 @@ usage:
 </tr>
 </tbody>
 </table></div>
-<p>Some commands print their full report first and then end with exit code 1 when the report is bad: <code>nxdb store log</code> and
-<code>history</code>, <code>nxdb db verify</code> and <code>log</code>, <code>nxdb snapshot verify</code>, <code>nxdb serve-audit verify</code>, <code>nxdb branch merge</code> when both
-sides changed the same thing, and <code>nxdb store tiers</code> with <code>move</code> when a move was refused. A check that leaves something
-out says so in its answer, in a list called <code>not_checked</code>. For example, <code>nxdb verify</code> without <code>--sig</code> names there who
-made the file.</p>
+<p>Some commands print their full report first and then end with exit code 1:</p>
+<ul>
+<li>when a check found a fault: <code>nxdb store log</code> and <code>history</code>, <code>nxdb db verify</code> and <code>log</code>, <code>nxdb snapshot verify</code>,
+<code>nxdb serve-audit verify</code>, <code>nxdb body verify</code> with <code>--head</code>, and <code>nxdb store tiers</code> with <code>verify</code>,</li>
+<li>when a part was not done: <code>nxdb store tiers</code> with <code>apply</code> or <code>move</code>, <code>nxdb store import</code> of a very long document,
+<code>nxdb roles import</code>, <code>nxdb compose-batch</code>, <code>nxdb escalate decide</code>, <code>nxdb branch apply</code>, and <code>nxdb branch merge</code> when
+both sides changed the same thing.</li>
+</ul>
+<p>A check that leaves something out says so in its answer, in a list called <code>not_checked</code>. For example, <code>nxdb verify</code>
+without <code>--sig</code> names there who made the file.</p>
 <h2 id="options-that-many-commands-share">Options that many commands share</h2>
 <div class="table-wrap"><table>
 <thead>
@@ -249,7 +253,7 @@ made the file.</p>
 <tr>
 <td><code>--wear-ledger FILE</code></td>
 <td>Notes in this file how many bytes the job writes, so you can see what a drive gets each day. See the <a href="../learn/wear-budgets.html">wear guide</a></td>
-<td><code>nxdb pack</code>, import and export of <code>nxdb gguf</code>, <code>nxdb convert</code> and <code>nxdb model</code>, <code>nxdb store build</code>, <code>nxdb store slice</code>, <code>nxdb probe-write</code>. For now leave it away with <code>nxdb store teach</code>, <code>forget</code>, <code>import</code>, <code>compact</code> and <code>research-remember</code>: they stop when they get it</td>
+<td><code>nxdb pack</code>, import and export of <code>nxdb gguf</code>, <code>nxdb convert</code> and <code>nxdb model</code>, <code>nxdb probe-write</code>, and <code>nxdb store</code> with <code>build</code>, <code>slice</code>, <code>teach</code>, <code>forget</code>, <code>import</code>, <code>compact</code> and <code>research-remember</code></td>
 </tr>
 <tr>
 <td><code>--enforce-wear</code></td>
@@ -270,6 +274,16 @@ made the file.</p>
 <td><code>--cache-mb N</code></td>
 <td>Memory in MiB for files that were already read and checked. Useful when many questions follow each other</td>
 <td><code>nxdb store query</code>, <code>nxdb store batch</code>, <code>nxdb store concurrency</code>, <code>nxdb mcp</code></td>
+</tr>
+<tr>
+<td><code>--count-uses</code></td>
+<td>Counts which files the answer used, for the <a href="../tutorials/storage-tier-plan.html">storage tiers</a></td>
+<td><code>nxdb compose</code>, <code>compose-batch</code>, <code>explain</code>, <code>sweep-slices</code>, <code>serve</code>, <code>mcp</code>. <code>nxdb store query</code> always counts</td>
+</tr>
+<tr>
+<td><code>--head HEX</code></td>
+<td>A log's last hash, noted earlier. The check fails when it is gone, for example because the end was cut off</td>
+<td><code>nxdb body verify</code>, <code>nxdb serve-audit verify</code></td>
 </tr>
 <tr>
 <td><code>--trust HEX</code>, <code>--trust-file FILE</code></td>
@@ -385,13 +399,14 @@ why these were chosen. <code>nxdb store query</code> looks for the words you typ
 <a href="../learn/focal-composer.html">composer guide</a>.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb compose &lt;store-dir&gt; &lt;question | - (stdin, at most 64 KiB)&gt; [--budget 64..32768] [--partitions 1..256] [--per-leaf 1..64] [--chunks 1..256]
              [--scoring bm25|read-order] [--no-compress] [--dedupe] [--k N] [--max-sketch N] [--sketch-stop 1..64] [--render | --chat] [--sketch-ram-mb N]
-             [--sliced auto|off|ram|disk|one-shot] [--span-reads 0..64] [--min-overlap 0..1]
+             [--sliced auto|off|ram|disk|one-shot] [--span-reads 0..64] [--min-overlap 0..1] [--count-uses]
 nxdb compose-batch &lt;store-dir&gt; &lt;questions.jsonl&gt; [flags of compose, but not render and chat]
 nxdb explain &lt;store-dir&gt; &lt;question | -&gt; [flags of compose, but not render and chat]
 nxdb store query &lt;store-dir&gt; &lt;text&gt; [--k N] [--max-sketch N] [--limit N] [--read-topics] [--variants 0..32] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
 nxdb store batch &lt;store-dir&gt; &lt;known-queries.jsonl&gt; [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <p><code>nxdb sweep-slices</code> is for a program that wants to read a whole store piece by piece, the most likely pieces first.</p>
-<div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb sweep-slices &lt;store-dir&gt; &lt;question | -&gt; [--max-docs N (2000)] [--max-bytes N (8 MiB)]</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
+<div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb sweep-slices &lt;store-dir&gt; &lt;question | -&gt; [--max-docs N (2000)] [--max-bytes N (8 MiB)] [--count-uses]
+    (--count-uses, also of serve and mcp: the tiers of the store count this reader too; one small file is written)</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <h2 id="look-inside-a-store">Look inside a store</h2>
 <p>These commands only read, except <code>nxdb store op</code>, which changes a store when you add <code>--write</code>. It takes one request
 in JSON and is made for other programs.</p>
@@ -515,7 +530,8 @@ nxdb lineage kinship &lt;dir-a&gt; &lt;dir-b&gt;</code></pre></div><p class="src
 <a href="../learn/embodied-faculties.html">guide</a> and the <a href="../tutorials/embodied-body-ledger.html">tutorial</a>. Make one, look at
 it, and record screens and actions:</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body init &lt;new-body-dir&gt;
-nxdb body status|verify|fold|trim &lt;body-dir&gt; [--keep BYTES]
+nxdb body status|verify|fold|trim &lt;body-dir&gt; [--keep BYTES] [--head HEX]
+    (--head, for verify: a head noted earlier must still be in the journal)
 nxdb body observe &lt;body-dir&gt; --app APP (--tree TREE.json | --frame GRAY.raw --width W --height H)
 nxdb body record &lt;body-dir&gt; --from ID --kind KIND [--target T] --to ID (--ok | --fail)
 nxdb body label &lt;body-dir&gt; &lt;state-id&gt; &lt;label&gt;
@@ -587,7 +603,7 @@ nxdb body log &lt;body-dir&gt; [--from MOMENT] [--to MOMENT] [--limit 1..100000]
 shortened with <code>nxdb body trim</code> cannot be copied this way. The <a href="../learn/embodied-faculties.html">guide</a> has an example.</p>
 <h2 id="an-index-of-source-code">An index of source code</h2>
 <p>The index lists functions and where they are used, so that an agent reads or replaces one function instead of a whole
-file. See the <a href="../learn/code-graph.html">code graph guide</a>.</p>
+file. Without <code>--index</code> a lookup reads the whole folder first. See the <a href="../learn/code-graph.html">code graph guide</a>.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb code index &lt;root&gt; [--index FILE]
 nxdb code outline &lt;root&gt; &lt;path&gt; [--index FILE]
 nxdb code find|refs|callers &lt;root&gt; &lt;name&gt; [--index FILE] [--limit N]
@@ -600,20 +616,21 @@ nxdb code bench &lt;root&gt; [--index FILE]</code></pre></div><p class="src-note
 <p><code>nxdb mcp</code> offers stores and a body as <a href="mcp.html">tools for an agent</a>. <code>nxdb serve</code> answers
 <a href="http.html">web requests</a>. <code>nxdb serve-tenants</code> checks the file that gives each user a separate folder, and
 <code>nxdb serve-audit</code> checks the server's log.</p>
-<div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE] [--allow-store-write [--max-writes 1..100000]]
+<div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE] [--count-uses] [--allow-store-write [--max-writes 1..100000]]
          [--body BODY-DIR] [--code-root DIR [--code-index FILE]] [--allow-write]
          [--stores all|saga,prospective,affordance,rehearsal,preferences,receipts,effector,world,curiosity,vocal,body_schema,turn_taking,voice,gaps]
          [--vault-key-dir DIR] [--journal-root DIR] [--doctwin-root DIR]   (each needs --body)
          [--lessons STORE_DIR]   (experience memory tools; the writing ones need --allow-write)
          [--pack-inbox DIR]   (needs --body and --allow-write: method nxdb/pack_import for the runtime's swarm share)</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve &lt;store_dir&gt; [--addr IP:PORT] [--token TOKEN (tests only: other users see it)] [--tls-cert PEM --tls-key PEM] [--max-conns N] [--tenants FILE]
-           [--packs] [--embodied] [--warn-k K] [--receipt-log-key HEX] [--revocations-key HEX]   (token: NXDB_SERVE_TOKEN)
+           [--count-uses] [--packs] [--embodied] [--warn-k K] [--receipt-log-key HEX] [--revocations-key HEX]   (token: NXDB_SERVE_TOKEN)
 nxdb serve-tenants digest   (reads one token on stdin, prints its SHA-256 for a tenants file)
 nxdb serve-tenants check &lt;tenants.json&gt; &lt;store_dir&gt;
-nxdb serve-audit verify &lt;audit.jsonl&gt;   (checks the hash chain; prints lines, legacy, head, broken_at)</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
+nxdb serve-audit verify &lt;audit.jsonl&gt; [--head HEX]
+    (checks the hash chain; prints lines, legacy, head, broken_at; --head: a head noted earlier must still be there)</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
 <p>A <em>snapshot</em> is a fixed copy of a store that others can read; give it a key and it is signed. <code>nxdb replica</code> copies
-changed partition files or packs from one folder or server to another. See the
-<a href="../learn/sharing-and-serving.html">sharing guide</a>, which also says what these copies do not hold.</p>
+changed partition files or packs from one folder or server to another; for a whole store take a snapshot. See the
+<a href="../learn/sharing-and-serving.html">sharing guide</a>.</p>
 <div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot create &lt;store-dir&gt; &lt;new-snapshot-dir&gt; [--label TEXT] [--key-dir DIR]
 nxdb snapshot verify &lt;snapshot-dir&gt; [--trust HEX ...] [--pin-root HEX]
 nxdb snapshot serve &lt;snapshot-dir&gt; [--bind 127.0.0.1:PORT] [--users FILE] [--public] [--no-rate-limit]
@@ -693,8 +710,7 @@ guides fill that gap.</li>
 <li>A command in this list exists and runs. It does not mean that it was measured or tried on every system. Each guide
 says what was tested, and the <a href="../test-history/index.html">tests page</a> says how.</li>
 <li>Read the JSON, not only the exit code. <code>&quot;blocked&quot;: true</code> from <code>nxdb topic-guard eval</code> is a normal answer with exit code
-0. <code>nxdb store tiers</code> ends with 0 as well when <code>verify</code> lists damaged files under <code>errors</code>, and when <code>apply</code> counts
-moves under <code>refused</code>.</li>
+0.</li>
 <li>There is no version command.</li>
 </ul>
 </div></aside>

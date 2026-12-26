@@ -10,7 +10,7 @@ ref: docs/features/partitions.md, docs/features/composer.md, docs/features/store
 # Rust library
 
 NEXUS Database is a library with a command on top. In Rust such a library is called a *crate*. This one is named `nxdb`,
-like the command. This page says how to add it, what is in it, and what can still change.
+like the command.
 
 :::plain A kitchen instead of a menu
 The command is a menu: you order a finished dish. The library is the kitchen behind it. You can cook every dish of the
@@ -84,8 +84,7 @@ Store::query(&self, q: &str, max_sketch: usize, k: usize, limit: usize, read_top
 `max_sketch` is the largest number of files the sketches may name before the router goes by topic instead, and `k` is how
 many topics it then looks at. `compose` uses 64 and 20. With `read_topics` the files of those topics are read too. When
 no document holds all your words in this order, `query` also looks for the rarest group of neighbouring words among
-them, but only in files that it has not read yet. For a whole question in plain words, leave `read_topics` at `false`, or
-better take `compose`.
+them. For a whole question in plain words, better take `compose`.
 
 This function gives back no `Result`, so look yourself. If `router_error` is set, the list of words is damaged and the
 empty answer means nothing. `partitions_unreadable` names files that were damaged or missing.
@@ -97,7 +96,7 @@ empty answer means nothing. `partitions_unreadable` names files that were damage
 build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport, String>
 ```
 
-For `sketch_bits` take `nxdb::router::DEFAULT_SKETCH_BITS`, which is 4. The
+At least two topics are needed. For `sketch_bits` take `nxdb::router::DEFAULT_SKETCH_BITS`, which is 4. The
 [first tutorial](../tutorials/quickstart-store.html) shows the lines of the input file.
 
 ### Teach and forget
@@ -112,8 +111,10 @@ EditStore::teach_with_source(&mut self, leaf: &str, text: &str, id: Option<u64>,
 EditStore::forget(&mut self, id: u64) -> Result<EditReport, String>
 ```
 
-An `EditStore` reads less than a `Store` when it opens, but it cannot answer questions. A `Store` that was open before
-the edit must be opened again. Until then the texts of the changed file are missing from its answers.
+An `EditStore` reads less than a `Store` when it opens, but it cannot answer questions. When something else changed the
+store, call `Store::refresh` before you ask an open `Store`, or texts of the changed file are missing from the answers.
+It looks at three files and opens the store again only when one changed. After an error, do not answer: the `Store`
+still holds the old state, forgotten texts included.
 
 ### Check one file
 
@@ -225,7 +226,7 @@ blocks.
 | [decision](repo:crates/nxdb/src/decision.rs) | Does a stated confidence match how often it was right? |
 | [escalate](repo:crates/nxdb/src/escalate.rs) | When a small model should ask a larger one, once |
 | [feasibility](repo:crates/nxdb/src/feasibility.rs) | How fast a model can run at best on given hardware |
-| [safetensors](repo:crates/nxdb/src/safetensors.rs)\* | Read `.safetensors` files and put them into a sealed file |
+| [safetensors](repo:crates/nxdb/src/safetensors.rs) | Put `.safetensors` files into a sealed file and take them out again |
 | [lookup](repo:crates/nxdb/src/lookup.rs)\* | Read rows and experts of a model by key |
 | [hetero](repo:crates/nxdb/src/hetero.rs)\* | Note the kind of each model part; many models in one folder |
 | [bundle](repo:crates/nxdb/src/bundle.rs)\* | A simpler form of the same idea |
@@ -328,7 +329,7 @@ library has such blocks in seven files:
 The libraries for signing, encryption and compression bring their own `unsafe` blocks and C code.
 
 :::honest What to know before you build on it
-- The library is young: this is its first version, and nothing about its functions is promised yet.
+- The library is young: this is its first version, and nothing about its functions is promised.
 - Our automatic tests run on Linux. The programs for Windows and macOS are built from the same code.
 - It trusts your program. Which folder is opened, and who may teach or forget, is for you to decide. The library does not
   ask.

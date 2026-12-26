@@ -65,7 +65,9 @@ offered, the runtime still authorises every call. Formal compliance needs assess
 <p><code>let cat = ToolCatalog::from_json_array(&amp;tools_json)?; cat.set_cacheable(&quot;get_invoice&quot;, 300)?;</code>
 <code>let sel = cat.route(user_text, &amp;called, RecallMode::Recall);</code> offer <code>sel.names</code> to the model. Cache:
 <code>cache.get(&amp;cat, tool, &amp;args, now)</code>, on <code>Missing</code>/<code>Stale</code> run the tool, then <code>cache.put(...)</code>.
-<code>write_catalog</code> / <code>read_catalog</code> store and load <code>tools.nxdbp</code>. On the command line: <code>nxdb tools route tools.json --request TEXT</code>, with <code>--mode recall</code> as the default and at most 64 tools (<code>--max-tools</code>, 0 = no cap; NEXUS refuses more than 64).</p>
+<code>write_catalog</code> / <code>read_catalog</code> store and load <code>tools.nxdbp</code>. On the command line: <code>nxdb tools route tools.json --request TEXT</code>, with <code>--mode recall</code> as the default and at most 64 tools (<code>--max-tools</code>, 0 = no cap; NEXUS refuses more than 64).
+<code>all_kept: true</code> says that every tool of the catalog is offered. After a cut by <code>--max-tools</code> it is false and <code>capped</code> is
+true, also when no tool matched the request.</p>
 <h2 id="5-dependencies">5. Dependencies</h2>
 <p>None new: serde_json, sha2 =0.10.9 (already pinned). CVE status: no new crate; last live OSV check of the pinned set is
 recorded by the lead in SECURITY-LOG.</p>

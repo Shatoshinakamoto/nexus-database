@@ -136,9 +136,9 @@ nxdb branch merge history new-oven main
 
 ```text title="answer, shortened"
   "outcome": "conflicts",
-  "taken": [ "home/kitchen/coffee#6" ],
+  "taken": [],
   "conflicts": [ "home/kitchen/bread#5" ]
-nxdb: 1 conflicting keys; nothing merged
+nxdb: 1 conflicting keys; nothing merged. Keep one side with --strategy ours or --strategy theirs. ...
 ```
 
 Both copies gave the number 5 to a new note about bread, and the two texts differ. The program cannot know which one is
@@ -154,7 +154,8 @@ the list first.
 
 The note about the old oven will not reach the store now. To keep both notes, give one of them a number of its own when
 you teach it, for example with `--id 7`. Then there is no conflict. This is a good habit whenever two copies learn on
-their own, also in different topics, because a store holds each number only once.
+their own. A store holds each number only once, so the same number in two different topics is a conflict as well, and so
+is the same text under two numbers of one topic.
 ::::
 
 ::::step Change the real store to match

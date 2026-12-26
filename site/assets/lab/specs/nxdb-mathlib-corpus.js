@@ -10,7 +10,8 @@
  * Source of every constant: `MAX_CORPUS_BYTES` (4 << 30 = 4 GiB), `MAX_CORPUS_LINES` (1,000,000), `MAX_LINE`
  *          (64 * 1024 bytes without the line end) and `MAX_TOPIC_DEPTH` (6) in router.rs; `MAX_PARTITIONS`
  *          (1,000,000) in store.rs. Names may hold letters, digits, "_" and "/" only (`valid_name`), and a
- *          partition name must start with its topic and a "/" (`scan_corpus`).
+ *          partition name must start with its topic and a "/" (`scan_corpus`). `MIN_TOPICS` (2) in router.rs:
+ *          `build_with_codec` in store.rs refuses a file with fewer topics and leaves no folder behind.
  * Size of one input line: {"topic":"Mathlib/Algebra/Ring","shard":"Mathlib/Algebra/Ring/s000","text":"..."}
  *          without spaces (the `topic` form of `CorpusLine`). Around the text that is 1 + 31 + 36 + 9 + 1 = 78
  *          bytes, plus 1 byte for the line end in the file. The names of the other two cases have the same
@@ -20,13 +21,13 @@
  *          and finds two of them. There is no Lean or Mathlib data and no Lean importer in this repository. So the
  *          status is "experimental", and the lab says nothing about how well such a store answers.
  * Order of the checks: `read_jsonl` tests the file size, then line by line the count and the length. A name that is
- *          not allowed is remembered by `scan_corpus` and refuses the build after the last line was read.
+ *          not allowed is remembered by `scan_corpus` and refuses the build after the last line was read. The number of
+ *          topics is tested after the names.
  * Lookup step: `query` in store.rs with the defaults of `nxdb store query` (--max-sketch 64). It is described only,
  *          not calculated.
- * Not modelled: a store needs at least two topics to be opened (`from_table` in router.rs). A real library has more.
  * Assumptions of this lab: every theorem has the same length and is plain text without characters that JSON
- *          writes longer, and every line has the topic names of the example. The slider defaults are examples,
- *          not code defaults.
+ *          writes longer. The file has at least two topics, as a real library does, and every topic and partition name
+ *          is as long as the one of the example. The slider defaults are examples, not code defaults.
  */
 
 const MIB = 1024 * 1024;
@@ -56,9 +57,9 @@ export default {
   statusNote: 'Tried with theorems only in a unit test with four short ones. This repository has no Lean or Mathlib data and no importer for it. The limits are those of the normal command nxdb store build.',
   sources: [
     { path: 'crates/nxdb/src/router.rs', symbols: ['MAX_CORPUS_BYTES', 'MAX_CORPUS_LINES', 'MAX_LINE', 'MAX_TOPIC_DEPTH', 'read_jsonl', 'scan_corpus', 'valid_name', 'valid_topic'] },
-    { path: 'crates/nxdb/src/store.rs', symbols: ['build', 'MAX_PARTITIONS', 'query', 'contains_seq', 'nxdb21_lean_mathlib_categorized_store_query'] },
+    { path: 'crates/nxdb/src/store.rs', symbols: ['build_with_codec', 'MIN_TOPICS', 'MAX_PARTITIONS', 'query', 'contains_seq', 'nxdb21_lean_mathlib_categorized_store_query'] },
   ],
-  formula: 'file = theorems × (text + 79 bytes);  refused when file > 4 GiB, theorems > 1,000,000, one line > 64 KiB, or a name is not allowed;  partitions = theorems ÷ theorems per partition, rounded up',
+  formula: 'file = theorems × (text + 79 bytes);  refused when file > 4 GiB, theorems > 1,000,000, one line > 64 KiB, a name is not allowed, or topics < 2;  partitions = theorems ÷ theorems per partition, rounded up',
   archetype: 'tree',
   nodes: ['Input file', 'Lines and names', 'Partitions', 'Lookup'],
   controls: [
@@ -105,7 +106,7 @@ export default {
     let nameText;
     if (!lineOk) nameText = 'Not reached.';
     else if (!c.ok) nameText = `${c.why} The build is refused with "topic or shard name not allowed".`;
-    else nameText = 'A topic has 1 to 6 levels with "/" between them, made of letters, digits and "_". The partition name (called shard in the file) must start with the topic. Both are fine here.';
+    else nameText = 'A topic has 1 to 6 levels with "/" between them, made of letters, digits and "_". The partition name (called shard in the file) must start with the topic. Both are fine here. A file needs at least two topics. This one has more than the one shown.';
 
     const later = namesOk ? 'ok' : 'bad';
     return {
@@ -138,7 +139,7 @@ export default {
           text: nameText,
           node: 1,
           state: later,
-          kv: [['Topic', c.topic], ['Partition name', c.shard], ['Names', c.ok ? 'allowed' : 'refused', c.ok ? 'good' : 'bad']],
+          kv: [['Topic', c.topic], ['Partition name', c.shard], ['Names', c.ok ? 'allowed' : 'refused', c.ok ? 'good' : 'bad'], ['Topics needed', 'at least 2']],
         },
         {
           title: 'Sort the theorems into partitions',

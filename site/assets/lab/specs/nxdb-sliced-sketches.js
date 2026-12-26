@@ -2,7 +2,7 @@
  * File: site/assets/lab/specs/nxdb-sliced-sketches.js
  * Purpose: Visual Lab spec for the sliced word-pair sketch. It follows crates/nxdb/src/sliced.rs for the size
  *          of the sliced file (`words_for`, `Group::row_bytes`, the `MAX_SLICED_BYTES` refusal in `build`) and
- *          `Store::open_inner` in crates/nxdb/src/store.rs for the choice between rows in RAM, rows read from
+ *          `Store::open_once` in crates/nxdb/src/store.rs for the choice between rows in RAM, rows read from
  *          disk, the per-partition sketches, or topics only.
  * Inputs:  slider values (partitions, word pairs per partition, RAM cap) cleaned by ../studio-model.js.
  * Outputs: plain numbers and text for the two lab views. No page access, no network, no imports.
@@ -39,7 +39,7 @@ export default {
   statusNote: 'Used once nxdb store slice STORE has written sketch-sliced.nxdbp. --sliced auto (default of store batch and mcp) keeps the rows in RAM when they fit. one-shot (default of store query and compose) reads them from disk. off ignores the file.',
   sources: [
     { path: 'crates/nxdb/src/sliced.rs', symbols: ['SlicedSketch', 'SlicedUse', 'words_for', 'row_bytes', 'MAX_SLICED_BYTES', 'CHUNK', 'build', 'pass'] },
-    { path: 'crates/nxdb/src/store.rs', symbols: ['open_inner', 'DEFAULT_SKETCH_RAM_MB', 'prefer_sliced', 'fits', 'load_sketches'] },
+    { path: 'crates/nxdb/src/store.rs', symbols: ['open_once', 'DEFAULT_SKETCH_RAM_MB', 'prefer_sliced', 'fits', 'load_sketches'] },
     { path: 'crates/nxdb/src/router.rs', symbols: ['bloom_index', 'with_bits', 'encoded_len', 'DEFAULT_SKETCH_BITS', 'sketch_pass_items'] },
     { path: 'crates/nxdb/src/bin/nxdb.rs', symbols: ['sliced_flag_or', 'OneShot'] },
     { path: 'crates/nxdb/src/partition.rs', symbols: ['read_range', 'chunk_bytes'] },
@@ -68,7 +68,7 @@ export default {
     let m = 64;
     while (m < wanted) m *= 2;
     const hashes = Math.max(1, Math.round(DEFAULT_SKETCH_BITS * Math.LN2));
-    // Store::open_inner: `sketch_bytes`, the per-partition sketch segments added up (20 + m / 8 bytes each).
+    // Store::open_once: `sketch_bytes`, the per-partition sketch segments added up (20 + m / 8 bytes each).
     const perPartition = p.parts * (SKETCH_HEAD + m / 8);
     // sliced.rs words_for: 64-bit words per row, one bit per partition, at least one word.
     const words = Math.max(1, Math.ceil(p.parts / 64));
@@ -78,10 +78,10 @@ export default {
     // sliced::build: `if total > MAX_SLICED_BYTES` returns an error and writes no file.
     const refused = sliced > MAX_SLICED_BYTES;
     const capBytes = p.cap * MIB;
-    // Store::open_inner: `fits = sketch_bytes <= cap`.
+    // Store::open_once: `fits = sketch_bytes <= cap`.
     const fits = perPartition <= capBytes;
 
-    // Store::open_inner, by SlicedUse. Outcomes: 'ram' and 'disk' use the sliced rows, 'own' loads the
+    // Store::open_once, by SlicedUse. Outcomes: 'ram' and 'disk' use the sliced rows, 'own' loads the
     // per-partition sketches, 'topics' leaves the router without any sketch.
     let where;
     if (mode === 'off' || refused) {
@@ -170,7 +170,7 @@ export default {
     };
   },
 
-  // Worked by hand from sliced.rs (words_for, row_bytes, MAX_SLICED_BYTES) and Store::open_inner.
+  // Worked by hand from sliced.rs (words_for, row_bytes, MAX_SLICED_BYTES) and Store::open_once.
   // 10,000 pairs x 4 bits = 40,000 -> m = 65,536 bits. Per-partition sketch = 20 + 8,192 = 8,212 bytes.
   // 1,000 partitions: ceil(1,000 / 64) = 16 words = 128 bytes a row. 65,536 x 128 = 8,388,608 bytes = 8 MiB.
   //   auto, cap 1,024 MiB: 8 <= 1,024, rows in RAM. one-shot: rows on disk whatever the cap.

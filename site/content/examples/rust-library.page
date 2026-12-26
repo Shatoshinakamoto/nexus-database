@@ -164,8 +164,10 @@ from that answer. A program that must not miss anything should treat `partitions
 - Marking text as data helps a model, but no mark can stop a model from following a sentence it reads.
 - An answer is not proof that something fits. With only four notes, a question about `zebra quantum` brings back the
   first sentence of each note.
-- An opened store does not notice when another program teaches or forgets. Until you open it again, the texts of the
-  changed file are missing from its answers.
+- This program opens the store, asks once and ends. An opened store does not notice by itself when another program teaches
+  or forgets, and then texts can be missing from its answers. A program that keeps a store open calls `refresh()` on it
+  before each question, and does not answer when that gives an error. `refresh()` looks at three files and opens the
+  store again only when one of them changed. We did not build a program with this call for this page.
 - We checked that `cargo` finds the library through the `git` line and fetches it. We built and ran the program with the
   library from the same folder tree.
 - The library is young. [What is stable and what is not](../api/rust-crate.html) is on its own page.

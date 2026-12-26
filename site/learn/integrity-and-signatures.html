@@ -200,6 +200,39 @@ must put the new one into their list themselves.</p>
 <code>catalog.nxdbp</code>; <code>nxdb db verify FOLDER --full</code> then compares the stores with that list. Without <code>--full</code> it looks only at
 sizes and lists of contents, and says so under <code>not_checked</code>. After every change the lists and files are written again,
 and the old signature no longer fits. Then you sign again.</p>
+<h2 id="files-that-only-grow">Files that only grow</h2>
+<p>A log grows line by line, so a seal over the whole file would never fit for long. There each line carries the hash of the
+line before. A changed line in the middle breaks this chain, and the check says so. Lines cut off the end
+leave a shorter chain that is fine by itself. To notice that as well, something outside the log has to remember how far
+it went:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Log</th>
+<th>Check</th>
+<th>What notices a cut end</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Edits of a store</td>
+<td><code>nxdb store log notes</code></td>
+<td>The store counts its edits itself: <code>missing_edits</code> is above 0</td>
+</tr>
+<tr>
+<td>Requests to <code>nxdb serve</code></td>
+<td><code>nxdb serve-audit verify notes/audit.jsonl --head HASH</code></td>
+<td>A hash that you noted earlier: <code>head_found</code> is <code>false</code></td>
+</tr>
+<tr>
+<td>What an agent did (its <a href="embodied-faculties.html">body</a>)</td>
+<td><code>nxdb body verify my-agent --head HASH</code></td>
+<td>The same: <code>head_found</code> is <code>false</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Without <code>--head</code> the last two commands print the newest hash under <code>head</code>. Note it on another computer from time to time.
+All three commands end with exit code 1 when the chain is broken, and when they notice in this way that the end is gone.</p>
 <aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
 <li>Without a key you list, no signature is accepted (CWE-347).</li>
@@ -221,6 +254,11 @@ new one is not enough.</li>
 <li>Your friends learn about a stolen key only when you send them the new list. The program asks nobody on the internet.</li>
 <li>There is no end date for a signature.</li>
 <li>Ed25519 is not made to withstand future quantum computers.</li>
+<li>The hash chain of a log has no key. Someone who can write to the log can make a new chain that fits. A noted hash shows
+that, but it says nothing about lines that were written after you noted it. <code>nxdb store log</code> takes no noted hash, so
+keep a copy of that log on another computer.</li>
+<li>Between the blocks of a file lies unused space that no hash covers. A changed byte there goes unnoticed. It is not part
+of the content, and no command reads it as content.</li>
 </ul>
 </div></aside>
 <aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
@@ -239,7 +277,7 @@ new one is not enough.</li>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/integrity-and-signatures.page"><code>site/content/learn/integrity-and-signatures.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/sharing-and-serving.html"><span>Previous</span>Serving and sharing a store</a><a class="pager-next" href="../learn/safety-guards.html"><span>Next</span>Safety guards outside the model</a></nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#try-both">Try both</a></li><li class="toc-l2"><a href="#how-one-hash-covers-a-whole-file">How one hash covers a whole file</a></li><li class="toc-l2"><a href="#what-each-one-proves">What each one proves</a></li><li class="toc-l2"><a href="#keep-a-list-of-keys">Keep a list of keys</a></li><li class="toc-l2"><a href="#sign-more-than-one-file">Sign more than one file</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#try-both">Try both</a></li><li class="toc-l2"><a href="#how-one-hash-covers-a-whole-file">How one hash covers a whole file</a></li><li class="toc-l2"><a href="#what-each-one-proves">What each one proves</a></li><li class="toc-l2"><a href="#keep-a-list-of-keys">Keep a list of keys</a></li><li class="toc-l2"><a href="#sign-more-than-one-file">Sign more than one file</a></li><li class="toc-l2"><a href="#files-that-only-grow">Files that only grow</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">

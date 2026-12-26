@@ -48,9 +48,10 @@ just as random.
 NXDB_SERVE_TOKEN="$(cat token.txt)" nxdb serve notes
 ```
 
-It prints nothing and waits. The token reaches it through the *environment*, a list of values that a program gets at the
-start, so it does not show in the list of running programs. The server listens at `127.0.0.1:8787`. The number
-`127.0.0.1` always means "this computer", so nobody else can reach it.
+It prints nothing and waits. If it ends at once with `is not a store`, you are in another folder. The token reaches the
+server through the *environment*, a list of values that a program gets at the start, so it does not show in the list of
+running programs. The server listens at `127.0.0.1:8787`. The number `127.0.0.1` always means "this computer", so nobody
+else can reach it.
 
 Open a second window in the same folder and ask if it is there:
 
@@ -82,16 +83,19 @@ curl -H @header.txt -d '{"query": "How long do I bake the bread?", "budget": 200
 `-H @header.txt` sends the line with the token, `-d` sends the question. In `render` is the text you would give to a
 model. In `sources` you see where it came from. `tokens` here means pieces of text, not secret words.
 
-To look for a few words that stand next to each other in a note, a plain address is enough. You get the first 200
-characters of each note that has them:
+To look for a few words that stand next to each other in a note, a plain address is enough. You get up to 200 characters
+of each note that has them:
 
 ```sh
 curl -H @header.txt "http://127.0.0.1:8787/v1/snapshot/query?q=shop+server&limit=3"
 ```
 
 ```json title="answer"
-{"hits":["The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month."],"query":"shop server"}
+{"hits":["The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month."],"partitions_unreadable":[],"query":"shop server"}
 ```
+
+`partitions_unreadable` would name the parts of the store that could not be read, for example because a file is damaged. It
+is empty here. So an empty list of hits would mean "searched, and not found".
 ::::
 
 ::::step Come with a wrong token, then stop
@@ -114,7 +118,9 @@ nxdb serve-audit verify notes/audit.jsonl
 ```
 
 Three lines for your three questions, also for the one that was turned away. A line holds the time, the path, the kind of
-token and the result, but not the question. `/health` is not written down.
+token and the result, but not the question. `/health` is not written down. The full answer also has a `head`, a long
+number that names the last line. Note it somewhere else: with `--head` and that number, the same command later ends with
+an error if lines were cut off the end.
 ::::
 
 ::::step Make a signed copy
@@ -214,7 +220,9 @@ from step 1 is long enough. Stop the server with Ctrl+C when you are done.
   is a [tenants file](../learn/sharing-and-serving.html).
 - The token is the only lock on this door. Make it with a random generator, as in the first step, and do not pick a word
   yourself.
-- After you teach or forget something, start `nxdb serve` again, so that it answers from the new state.
+- `nxdb serve` answers from the new state as soon as you teach or forget something with another command. A snapshot does
+  not: it stays as it was, and you make a new one, in a new folder. After a change, `nxdb snapshot create` first asks you
+  to run `nxdb store compact notes`, which puts your changes into fresh files.
 - A signed copy is not a secret copy: who has the folder can read it. And you cannot call it back.
 :::
 

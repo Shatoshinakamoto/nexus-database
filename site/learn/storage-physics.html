@@ -153,16 +153,24 @@ nxdb store query notes <span class="hljs-string">&quot;shop server&quot;</span>
 nxdb store tiers notes plan
 nxdb store tiers notes apply --wear-ledger wear.json
 nxdb store tiers notes status</code></pre></div>
-<p><code>nxdb store query</code> notes which files each question needed. With <code>--warm-after 3</code>, a file that three questions in a row
-did not need is planned for the warm folder; the normal value is 2,000 questions. After three questions <code>apply</code> moved
-three of four files, and the bread question from the first tutorial got the same answer as before. <code>apply</code> needs a
-<a href="wear-budgets.html">write ledger</a>, or <code>--dry-run</code> to only look. A warm file that is used three times again goes back to
-hot with the next <code>apply</code>.</p>
+<p><code>nxdb store query</code> notes which files it picked for each question. With <code>--warm-after 3</code>, a file that was not picked for
+three questions in a row is planned for the warm folder; the normal value is 2,000 questions. After three questions
+<code>apply</code> moved three of four files, and the bread question from the first tutorial got the same answer as before. <code>apply</code>
+needs a <a href="wear-budgets.html">write ledger</a>, or <code>--dry-run</code> to only look. A warm file that is picked three times again
+goes back to hot with the next <code>apply</code>. If a move was refused, <code>apply</code> ends with exit code 1, and the next one tries it again.</p>
+<p><strong>Let every program count.</strong> <code>nxdb store query</code> always counts. <code>nxdb compose</code>, <code>nxdb explain</code>, <code>nxdb serve</code> and <code>nxdb mcp</code>
+count only when you ask for it, because counting writes a small file into the store folder:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb compose notes <span class="hljs-string">&quot;How long do I bake the bread?&quot;</span> --count-uses</code></pre></div>
+<p>Start each program that answers questions from this store with <code>--count-uses</code> before you plan. Otherwise a file that only
+such a program reads looks unused, although it is read every day.</p>
+<p>The commands that change a store take the write ledger too. Add <code>--wear-ledger wear.json</code> to <code>nxdb store teach</code>, <code>forget</code>,
+<code>import</code> or <code>compact</code>, and what they write counts against the same daily budget.</p>
 <aside class="callout warn"><p class="callout-title">Archived text is not found</p><div class="callout-body">
-<p>Files that 20,000 questions did not need are planned for the archive. Questions do not read archives: their text is
-missing from answers until you bring the files back. Set <code>--archive-after 0</code> with <code>init</code> or <code>policy</code> to never archive.
-This brings everything back:</p>
+<p>Files that were not picked for 20,000 questions are planned for the archive. Questions do not read archives: their text
+is missing from answers until you bring the files back. If <code>nxdb store query</code> picked such a file, it names the topic under
+<code>partitions_unreadable</code>. Set <code>--archive-after 0</code> with <code>init</code> or <code>policy</code> to never archive. This brings everything back:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store tiers notes move --to hot --all --wear-ledger wear.json</code></pre></div>
+<p><code>nxdb store tiers notes verify</code> checks the copies in both folders and ends with exit code 1 when one is damaged.</p>
 <p>If a file could not be moved, for example because its copy is damaged, the command ends with exit code 1. Do not delete
 an archive before it ends without an error.</p>
 </div></aside>
@@ -172,8 +180,9 @@ The answer then names the archive, and the program prints the steps that remove 
 text lies in the archive itself, <code>forget</code> refuses and prints the command that brings the file back first.</p>
 <p><strong>Copying or moving a store.</strong> The warm and the archive folder belong to one store. A plain copy of the store folder
 can read them but never changes or deletes anything there. If you moved the store itself to another folder, or if an
-<code>nxdb</code> from before 22 December 2026 set up the two folders, say so once. Until then nothing is moved to them, and older
-copies in them stay, also those with a text you have forgotten:</p>
+<code>nxdb</code> from before 22 December 2026 set up the two folders, say so once, and do it before you move any files.
+The next <code>apply</code> then deletes the older copies in the warm folder. Until then nothing is moved to the two folders, and
+older copies in them stay, also those with a text you have forgotten:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store tiers notes claim</code></pre></div>
 <div class="table-wrap"><table><thead><tr><th>Moving 60 files of a store</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Files moved from hot to warm</td><td>37 of 60, so the fast drive held 62 % fewer bytes</td><td><a href="../reference/research/nxdb56-tiers.html">research/nxdb56-tiers</a></td></tr><tr><td>Answers before and after the move</td><td>40 of 40 the same</td><td><a href="../reference/research/nxdb56-tiers.html">research/nxdb56-tiers</a></td></tr><tr><td>Middle time for one question from the command line</td><td>became slower, from 3.4 to 4.5 ms, because uses are counted</td><td><a href="../reference/research/nxdb56-tiers.html">research/nxdb56-tiers</a></td></tr></tbody></table></div>
 <p>This ran on one Linux computer with one drive, with folders playing the three places. It shows the space and the answers,
@@ -193,11 +202,14 @@ that does not fit its hash is refused.</li>
 <li><code>nxdb plan</code> moves nothing. It prints a plan, and its times are predictions.</li>
 <li>The write figures are for a short burst. A flash drive that is written for minutes can be much slower.</li>
 <li>Detection knows Linux and Windows. On other systems the class is <code>unknown</code>.</li>
-<li>Age is counted in questions, not in days, and only <code>nxdb store query</code> counts. Questions asked with <code>nxdb compose</code>, by
-an agent or through the web server do not. For a store used that way, look at the plan before you apply it.</li>
+<li>Age is counted in questions, not in days, and only questions that were counted. <code>nxdb notebook</code>, <code>nxdb store batch</code> and
+the benchmarks never count. A Rust program of your own counts when it calls <code>Store::count_uses</code>. Look at the plan before
+you apply it.</li>
+<li>A program that stays open writes its counts after every 64 questions, or with the first question after a minute. If you
+stop <code>nxdb serve</code>, also with Ctrl+C, the questions since the last write are not counted.</li>
 <li>On Windows, moving files worked and the answers stayed the same. Hot and warm were equally fast there, because the
-files were still in memory. A test with empty memory is open. Forgetting a text with these folders, and copying or
-moving such a store, were tried on Linux only for this page.</li>
+files were still in memory. A test with empty memory is open. Forgetting a text with these folders, copying or
+moving such a store, and <code>--count-uses</code> were tried on Linux only for this page.</li>
 </ul>
 </div></aside>
 <aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">

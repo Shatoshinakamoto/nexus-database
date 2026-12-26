@@ -76,7 +76,8 @@ partitions that were already verified and parsed in RAM, shared by every thread 
 </tr>
 </tbody>
 </table></div>
-<p>Answers are identical with the cache on or off (same matches, same misses, same partitions read).</p>
+<p>Answers are identical with the cache on or off (same matches, same misses, same partitions read). The table was measured
+before 2026-12-22. Since then a match behind the first 200 characters of its document costs one more read (section 6).</p>
 <h2 id="2-how-it-works">2. How it works</h2>
 <figure class="diagram"><a class="only-dark" href="../../diagrams/8df0d1a00c572ede-dark.svg" title="Open the diagram at full size"><img src="../../diagrams/8df0d1a00c572ede-dark.svg" alt="Diagram" loading="lazy"></a><a class="only-light" href="../../diagrams/8df0d1a00c572ede-light.svg" title="Open the diagram at full size"><img src="../../diagrams/8df0d1a00c572ede-light.svg" alt="Diagram" loading="lazy"></a></figure>
 <p>Code: <code>crates/nxdb/src/cache.rs</code> (the cache), <code>crates/nxdb/src/store.rs</code> (<code>read_and_match</code>, <code>set_cache_mb</code>,
@@ -95,7 +96,7 @@ partitions that were already verified and parsed in RAM, shared by every thread 
 </tr>
 <tr>
 <td><code>ParsedPart::find</code></td>
-<td>a phrase match is a substring search for <code>&quot; w1 w2 &quot;</code> (same answer as the word-by-word match, because words never contain spaces)</td>
+<td>a phrase match is a substring search for <code>&quot; w1 w2 &quot;</code> (same answer as the word-by-word match, because words never contain spaces). The file is opened only to show a match that stands behind the first 200 characters of its document</td>
 </tr>
 <tr>
 <td><code>PartCache::get_or_load</code></td>
@@ -174,6 +175,11 @@ may have been changed on disk; one agent must not be able to change what another
 <td>accepted, bounded</td>
 </tr>
 <tr>
+<td>A text that another program forgot does not stay readable in a server's cache: the cache starts empty when the store is opened again after an outside edit (<code>Store::refresh</code>)</td>
+<td><code>store.rs</code></td>
+<td>CWE-212, CWE-524</td>
+</tr>
+<tr>
 <td>The cache never writes to disk (no wear, no leftover files)</td>
 <td><code>cache.rs</code></td>
 <td>CWE-459</td>
@@ -209,7 +215,10 @@ standard library only.</p>
 <ul>
 <li>All benchmark runs had the store files in the operating system's page cache, so &quot;cache off&quot; never waited for a
 drive: the measured gain is CPU (chunk hashing, JSON parsing, word splitting). On a cold NVMe or HDD the cache also
-saves the reads, so the gain should be larger; that is part of PC check NXDB-PC-6.</li>
+saves the reads (but see the next point), so the gain should be larger; that is part of PC check NXDB-PC-6.</li>
+<li>The cache keeps the first 200 characters of each text to show them. For a match further behind, the file is opened on
+every query, also on a hit, and the 64 KiB chunks that hold the document are read and checked. In a check on one small
+store of 560-character documents this took most of the cache's gain for such matches.</li>
 <li>The byte count is the strings' capacities plus struct sizes; allocator overhead is not counted, so the process can
 use somewhat more RAM than the cap.</li>
 <li>One cache per process and per store. Separate processes do not share it, and peers on other machines do not share

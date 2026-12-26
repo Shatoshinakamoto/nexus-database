@@ -18,7 +18,9 @@
  *          (CWE-400).
  * Source of every constant: `MIN_SPAN_SHARE` (0.7), `DEFAULT_SPAN_READS` (32), `TRIM_BUDGET_SHARE` (0.5),
  *          `TRIM_RUN_BONUS` (1e3) and `TRIM_LEAD_BONUS` (1.0) in compose.rs; `ComposeCfg::default`
- *          (budget_tokens 1024, compress true, span_reads 32); `ComposeCfg::validate` (budget 64..=32768). The
+ *          (budget_tokens 1024, compress true, span_reads 32); `ComposeCfg::validate` (budget 64..=32768).
+ *          `join_kept` puts ` ... ` where sentences were left out, also at a cut start or end, and a space between
+ *          neighbours. `trim` counts these marks, so the cut page stays within its limit. The
  *          page length of 3,000 tokens and the budget of 256 in one check are the inputs of the unit test
  *          `a_long_exact_document_is_cut_to_its_answer_instead_of_dropped`; they are inputs, not results.
  */
@@ -41,7 +43,7 @@ export default {
   status: 'on',
   statusNote: 'On by default in nxdb compose: at most 32 partition reads for the run search, and compression on. --span-reads 0 turns the search off. With --no-compress a page that is too long is dropped, not cut.',
   sources: [
-    { path: 'crates/nxdb/src/compose.rs', symbols: ['compose', 'trim', 'extract', 'MIN_SPAN_SHARE', 'DEFAULT_SPAN_READS', 'TRIM_BUDGET_SHARE', 'TRIM_RUN_BONUS', 'TRIM_LEAD_BONUS'] },
+    { path: 'crates/nxdb/src/compose.rs', symbols: ['trim', 'extract', 'join_kept', 'MIN_SPAN_SHARE', 'DEFAULT_SPAN_READS', 'TRIM_BUDGET_SHARE', 'TRIM_RUN_BONUS', 'TRIM_LEAD_BONUS'] },
     { path: 'crates/nxdb/src/router.rs', symbols: ['spans_cached', 'Span', 'share', 'QUESTION_WORDS'] },
     { path: 'crates/nxdb/src/bin/nxdb.rs', symbols: ['span_reads', 'compress'] },
   ],
@@ -103,8 +105,9 @@ export default {
     let cutText = 'The text fits, so no cut is needed. It goes into the context as one chunk with its source.';
     if (cut) {
       cutTitle = 'Cut the page to its best sentences';
-      // `trim`: sentences are ranked by score and added while they fit `max_tokens`; None when none fits.
-      cutText = `The page holds the run, so it is cut. A sentence scores by its question words, plus ${TRIM_RUN_BONUS} if it holds the run. The best that fit ${cap} tokens stay, in page order. The limit is the smaller of what is left and half the budget. If none fits, the page is dropped.`;
+      // `trim`: sentences are ranked by score and added while they fit `max_tokens`, marks included; None when none
+      // fits.
+      cutText = `The page holds the run, so it is cut. A sentence scores by its question words, plus ${TRIM_RUN_BONUS} if it holds the run. The best that fit ${cap} tokens stay, in page order. Three dots (they count, too) mark where text is missing. If none fits, the page is dropped.`;
     } else if (!fits && !compress) {
       cutState = 'bad';
       cutTitle = 'Drop the page';
@@ -158,6 +161,7 @@ export default {
           state: cutState,
           kv: [
             ['Limit for a cut page', `${cap} tokens`],
+            ['How the limit is set', 'smaller of what is left and half the budget'],
             ['Score for holding the run', `+${TRIM_RUN_BONUS}`],
             ['Score for the first sentence', `+${TRIM_LEAD_BONUS}`],
             ['Tokens the page may use', `${mayUse} tokens`, cutState === 'bad' ? 'bad' : 'good'],

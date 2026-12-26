@@ -51,22 +51,15 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - A store whose journal was damaged in a way that was silent before does not open now. Restore it from a copy; the edits
   after the damaged record were already missing.
 
-## 2026-12-25 — Work of 23 to 25 December that had no entry
+## 2026-12-26 — Public site: every page and lab compared with the program after the fixes of the day
 
-Other parts of these days are in the entry "Records are read from named fields only" of 26 December.
-
-### Added
-- **`nxdb lineage merge --recipe-only` and `lineage materialize` (NXDB-83):** a mix of models can be kept as a recipe of a few
-  KiB and built later from the same sources; the result must equal the recorded one ([features/lineage.md](features/lineage.md)).
-- **`nxdb lineage kinship` (NXDB-84):** tells before a merge whether two models are fine-tunes of one parent.
-- **`scripts/win_cross_check.py` (NXDB-94):** checks from Linux that the crate builds for Windows
-  ([commands/win-cross-check.md](commands/win-cross-check.md)). A shared file of difficult skill steps for every executor (NXDB-71).
-
-### Fixed
-- **Signed packs:** the head must have a creation time above 0 and its one canonical form, steps and actions of a skill must be
-  objects, and unknown fields in an action are refused, as in the Go reader.
-- **Windows:** `nxdb` no longer runs out of stack in a debug build, and replacing a file that another program holds for a moment
-  is tried again.
+### Changed
+- **39 of 52 pages and 9 of 54 Visual Labs** follow the program of `efd636a5` (the entry below). All commands on the pages were run again
+  with a build of that commit; a second reader compared each change with the code. Among the changes: approving a step beside a running
+  server, `missing_edits` and `--head` for cut logs, tasks that stay reserved for 30 minutes, stores that need two topics, the
+  stricter check of notebook answers, exit code 1 for work that was done in part, and servers that follow edits of other programs.
+- The reference pages are rebuilt from the documents of the same commit.
+- `site/examples/files/mcp_client.py` counts the length of a question in characters, as the server does, not in bytes.
 
 ## 2026-12-26 — Commands that work as their help says, exit codes that tell the truth, and a body that two programs can write
 
@@ -296,6 +289,23 @@ Other parts of these days are in the entry "Records are read from named fields o
   NXDB-21 stores four theorem lines, not the Mathlib corpus.
 - **README.md:** it still said "20 unit tests" and listed five commands. It now names the 48 command groups, the real
   test commands and 831 tests, and says which rows are libraries.
+
+## 2026-12-25 — Work of 23 to 25 December that had no entry
+
+Other parts of these days are in the entry "Records are read from named fields only" of 26 December.
+
+### Added
+- **`nxdb lineage merge --recipe-only` and `lineage materialize` (NXDB-83):** a mix of models can be kept as a recipe of a few
+  KiB and built later from the same sources; the result must equal the recorded one ([features/lineage.md](features/lineage.md)).
+- **`nxdb lineage kinship` (NXDB-84):** tells before a merge whether two models are fine-tunes of one parent.
+- **`scripts/win_cross_check.py` (NXDB-94):** checks from Linux that the crate builds for Windows
+  ([commands/win-cross-check.md](commands/win-cross-check.md)). A shared file of difficult skill steps for every executor (NXDB-71).
+
+### Fixed
+- **Signed packs:** the head must have a creation time above 0 and its one canonical form, steps and actions of a skill must be
+  objects, and unknown fields in an action are refused, as in the Go reader.
+- **Windows:** `nxdb` no longer runs out of stack in a debug build, and replacing a file that another program holds for a moment
+  is tried again.
 
 ## 2026-12-22 — NXDB-49 is measured on the PC in full
 

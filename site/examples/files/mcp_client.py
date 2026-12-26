@@ -42,7 +42,7 @@ PROTOCOL = "2025-06-18"  # the version of MCP that nxdb speaks
 STORE_NAME = "notes"  # the name the tools use for the folder we hand over
 TOOL = "nxdb_store_query"
 MAX_LINE_BYTES = 8 * 1024 * 1024  # longest answer we accept
-MAX_QUESTION_BYTES = 4096  # the server refuses longer questions
+MAX_QUESTION_CHARS = 4096  # the server refuses longer questions
 STOP_SECONDS = 5  # how long the server may take to end by itself
 
 
@@ -240,8 +240,8 @@ def main():
     parser.add_argument("--nxdb", default="nxdb", help="path of the nxdb program")
     parser.add_argument("--timeout", type=float, default=20.0, help="seconds per answer (1 to 600)")
     args = parser.parse_args()
-    if not args.question.strip() or len(args.question.encode("utf-8", "replace")) > MAX_QUESTION_BYTES:
-        parser.error("the question must hold text, at most 4096 bytes")
+    if not args.question.strip() or len(args.question) > MAX_QUESTION_CHARS:
+        parser.error("the question must hold text, at most 4096 characters")
     if not 1 <= args.timeout <= 600:
         parser.error("--timeout must be between 1 and 600 seconds")
     store = os.path.abspath(args.store)

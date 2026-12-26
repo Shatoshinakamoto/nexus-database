@@ -2,7 +2,7 @@
  * File: site/assets/lab/specs/nxdb-partition-sketches.js
  * Purpose: Visual Lab spec for the per-partition word-pair sketches and their RAM cap. It follows
  *          `Bloom::with_bits` and `Bloom::encoded_len` in crates/nxdb/src/router.rs for the size of one sketch,
- *          and `Store::open_inner` in crates/nxdb/src/store.rs for the rule that keeps the sketches in memory
+ *          and `Store::open_once` in crates/nxdb/src/store.rs for the rule that keeps the sketches in memory
  *          only when their total fits the cap.
  * Inputs:  slider values (partitions, word pairs per partition, RAM cap) cleaned by ../studio-model.js.
  * Outputs: plain numbers and text for the two lab views. No page access, no network, no imports.
@@ -34,7 +34,7 @@ export default {
   statusNote: 'On by default. nxdb store build writes one sketch per partition (--sketch-bits, default 4). Opening a store loads them up to --sketch-ram-mb (default 1024 MiB). A sliced sketch file, when present, is tried first.',
   sources: [
     { path: 'crates/nxdb/src/router.rs', symbols: ['DEFAULT_SKETCH_BITS', 'with_bits', 'encoded_len', 'sketch_of', 'sketches_ready', 'select_hybrid'] },
-    { path: 'crates/nxdb/src/store.rs', symbols: ['DEFAULT_SKETCH_RAM_MB', 'MAX_PARTITIONS', 'open_inner', 'load_sketches', 'sketch_bytes', 'sketches_in_ram'] },
+    { path: 'crates/nxdb/src/store.rs', symbols: ['DEFAULT_SKETCH_RAM_MB', 'MAX_PARTITIONS', 'open_once', 'load_sketches', 'sketch_bytes', 'sketches_in_ram'] },
     { path: 'crates/nxdb/src/bin/nxdb.rs', symbols: ['DEFAULT_SKETCH_RAM_MB', 'DEFAULT_SKETCH_BITS'] },
   ],
   formula: 'm = smallest power of two >= word pairs × bits per pair (at least 64);  sketch = 20 + m ÷ 8 bytes;  total = partitions × sketch;  loaded when total <= cap × 1,048,576',
@@ -65,9 +65,9 @@ export default {
     const hashes = Math.max(1, Math.round(bits * Math.LN2));
     // Bloom::encoded_len: the 20-byte header plus the filter bits as bytes.
     const sketchBytes = SKETCH_HEAD + m / 8;
-    // Store::open_inner adds up `sketch_bytes` of every partition.
+    // Store::open_once adds up `sketch_bytes` of every partition.
     const total = p.parts * sketchBytes;
-    // Store::open_inner: `cap = sketch_ram_mb * 2^20`, then `keep &= sketch_bytes <= cap`.
+    // Store::open_once: `cap = sketch_ram_mb * 2^20`, then `keep &= sketch_bytes <= cap`.
     const capBytes = p.cap * MIB;
     const keep = total <= capBytes;
     const state = keep ? 'ok' : 'warn';
@@ -129,7 +129,7 @@ export default {
     };
   },
 
-  // Worked by hand from Bloom::with_bits, Bloom::encoded_len and the cap test in Store::open_inner.
+  // Worked by hand from Bloom::with_bits, Bloom::encoded_len and the cap test in Store::open_once.
   // 10,000 pairs x 4 bits = 40,000 bits. The next power of two is 65,536 bits = 8,192 bytes, plus 20 = 8,212 bytes.
   // 1,000 partitions: 8,212,000 bytes / 1,048,576 = 7.8316 MiB. Under 1,024 MiB: kept. Cap 0: not kept.
   // 200,000 partitions: 1,642,400,000 bytes = 1,566.31 MiB. Over 1,024 MiB: not kept.

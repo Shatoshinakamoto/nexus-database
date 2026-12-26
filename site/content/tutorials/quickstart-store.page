@@ -28,7 +28,8 @@ Make an empty folder and save this as `corpus.jsonl`. Each line is one document.
 ```
 
 `l1`, `l2` and `l3` are the topic, from wide to narrow. `shard` says which file the document goes to: the topic, a
-slash and a short name. Documents with the same `shard` share a file.
+slash and a short name. Documents with the same `shard` share a file. Your own notes need at least two topics; with one,
+the next step stops and says so.
 ::::
 
 ::::step Build the store
@@ -65,8 +66,8 @@ Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake 
 ```
 
 `--budget 200` allows about 200 tokens, which is about 800 characters. Sentences that share no word with the question
-can be left out, and three dots stand between the parts that were kept. `nxdb` writes no answer of its own: you give
-this text to a model, or read it yourself.
+can be left out, and three dots stand at each place where something was left out. `nxdb` writes no answer of its own:
+you give this text to a model, or read it yourself.
 
 Leave `--render` away and you get JSON with more detail, for example that one partition was read, and its hash.
 ::::
@@ -89,7 +90,7 @@ nxdb compose notes "How long does the old oven need for the bread?" --budget 200
 The old oven needs 45 minutes for the bread.
 
 [2] nxdb:home/kitchen/bread/s0#1
-Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast.
+Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ...
 ```
 
 The new note comes first. This time the program also lists the other notes, one sentence each, because there was room
@@ -102,7 +103,9 @@ nxdb store log notes --last 3
 ```
 
 The answer lists what was taught or forgotten, when, and in which file. Each entry holds the hash of the entry before
-it, so a changed line inside the list shows up: `"chain_ok"` becomes `false`.
+it, so a changed line inside the list shows up: `"chain_ok"` becomes `false`. The store also counts its edits itself. If
+lines were cut off the end, or the whole list was deleted, `"missing_edits"` is higher than 0. In both cases the
+command ends with an error.
 ::::
 
 ::::step Check a file

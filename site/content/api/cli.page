@@ -12,8 +12,7 @@ ref: docs/commands/nxdb.md, docs/commands/nxdb-branch.md, docs/commands/nxdb-sna
 :::plain What this page is
 `nxdb` is one program with many commands. You type `nxdb`, then what you want, then a folder or a file. The answer
 comes back as text that people can read and scripts can take apart. This page lists all {{cli.commands}} entries of the
-program's own help text. The help blocks are copied from the program's source when this site is built, so they say the
-same as `nxdb help`.
+program's own help text. The help blocks are copied from its source, so they say the same as `nxdb help`.
 :::
 
 ## Build it
@@ -94,7 +93,7 @@ JSON. When the program ends it also returns a number, the *exit code*, which scr
 | Exit code | Meaning | Example |
 |---|---|---|
 | 0 | Done | The answer above |
-| 1 | The command was understood but could not be done, or a check failed | `nxdb store stats nope`, a folder that does not exist |
+| 1 | The command was understood but could not be done, was done only in part, or a check failed | `nxdb store stats nope`, a folder that does not exist |
 | 2 | The line was not understood, for example an unknown command, an unknown option or a missing value | `nxdb store stats`, without a folder |
 
 ```sh
@@ -136,21 +135,28 @@ usage:
 | A word too many | `word 4 after nxdb is one too many: files, folders and texts come before the options, and a text with spaces needs quotes` |
 | An option that does nothing alone | `--enforce-wear does nothing without --wear-ledger` |
 
-Some commands print their full report first and then end with exit code 1 when the report is bad: `nxdb store log` and
-`history`, `nxdb db verify` and `log`, `nxdb snapshot verify`, `nxdb serve-audit verify`, `nxdb branch merge` when both
-sides changed the same thing, and `nxdb store tiers` with `move` when a move was refused. A check that leaves something
-out says so in its answer, in a list called `not_checked`. For example, `nxdb verify` without `--sig` names there who
-made the file.
+Some commands print their full report first and then end with exit code 1:
+
+- when a check found a fault: `nxdb store log` and `history`, `nxdb db verify` and `log`, `nxdb snapshot verify`,
+  `nxdb serve-audit verify`, `nxdb body verify` with `--head`, and `nxdb store tiers` with `verify`,
+- when a part was not done: `nxdb store tiers` with `apply` or `move`, `nxdb store import` of a very long document,
+  `nxdb roles import`, `nxdb compose-batch`, `nxdb escalate decide`, `nxdb branch apply`, and `nxdb branch merge` when
+  both sides changed the same thing.
+
+A check that leaves something out says so in its answer, in a list called `not_checked`. For example, `nxdb verify`
+without `--sig` names there who made the file.
 
 ## Options that many commands share
 
 | Option | What it does | Commands |
 |---|---|---|
-| `--wear-ledger FILE` | Notes in this file how many bytes the job writes, so you can see what a drive gets each day. See the [wear guide](../learn/wear-budgets.html) | `nxdb pack`, import and export of `nxdb gguf`, `nxdb convert` and `nxdb model`, `nxdb store build`, `nxdb store slice`, `nxdb probe-write`. For now leave it away with `nxdb store teach`, `forget`, `import`, `compact` and `research-remember`: they stop when they get it |
+| `--wear-ledger FILE` | Notes in this file how many bytes the job writes, so you can see what a drive gets each day. See the [wear guide](../learn/wear-budgets.html) | `nxdb pack`, import and export of `nxdb gguf`, `nxdb convert` and `nxdb model`, `nxdb probe-write`, and `nxdb store` with `build`, `slice`, `teach`, `forget`, `import`, `compact` and `research-remember` |
 | `--enforce-wear` | Together with `--wear-ledger`: refuses the job when it would go over the daily budget | The same commands |
 | `--wear-ledger FILE` for storage tiers | The same file. A move over the daily budget is always refused | `nxdb store tiers` with `apply` or `move` (needed, unless you use `--dry-run`) and `attach` |
 | `--sketch-ram-mb N` | The most memory the router's [sketches](#make-the-routers-sketches-faster) may take, in MiB | Commands that search a store |
 | `--cache-mb N` | Memory in MiB for files that were already read and checked. Useful when many questions follow each other | `nxdb store query`, `nxdb store batch`, `nxdb store concurrency`, `nxdb mcp` |
+| `--count-uses` | Counts which files the answer used, for the [storage tiers](../tutorials/storage-tier-plan.html) | `nxdb compose`, `compose-batch`, `explain`, `sweep-slices`, `serve`, `mcp`. `nxdb store query` always counts |
+| `--head HEX` | A log's last hash, noted earlier. The check fails when it is gone, for example because the end was cut off | `nxdb body verify`, `nxdb serve-audit verify` |
 | `--trust HEX`, `--trust-file FILE` | The public keys you accept, on the line or one per line in a file | Commands that check a signature. `nxdb verify` takes them only together with `--sig` |
 | `--trust HEX`, `--pin-root HEX` | The public keys you accept, or the exact fingerprint of the one copy you want | `nxdb snapshot` with `verify`, `pull` or `query` |
 
@@ -358,7 +364,7 @@ shortened with `nxdb body trim` cannot be copied this way. The [guide](../learn/
 ## An index of source code
 
 The index lists functions and where they are used, so that an agent reads or replaces one function instead of a whole
-file. See the [code graph guide](../learn/code-graph.html).
+file. Without `--index` a lookup reads the whole folder first. See the [code graph guide](../learn/code-graph.html).
 
 ```gen cli prefix="nxdb code"
 ```
@@ -376,8 +382,8 @@ file. See the [code graph guide](../learn/code-graph.html).
 ```
 
 A *snapshot* is a fixed copy of a store that others can read; give it a key and it is signed. `nxdb replica` copies
-changed partition files or packs from one folder or server to another. See the
-[sharing guide](../learn/sharing-and-serving.html), which also says what these copies do not hold.
+changed partition files or packs from one folder or server to another; for a whole store take a snapshot. See the
+[sharing guide](../learn/sharing-and-serving.html).
 
 ```gen cli prefix="nxdb snapshot,nxdb replica"
 ```
@@ -445,7 +451,6 @@ in the form of the older category database of NEXUS Engine, and searches such a 
 - A command in this list exists and runs. It does not mean that it was measured or tried on every system. Each guide
   says what was tested, and the [tests page](../test-history/index.html) says how.
 - Read the JSON, not only the exit code. `"blocked": true` from `nxdb topic-guard eval` is a normal answer with exit code
-  0. `nxdb store tiers` ends with 0 as well when `verify` lists damaged files under `errors`, and when `apply` counts
-  moves under `refused`.
+  0.
 - There is no version command.
 :::
