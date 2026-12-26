@@ -1,9 +1,8 @@
-//! Cold-NVMe O(1) Engram Hash-Table Store for `nxdb` (Video `26oVpZpUFmg`).
+//! Engram tables (NXDB-103): many small records in one file, each kept under a number (video `26oVpZpUFmg`).
 //!
-//! Stores static factual/n-gram Engram vectors in 4 KiB (`4096`-byte) page-aligned
-//! binary files (`NXENGM01`) on disk with SHA-256 content digests so massive MoE
-//! models can offload static knowledge tables to NVMe and perform positional O(1)
-//! page-aligned lookups without loading the entire store into GPU VRAM or system RAM.
+//! The file (`NXENGM01`) holds every record on pages of its own (4 KiB) and a sorted index at the end, so one record is
+//! found with a binary search and read without loading the others. Behind `nxdb engram put | get | inspect`; no model
+//! runtime of this project reads such a table (docs/features/engram-table.md).
 //!
 //! Security Controls:
 //! - NIST SP 800-53 SI-7 / CWE-345 (Insufficient Verification of Data Authenticity):
@@ -14,7 +13,8 @@
 //! - CWE-367 / CWE-459 (TOCTOU & Incomplete Cleanup): `save_to_path` writes to a sibling
 //!   unique `.nxengm.tmp.<pid>.<nanos>` file, calls `sync_all()`, and atomically renames.
 //! - CWE-400 (Uncontrolled Resource Consumption): enforces `MAX_RECORDS` (`1,000,000`),
-//!   `MAX_PAYLOAD_BYTES` (`16 MiB` per record), and `MAX_FILE_BYTES` (`512 MiB`).
+//!   `MAX_PAYLOAD_BYTES` (`16 MiB` per record), and `MAX_FILE_BYTES` (`512 MiB`). Loading a whole table takes no more
+//!   memory than the file is large: records must follow each other, so many of them cannot name the same bytes.
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -165,7 +165,7 @@ impl ColdNvmeEngramStore {
 
     /// Persist the entire Engram table as a 4 KiB page-aligned binary `NXENGM01` file on disk.
     /// Every payload begins at an exact `4096`-byte boundary (`O_DIRECT` / NVMe block friendly),
-    /// followed by a 4 KiB-aligned sorted index table for positional on-disk O(1)/O(log N) seeks.
+    /// followed by a 4 KiB-aligned sorted index, in which a key is found with a binary search on disk.
     pub fn save_to_path(&self, path: &Path) -> Result<EngramStoreInspection, String> {
         validate_store_path(path)?;
         if self.entries.len() > MAX_RECORDS {
@@ -411,6 +411,14 @@ impl ColdNvmeEngramStore {
     }
 
     /// Load and verify an entire `NXENGM01` store from disk into memory (for editing / appending records).
+    ///
+    /// # Errors
+    /// An unreadable or damaged file; an index whose keys do not rise or whose records overlap.
+    ///
+    /// # Security
+    /// The hashes have no key, so a made-up index can be consistent in itself. The records must stand in the order of the
+    /// index and may not overlap, as [`Self::save_to_path`] writes them: a small file cannot ask for the memory of many
+    /// large records (CWE-770), and no key can stand twice (CWE-694).
     pub fn load_from_path(path: &Path) -> Result<Self, String> {
         validate_store_path(path)?;
         let mut f = File::open(path).map_err(|_| "cannot open engram store".to_string())?;
@@ -424,6 +432,9 @@ impl ColdNvmeEngramStore {
         }
 
         let mut store = Self::new();
+        // The first byte that the next record may use, and the key it must be above.
+        let mut free = PAGE_ALIGN_BYTES as u64;
+        let mut last_key = None;
         for i in 0..(count as usize) {
             let base = i * INDEX_ENTRY_BYTES;
             let k = u64::from_le_bytes(idx_bytes[base..base + 8].try_into().expect("8b"));
@@ -434,10 +445,14 @@ impl ColdNvmeEngramStore {
 
             if off % (PAGE_ALIGN_BYTES as u64) != 0
                 || len as usize > MAX_PAYLOAD_BYTES
+                || off < free
                 || off.saturating_add(len) > index_offset
+                || last_key.is_some_and(|l| l >= k)
             {
                 return Err("corrupt engram record bounds".into());
             }
+            free = off + len;
+            last_key = Some(k);
             let mut payload = vec![0u8; len as usize];
             if len > 0 {
                 f.seek(SeekFrom::Start(off)).map_err(|_| "payload seek failed".to_string())?;
@@ -488,7 +503,7 @@ mod tests {
         assert_eq!(info.record_count, 3);
         assert_eq!(info.file_bytes % 4096, 0);
 
-        // Positional O(1)/O(log N) disk lookup without full load
+        // A lookup on disk, without loading the table
         assert_eq!(
             ColdNvmeEngramStore::lookup_on_disk(&file_path, 0x1001).unwrap().as_deref(),
             Some(&b"static fact: speed of light = 299792458 m/s"[..])
@@ -514,6 +529,39 @@ mod tests {
         assert!(ColdNvmeEngramStore::lookup_on_disk(&file_path, 0x0042).is_err());
         assert!(ColdNvmeEngramStore::load_from_path(&file_path).is_err());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A made-up index with right hashes: records that share bytes, and a key that stands twice. Loading refuses both,
+    /// so a small file cannot fill the memory (CWE-770).
+    #[test]
+    fn records_that_share_bytes_or_a_key_are_refused() {
+        let dir = std::env::temp_dir().join(format!("nxdb_engram_overlap_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("t.nxengm");
+        let mut st = ColdNvmeEngramStore::new();
+        st.put_checked(1, b"same".to_vec()).unwrap();
+        st.put_checked(2, b"same".to_vec()).unwrap();
+        let at = st.save_to_path(&file).unwrap().index_offset as usize;
+        let good = std::fs::read(&file).unwrap();
+
+        // The second record names the bytes of the first; its hash is still right.
+        let mut raw = good.clone();
+        raw.copy_within(at + 8..at + 16, at + INDEX_ENTRY_BYTES + 8);
+        std::fs::write(&file, &raw).unwrap();
+        assert_eq!(ColdNvmeEngramStore::lookup_on_disk(&file, 2).unwrap().unwrap(), b"same");
+        assert!(ColdNvmeEngramStore::load_from_path(&file).unwrap_err().contains("bounds"));
+
+        // The second record has the key (and the hash) of the first.
+        let mut raw = good.clone();
+        let second = at + INDEX_ENTRY_BYTES;
+        raw.copy_within(at..at + 8, second);
+        raw.copy_within(at + 24..at + 56, second + 24);
+        std::fs::write(&file, &raw).unwrap();
+        assert!(ColdNvmeEngramStore::load_from_path(&file).unwrap_err().contains("bounds"));
+
+        std::fs::write(&file, &good).unwrap();
+        assert_eq!(ColdNvmeEngramStore::load_from_path(&file).unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

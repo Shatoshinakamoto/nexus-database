@@ -1,7 +1,7 @@
 # `nxdb lessons` (NXDB-55)
 
 Experience memory of one store. Runs as the normal user (writes only inside the store folder). Output: JSON on
-stdout; errors: one line on stderr, exit 1 (what the store refuses, for example `store_needs_two_topics`) or 2 (a missing
+stdout; errors: one line on stderr, exit 1 (what the store refuses, for example `store_needs_two_topics`, or `store_part_away` when a part of it is in an archive) or 2 (a missing
 argument or an unknown sub-command; the help follows).
 
 ```

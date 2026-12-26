@@ -132,6 +132,8 @@ serde / serde_json, sha2, ring (tag CSPRNG), libc (`O_NOFOLLOW`); all already pi
 - `outdated_warm` in the report of `verify`: the partition was edited after it was moved to warm. Not an error;
   queries read the newer hot copy and the next `apply` removes the old one.
 - `partition ... is in archive ...`: bring it back with the command in the message, then teach or forget again.
+- `store_part_away` from `nxdb lessons`, or the message above from `nxdb branch snapshot | apply`: the same cause and the same way
+  back. Before 2026-12-26 these commands called such a partition damaged.
 - attach refused: the archive changed, is from another store (tag) or breaks the seal chain; use the original copy.
 
 ## Evidence

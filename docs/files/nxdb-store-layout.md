@@ -68,9 +68,8 @@ The topic counts, stored per word instead of per topic, so open reads them as th
   is the topic number itself, later ones the gap to the previous, so topics are strictly increasing) and varint count
   (at least 1). Varints are LEB128, at most 10 bytes, no overflow.
 * `router/word-index`: magic `NXDBWRD2`, u32 block count, u64 length of `router/words`, then for every block of 64
-  entries (the last may be shorter) its u64 byte offset in `router/words` and its first word (u16 length + bytes; length 0 stands for 65,536,
-  the longest word, which does not fit the field).
-  Offsets start at 0 and strictly increase.
+  entries (the last may be shorter) its u64 byte offset in `router/words` and its first word (u16 length + bytes;
+  length 0 stands for 65,536, the longest word, which does not fit the field). Offsets start at 0 and strictly increase.
 
 Block checks: bounds, UTF-8, sort order across blocks, the first word equal to the index entry, exactly 64
 entries except in the last block, topic numbers below the topic count, counts at least 1, at most 16 Mi words.

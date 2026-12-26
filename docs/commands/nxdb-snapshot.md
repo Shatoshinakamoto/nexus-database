@@ -27,6 +27,10 @@ Runs as the normal user. JSON on stdout; exit 1 runtime error (including a snaps
 | `--client-ip-header` | header name | real client IP from the operator's tunnel | only trust a header your tunnel sets |
 | `--work` / `--n` | new folder / 200 | bench work folder / questions | work folder must not exist |
 
+`pull` and `query` wait when the server says that it is busy (429, or 503 with a time to wait) and ask again, at most 75 seconds
+for one request. Each wait gives one line on stderr, `nxdb: the server is busy; asking again in N s`, so the JSON on stdout
+stays alone. `serve` sends the seconds to wait with every 429 and with 503 `busy` (`Retry-After`).
+
 Environment: `NXDB_SNAPSHOT_TOKEN` (reader token for `pull` / `query` over HTTP; never pass tokens in argv).
 `verify` prints `ok`, and `not_checked` with one sentence for each check it left out. An unknown option, an option
 without its value or a second folder is refused (exit 2). It compares the files the manifest lists and reports extra

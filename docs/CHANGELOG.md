@@ -2,6 +2,72 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — Data of any size is kept, damage is always named, and a body keeps to its own names, keys and approvals
+
+### Fixed
+- **Stores of the library that keep one block of data** (model states, three-value tensors, ONNX and audio parts, documentation
+  versions, consolidated lists, tool cards, vision indexes, `.nxm` export) take data of any size up to their limit. Before,
+  anything over 1 MiB was refused unless its size was an exact power of two, or the file ended at about 3 MB. What their reader
+  would refuse is refused by the writer too, before anything is changed.
+- **A damaged edit journal** (`edits.journal`) is always refused. Before, a changed mark or length in one record was read
+  as the end of the file, so that record and every later edit were left out without a word. An append that a crash
+  interrupted is still recognised and cut ([files/nxdb-store-edits.md](files/nxdb-store-edits.md)).
+- **Fractions are read back exactly.** Before, about 6 of 100 long fractions came back one last bit off. A body that held one was
+  called damaged after a fold, and some recipes of model mixes could not be built again. `nxdb body verify` counts the
+  values that an older nxdb stored so (`values_rounded`); such a body is sound.
+- **`nxdb store teach`** with a text that is one word of exactly 65,536 bytes no longer makes the store unreadable. A store that
+  was, can be read again.
+- **`nxdb snapshot query | pull`** wait when the server is busy and ask again, at most 75 seconds for one request, instead of
+  failing the whole question ([features/snapshot-sharing.md](features/snapshot-sharing.md)).
+- **`nxdb body vault`** and `mcp --vault-key-dir` refuse a key that opens none of the body's fields (`wrong_key`). Before, the key
+  folder of another body was taken without a word, and the body then held values under two keys. `vault_check` names a
+  field that the key does not open.
+- **`nxdb body pack export --labels`** also leaves out names from other machines in a body that an older nxdb wrote, and
+  says how many (`names_left_out`). `nxdb body verify` no longer calls such a body damaged.
+- **`nxdb body fork`:** an approval that was given and not used yet stays with the source; the copy asks again
+  (`approvals_withdrawn`).
+- **`nxdb serve --packs`** checks the screen map of a pack like its skills: a step that cannot be undone refuses the pack.
+- **`nxdb lineage kinship`** says `compatible` only for a pair that a merge takes. It names what needs `--soft-metadata`
+  (`soft_metadata_keys`) and why a merge would refuse the pair (`refused_because`).
+- **A part of a store in an archive**, or on a warm drive that is not connected, is no longer called damaged by `nxdb branch snapshot |
+  apply`, `store teach`, `store research-remember` and `nxdb lessons` (`store_part_away`). They name the command that brings it back.
+- **`nxdb catdb-bridge export`** refuses a file over the 64 MiB that its reader takes, instead of writing one that nobody can
+  open, and its digest covers the excerpts (format `catdb-dbrt-bridge-v2`; `v1` is still read).
+- **`nxdb serve`** refuses a folder that does not exist. Before, it started without a store or made the folder.
+- **Usage errors that a command finds late** show the help of that command instead of all 230 lines.
+- **`nxdb engram put`** refuses a table whose records overlap or whose keys do not rise.
+
+### Added
+- A page for engram tables, which had commands and no page ([features/engram-table.md](features/engram-table.md), plan row
+  NXDB-103). `nxdb snapshot serve` sends the seconds to wait (`Retry-After`) with 429 and 503 `busy`.
+
+### Changed
+- Plan rows NXDB-28 (the key of a saved state), NXDB-46 (audit receipts) and NXDB-48 (self-training) say what is a library
+  function without a command.
+
+### Upgrade notes
+- An older nxdb opens every store, body and replica that this version writes. Only a bridge file needs a reader for `v2`.
+- `nxdb serve` no longer makes its folder: make it first (`mkdir`) for a new pack commons.
+- A store whose journal was damaged in a way that was silent before does not open now. Restore it from a copy; the edits
+  after the damaged record were already missing.
+
+## 2026-12-25 — Work of 23 to 25 December that had no entry
+
+Other parts of these days are in the entry "Records are read from named fields only" of 26 December.
+
+### Added
+- **`nxdb lineage merge --recipe-only` and `lineage materialize` (NXDB-83):** a mix of models can be kept as a recipe of a few
+  KiB and built later from the same sources; the result must equal the recorded one ([features/lineage.md](features/lineage.md)).
+- **`nxdb lineage kinship` (NXDB-84):** tells before a merge whether two models are fine-tunes of one parent.
+- **`scripts/win_cross_check.py` (NXDB-94):** checks from Linux that the crate builds for Windows
+  ([commands/win-cross-check.md](commands/win-cross-check.md)). A shared file of difficult skill steps for every executor (NXDB-71).
+
+### Fixed
+- **Signed packs:** the head must have a creation time above 0 and its one canonical form, steps and actions of a skill must be
+  objects, and unknown fields in an action are refused, as in the Go reader.
+- **Windows:** `nxdb` no longer runs out of stack in a debug build, and replacing a file that another program holds for a moment
+  is tried again.
+
 ## 2026-12-26 — Commands that work as their help says, exit codes that tell the truth, and a body that two programs can write
 
 ### Fixed

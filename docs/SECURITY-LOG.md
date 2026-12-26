@@ -1,5 +1,37 @@
 # Security log
 
+## 2026-12-26 — Damage that was silent is refused, and names, keys and approvals stay with their body
+- **Type:** patch and hardening
+- **CVE / CWE / advisory:** no CVE requested. CWE-354 and CWE-345 (journal records, bridge digest), CWE-359 (names from other
+  machines), CWE-862 (an approval copied with a body), CWE-190 (a length that wraps), CWE-770 (overlapping records),
+  CWE-345 with NIST SC-12 (vault key of another body)
+- **Severity:** not scored; not listed in KEV (own code, no CVE)
+- **Affected:** `crates/nxdb/src/` `store_journal.rs`, `words.rs`, `families.rs`, `knowledge.rs`, `body.rs`, `body_atlas.rs`,
+  `body_fork.rs`, `body_vault.rs`, `body_pack.rs`, `serve_packs.rs`, `serve.rs`, `snapshot.rs`, `snapshot_server.rs`, `catdb_bridge.rs`,
+  `engram_nvme_table.rs`, `lineage.rs`, `Cargo.toml`. In the pre-releases v0.1.0-alpha.1 to alpha.5: the edit journal, the longest word, the
+  fractions, the bridge file, and the blocks over 1 MiB (alpha.5 also has the engram table). Vault, packs, fork,
+  labels and snapshots were never in a release
+- **What changed:**
+  - A journal record whose mark or length was changed is damage, not the end of the file. Only the traces of an interrupted
+    append (the file ends early, or a 512-byte sector was never written) count as one.
+  - A label counts as this machine's own only when the checkpoint or the journal says so. Unknown origin counts as another
+    machine's.
+  - A copy of a body takes no unused approval with it: one yes of the person stands for one action.
+  - The vault key must open one of the body's fields before it is used.
+  - The commons refuses a pack whose screen map holds a step that cannot be undone, as it did for skills.
+  - The longest word has a length of its own in the word index. A wrong path no longer becomes a new, empty server folder.
+  - The digest of a bridge file covers every field with its length. Overlapping records of an engram table are refused, so a
+    small file cannot ask for much memory.
+- **Why it is secure now:** a changed byte of a committed record is either refused or named when it is used (NIST SI-7); a test
+  changes every byte of a journal in three ways. Names, keys and approvals fail closed (NIST AC-3, AC-6, SC-12; OWASP LLM06).
+  Waiting for a busy server and reading its errors have fixed limits (CWE-400, CWE-835).
+- **Accepted risk:** a label check reads English words only. The P2P-AI gateway's commons checks the skills of a pack, not its map;
+  readers leave such steps out. Labels from before the last `body trim` of an older nxdb have no origin any more and are not
+  shared. The digests of bridge files and engram tables have no key: they find damage, not a person who changes both.
+  A pack stored before this version stays in the commons.
+- **Dependencies:** no new package. `serde_json` 1.0.157 is built with its own feature `float_roundtrip`. @AUDIT@
+- **Verification:** @VERIFY@
+
 ## 2026-12-26 — Checks that see a cut log, exit codes that fail closed, and approvals beside a running agent
 - **Type:** patch and hardening
 - **CVE / CWE / advisory:** no CVE requested. CWE-778 and CWE-345 (a cut or deleted log passed its check), CWE-754 (a failed check or job ended with exit 0, impossible decision records were decided), CWE-354 (a damaged copy counted as good), CWE-362 and CWE-667 (the lock of a body), CWE-248 and CWE-191 (crashes), CWE-459 (half files), CWE-200 and CWE-178 (a store's own files on the partition routes)

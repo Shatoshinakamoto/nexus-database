@@ -135,12 +135,17 @@ nexus-bench evidence results/ --model-file merged.gguf | nxdb lineage evidence m
 nxdb lineage show merged | jq .evidence_comparison
 ```
 
+`kinship` answers `{model_a_root, model_b_root, cosine, tensors, min_cosine, compatible, ...}`. `compatible` asks the
+checks of the merge itself, so it is true only for a pair that a merge takes. `soft_metadata_keys` names what a merge takes
+only with `--soft-metadata`, and `refused_because` holds the merge's own message when it is false.
+
 `show` answers `{lineage, output_sha256, results, evidence_comparison, sources_checked}`, `evidence` answers
 `{taken, results, evidence_comparison}`.
 
 ## 5. Dependencies
 
-No new dependency: serde, serde_json, sha2, ring (all pinned in Cargo.toml), libc (statvfs, already pinned). Live CVE
+No new dependency (`serde_json` is built with `float_roundtrip` since 2026-12-26, so that the shares of a recipe are read back
+exactly and the same model comes out): serde, serde_json, sha2, ring (all pinned in Cargo.toml), libc (statvfs, already pinned). Live CVE
 scan not run in this container; run `cargo audit` / `osv-scanner` on Cargo.lock.
 
 ## 6. Limitations and known risks
@@ -155,6 +160,8 @@ scan not run in this container; run `cargo audit` / `osv-scanner` on Cargo.lock.
 * Models merged or grown before 2026-12-26 have no `output_sha256` in their record, so a line that names the output's
   file cannot be placed (`evidence_other_model`). Build the model again, or give lines without a file and
   `--subject output`.
+* Training data, generations and the distilled answers (`selftrain.rs`, `distil.rs`) are library functions. There is no `nxdb`
+  command for them: the engine that trains the adapter calls `prepare`, `commit_generation` and `select_generation`.
 * TIES, widen, moe, Bundle, Bake, Carve not built (studied: `docs/research/nxdb49-build-from-existing.md`).
 * Per-layer metadata arrays refuse a depth grow. A grown model is untrained at its seams: Heal before trusting it.
 * Model hash is recomputed by streaming every partition once at build (reads, no writes).

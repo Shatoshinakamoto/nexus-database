@@ -168,10 +168,12 @@ Binary, little-endian, at most 64 MiB (a fold keeps it far smaller):
 
 Rules applied on every open (fail closed, NIST SI-7):
 
-* **Torn tail:** a last record that is cut short or whose hashes fail, with nothing after it, is an append that a
-  crash interrupted: it was never committed (its partition was never published), so it is ignored, and the next
-  writer cuts it off before appending.
-* **Damage:** a bad record with bytes after it is refused ("damaged"); the store does not open.
+* **Torn tail:** a last record that a crash interrupted was never committed (its partition was never published), so it is
+  ignored, and the next writer cuts it off before appending. It is recognised by what such a write leaves behind: the file
+  ends inside the record, or one of the record's 512-byte sectors was never written and reads as zeros.
+* **Damage:** every other record that does not check is refused ("damaged"); the store does not open. That includes a
+  changed mark (`magic`) or a changed length. Before 2026-12-26 both were read as "the file ends here", so that record and
+  all later edits were left out without a word.
 * **Wrong base:** a journal whose base is not the checkpoint (or router) in force is ignored when every record's
   generation is at or below the base generation (a fold that crashed before removing the journal: all of it is in
   the checkpoint already); otherwise it is refused ("does not extend the edits in force").
