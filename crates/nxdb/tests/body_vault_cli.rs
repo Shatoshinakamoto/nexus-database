@@ -95,5 +95,20 @@ fn read_only_vault_commands_never_mint_a_key() {
         assert!(String::from_utf8_lossy(&o.stderr).contains("no_key"));
     }
     assert!(!k2.exists());
+    // The key of another body: refused for reading and writing. `forget` works, for a body whose own key is lost.
+    let (other, k3) = (d.join("other"), d.join("k3"));
+    let (o, k3s) = (other.to_str().unwrap(), k3.to_str().unwrap());
+    let put = |body: &str, name: &str| {
+        nxdb(&["body", "vault", "put", body, name, "--value-file", v, "--allow", "app:x", "--key-dir", k3s])
+    };
+    assert!(nxdb(&["body", "init", o]).status.success());
+    assert!(put(o, "a.b").status.success());
+    for out in [put(b, "c.d"), nxdb(&["body", "vault", "list", b, "--key-dir", k3s])] {
+        assert_eq!(out.status.code(), Some(1));
+        let e = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(e.contains("wrong_key") && e.contains("forget"), "{e}");
+    }
+    assert!(nxdb(&["body", "vault", "forget", b, "a.b", "--key-dir", k3s]).status.success());
+    assert!(put(b, "c.d").status.success(), "a body without fields takes the key of the folder");
     let _ = std::fs::remove_dir_all(&d);
 }

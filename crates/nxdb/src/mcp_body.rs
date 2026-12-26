@@ -775,8 +775,8 @@ impl BodyTools {
         }
         if let Some(kd) = &o.vault_key_dir {
             // SECURITY: the key file never sits inside the body it protects (`key_in_body`, NIST SC-12, SC-28).
-            // A body that already holds fields never gets a second key from a wrong folder (`no_key` instead).
-            self.vault = Some(Vault::new(&body_vault::load_or_first_key(body, kd, dir)?)?);
+            // A body that already holds fields never gets a second key from a wrong folder (`no_key`, `wrong_key` instead).
+            self.vault = Some(body_vault::load_or_first_key(body, kd, dir)?);
         }
         if let Some(r) = &o.journal_root {
             self.journal = Some(FileSaga::open(body, r)?);

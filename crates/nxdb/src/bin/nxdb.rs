@@ -3031,24 +3031,19 @@ fn body_journal_vault_saga_cmd(args: &[String], sub: &str, d: &Path) -> Result<(
         // NXDB-58.17: the fact vault's person-side commands. A value is read from a file (never from the
         // command line, where other local users can see it: CWE-214) and never printed (CWE-532).
         Some("vault put" | "vault list" | "vault forget") => {
-            use nxdb::body_vault::{has_fields, load_key, load_or_create_key, Policy, Vault, MAX_VALUE};
+            use nxdb::body_vault::{load_key, load_or_first_key, Policy, Vault, MAX_VALUE};
             let kd = flag(args, "--key-dir").ok_or_else(|| usage("body vault needs --key-dir DIR"))?;
             // SECURITY (PC-NXDB-24 finding): only `put` on a body with NO vault fields may create a key;
             // `list` / `forget`, or a put into a body that already has fields, need the existing key, so a
-            // wrong --key-dir cannot silently give one body two keys (NIST SC-12).
-            let key = match load_key(Path::new(kd), d) {
-                Ok(k) => k,
-                Err(e) if e == "no_key" => {
-                    // SECURITY: only a first `put` into a body with no vault fields may mint a key.
-                    let is_put = Some(sub) == Some("vault put");
-                    if !is_put || has_fields(&Body::open(d).map_err(rt)?).map_err(rt)? {
-                        return Err(rt(vault_key_error(e)));
-                    }
-                    load_or_create_key(Path::new(kd), d).map_err(|e| rt(vault_key_error(e)))?
-                }
-                Err(e) => return Err(rt(vault_key_error(e))),
-            };
-            let v = Vault::new(&key).map_err(rt)?;
+            // wrong --key-dir cannot silently give one body two keys (NIST SC-12). The key must also open the fields of
+            // this body, except for `forget`, which opens nothing: it is the way on when the right key is lost.
+            let kd = Path::new(kd);
+            let v = match sub {
+                "vault put" => load_or_first_key(&Body::open(d).map_err(rt)?, kd, d),
+                "vault list" => load_key(kd, d).and_then(|k| Vault::for_body(&k, &Body::open(d)?)),
+                _ => load_key(kd, d).and_then(|k| Vault::new(&k)),
+            }
+            .map_err(|e| rt(vault_key_error(e)))?;
             match Some(sub) {
                 Some("vault list") => print(&v.list(&Body::open(d).map_err(rt)?).map_err(rt)?).map_err(rt),
                 Some("vault forget") => {
@@ -4775,6 +4770,11 @@ const SKILL_IRREVERSIBLE: &str = "irreversible_step: nothing was imported. A ski
 const VAULT_NO_KEY: &str = "no_key: no vault key in the key folder (or credential); pass the folder that holds this \
     body's key";
 
+/// What to do about the vault's `wrong_key`.
+const VAULT_WRONG_KEY: &str = "wrong_key: the vault key in the key folder (or credential) opens none of this body's \
+    fields; pass the folder that holds this body's key. If that key is lost, remove the fields with `nxdb body vault \
+    forget` and store the values again";
+
 /// What to do about a vault key that other accounts can use. Not the text for signing keys: a vault key has no readers
 /// who could revoke it, and a new key does not open the old fields.
 const VAULT_KEY_NOT_PRIVATE: &str =
@@ -4788,6 +4788,7 @@ const VAULT_KEY_NOT_PRIVATE: &str =
 fn vault_key_error(e: String) -> String {
     match e.as_str() {
         "no_key" => VAULT_NO_KEY.into(),
+        "wrong_key" => VAULT_WRONG_KEY.into(),
         "key_not_private" => VAULT_KEY_NOT_PRIVATE.into(),
         _ => e,
     }

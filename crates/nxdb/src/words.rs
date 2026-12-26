@@ -6,7 +6,8 @@
 //          router keeps the same counts per WORD, sorted, in blocks with a small block index, so a store opens by
 //          reading and checking bytes, and a query looks up only its own words:
 //            router/word-index  magic NXDBWRD2, u32 block count, u64 data length, then per block: u64 offset of its
-//                               first entry, u16 length + bytes of its first word (blocks of 64 entries);
+//                               first entry, u16 length (0 = 65,536, the longest word) + bytes of its first word
+//                               (blocks of 64 entries);
 //            router/words       entries sorted by word bytes: varint word length, word bytes, varint posting count,
 //                               then per posting varint leaf delta (first: the leaf), varint count (>= 1).
 //          Counts and therefore every routing score are the same integers as in v1, so routing is unchanged
@@ -468,7 +469,10 @@ impl WordTable {
         v.extend_from_slice(&(self.data_len() as u64).to_le_bytes());
         for (off, w) in &self.blocks {
             v.extend_from_slice(&(*off as u64).to_le_bytes());
-            v.extend_from_slice(&(w.len() as u16).to_le_bytes());
+            // SECURITY (CWE-190): the longest word (65,536 bytes) does not fit the 16-bit field and is stored as 0, which no
+            // word has; the reader knows it (`parse_index`).
+            debug_assert!((1..=MAX_WORD_BYTES).contains(&w.len()), "`push` checks every word");
+            v.extend_from_slice(&((w.len() % MAX_WORD_BYTES) as u16).to_le_bytes());
             v.extend_from_slice(w);
         }
         v
@@ -763,7 +767,12 @@ fn parse_index(index: &[u8], data_len: u64) -> Result<Blocks, String> {
             return bad("index truncated");
         };
         let off = u64::from_le_bytes(h[..8].try_into().expect("8 bytes"));
-        let wl = u16::from_le_bytes(h[8..10].try_into().expect("2 bytes")) as usize;
+        // A word is never empty, so 0 is the length that does not fit the field. Stores that were unreadable because of such
+        // a word can be read again.
+        let wl = match u16::from_le_bytes(h[8..10].try_into().expect("2 bytes")) {
+            0 => MAX_WORD_BYTES,
+            n => n as usize,
+        };
         p += 10;
         let Some(w) = index.get(p..p + wl) else {
             return bad("index truncated");
@@ -818,7 +827,10 @@ impl WordTableBuilder {
             return Ok(());
         }
         let t = &mut self.t;
-        if self.last.is_some_and(|(a, n)| t.data[a..a + n] >= *w) || w.is_empty() || w.len() > MAX_WORD_BYTES {
+        if w.len() > MAX_WORD_BYTES {
+            return Err("a word of the text is longer than 64 KiB".into());
+        }
+        if self.last.is_some_and(|(a, n)| t.data[a..a + n] >= *w) || w.is_empty() {
             return Err("word table input is not sorted or has a bad word".into());
         }
         let mut prev: Option<u32> = None;
@@ -900,6 +912,32 @@ mod tests {
         let mut n = 0;
         t2.for_each(|_, _| n += 1);
         assert_eq!(n, 200);
+    }
+
+    /// The longest word fits the 16-bit length of the block index only as 0 (CWE-190). Before 2026-12-26 such a table was
+    /// written like this too, and no reader took it.
+    #[test]
+    fn the_longest_word_can_open_a_block() {
+        let long = "a".repeat(MAX_WORD_BYTES);
+        let mut b = WordTableBuilder::new(1);
+        b.push(long.as_bytes(), &[(0, 7)]).unwrap();
+        b.push(b"b", &[(0, 1)]).unwrap();
+        let t = b.finish();
+        let index = t.index_bytes();
+        let back = WordTable::load(&index, t.data_bytes().to_vec(), 1).unwrap();
+        assert_eq!(back.get(&long), Some(vec![(0, 7)]));
+        assert_eq!(back.get("b"), Some(vec![(0, 1)]));
+        // An index that says 0 for a shorter first word does not match its entries.
+        let mut b = WordTableBuilder::new(1);
+        b.push(b"ab", &[(0, 1)]).unwrap();
+        let t = b.finish();
+        let mut index = t.index_bytes();
+        let at = index.len() - 4;
+        index[at] = 0;
+        assert!(WordTable::load(&index, t.data_bytes().to_vec(), 1).is_err());
+        let mut b = WordTableBuilder::new(1);
+        let e = b.push("a".repeat(MAX_WORD_BYTES + 1).as_bytes(), &[(0, 1)]);
+        assert!(e.unwrap_err().contains("longer than 64 KiB"));
     }
 
     #[test]
