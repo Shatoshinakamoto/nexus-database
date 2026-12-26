@@ -1,0 +1,13 @@
+# .gitattributes: how git writes the files of this repository to disk.
+# Page: docs/configuration/gitattributes.md
+
+# Text has line feeds on every system. Git for Windows otherwise writes carriage returns too, and tests that compile a
+# source file, a sheet or an expected answer into the program then compare other bytes than those in the repository.
+# SECURITY: the digest of a source file is the same on every computer (NIST SP 800-53 SI-7, SLSA).
+* text=auto eol=lf
+
+# Never changed: files whose bytes are checked or decoded.
+*.parquet binary
+*.nxdbp binary
+*.png binary
+*.ico binary

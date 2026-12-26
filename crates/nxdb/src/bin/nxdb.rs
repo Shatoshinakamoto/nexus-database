@@ -2998,8 +2998,8 @@ fn body_skill_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8, Strin
             let names: Vec<String> = texts.map(|l| format!("{:?}", l.action.target)).collect();
             if !names.is_empty() {
                 eprintln!(
-                    "warning: the skill does not type into {}, although text was typed there on the way: see left_out. Fill it in \
-                     before the skill goes on, or make two skills, one up to that screen and one from it",
+                    "warning: the skill does not type into {}, although text was typed there, on the way or at its end: see left_out. \
+                     Fill it in yourself at that point, or make two skills, one up to that screen and one from it",
                     names.join(", ")
                 );
             }
@@ -3673,8 +3673,8 @@ fn body_witness_pack_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8
                     };
                     if !stay.is_empty() {
                         eprintln!(
-                            "nxdb: {} skill(s) stay here, because they touch a screen of an app that this pack is not for: {}. \
-                             Name that app with --app too, if you want to share both",
+                            "nxdb: {} skill(s) stay here: {}. Each has a step that sends, pays or deletes, or touches a screen of an \
+                             app that this pack is not for (name that app with --app too, if you want to share both)",
                             stay.len(),
                             stay.join(", ")
                         );

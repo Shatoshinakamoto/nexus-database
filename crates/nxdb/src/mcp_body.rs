@@ -1156,6 +1156,9 @@ impl BodyTools {
                 if !c.left_out.is_empty() {
                     out["left_out"] = json!(c.left_out);
                 }
+                if c.left_out_more > 0 {
+                    out["left_out_more"] = json!(c.left_out_more);
+                }
                 Ok(out)
             }
             "skill_begin" | "skill_resume" => {
