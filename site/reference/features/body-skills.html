@@ -85,7 +85,9 @@ pack brought first keeps the place it has in the pack. <code>skip</code> leaves 
 <p><strong>Typing that opens another screen for a moment</strong> (2026-12-26): a list of suggestions opens under the field, one is picked, and the first
 screen is back. The route does not hold this text either, so <code>skill_compile</code> asks as above. No skill can hold it: it is listed in
 <code>left_out</code> with <code>to</code>, the screen that it opened, also with <code>include</code>, and the command warns on stderr. Make two skills then, one up to the
-list and one from it, or fill the field in before the skill goes on. Only a list that one step leads out of is recognised.</p>
+list and one from it, or fill the field in before the skill goes on. When the way back has more than one step (pick, then confirm),
+<code>skill_compile</code> does not stop, because a search that opened its results looks the same; the text is listed in <code>left_out</code> and the
+command warns in the same way. Text that no own step led back from is another way and is not named.</p>
 </li>
 <li>
 <p><strong>Suggest</strong> (<code>skill_suggest</code>): proven multi-step routes between labelled screens of an app; nothing is stored.
@@ -104,7 +106,9 @@ counted as a failure. <strong>Abort</strong> (<code>skill_abort</code>) ends a r
 <li>
 <p><strong>Two programs, one body</strong> (2026-12-26): two MCP servers can open the same body in turn. A run belongs to whoever moved it last:
 before every step the program compares its own copy with the position in the journal. When another program was handed a step of the run
-since, also the same one again, the answer is <code>run_moved</code> and no step is handed out; when it ended there, <code>unknown_run</code>.</p>
+since, also the same one again, the answer is <code>run_moved</code> and no step is handed out; when it ended there, <code>unknown_run</code>. The body does
+not know whether the other program still works: a program that takes the run over with <code>skill_resume</code> gets the step that the run waits
+at once more, except one that sends, pays or deletes. Take a run over only when the other program has stopped.</p>
 </li>
 <li>
 <p><strong>Resume</strong> (<code>skill_resume</code>, NXDB-70, 2026-12-26): a run that was cut (the program was restarted, or the person took
@@ -424,8 +428,8 @@ screens; packs that carry atlas and skills together come with NXDB-58.14.</li>
 <h2 id="8-test-evidence">8. Test evidence</h2>
 <ul>
 <li>2026-12-26: <code>typing_that_does_not_change_the_screen_is_never_left_out_without_a_word</code>,
-<code>typing_that_opens_another_screen_for_a_moment_is_named_too</code> and <code>nxdb70_the_person_ends_a_step_that_the_screen_does_not_show</code>
-(<code>tests/body_skills.rs</code>, 18 / 18), and <code>two_servers_never_both_hand_out_the_steps_of_one_run</code> (<code>tests/mcp_body.rs</code>, 6 / 6).</li>
+<code>typing_that_opens_another_screen_for_a_moment_is_named_too</code>, <code>typing_that_comes_back_after_more_steps_is_named</code> and
+<code>nxdb70_the_person_ends_a_step_that_the_screen_does_not_show</code> (<code>tests/body_skills.rs</code>, 19 / 19), and <code>two_servers_never_both_hand_out_the_steps_of_one_run</code> (<code>tests/mcp_body.rs</code>, 6 / 6).</li>
 <li>2026-12-26 NXDB-70: <code>tests/body_skills.rs</code> 15 / 15, five of them about cut runs (goes on at the right step after a
 restart, typed text in no body file, no second time for a step that cannot be undone, a changed or forgotten skill, the
 limit of kept positions); <code>tests/mcp_body.rs</code> 4 / 4 (38 tools); <code>tests/fuzz_network_records.rs</code> cuts and resumes runs

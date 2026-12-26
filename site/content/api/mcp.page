@@ -90,7 +90,7 @@ memory, lessons and files, `--allow-store-write` for your stores.
 | `--pack-inbox DIR` | an existing folder | off | Switches on the method `nxdb/pack_import`. Needs `--body` and `--allow-write`. With `NEXUS_REQUIRE_PQ=1` in its environment the server refuses packs that carry only the older kind of signature |
 
 If a folder is missing or a value is not allowed, the server does not start and says why on the error channel. It
-names the wrong `--store`, `--lessons`, `--code-root`, `--journal-root` or `--doctwin-root`:
+names option and folder:
 
 ```text title="error for a folder that is no store"
 nxdb: --store notes=missing: no nxdb store there: the folder is missing or holds no router.nxdbp

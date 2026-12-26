@@ -280,7 +280,8 @@ your own program must report each one.
 - After a restart no run goes on until the agent asks for it.
 - `skill compile` asks only about typed text. Any other step that left the screen as it was, such as a ticked box, is not in
   the skill. `left_out` names it, without a warning.
-- A text that opened another screen is noticed only if a single step led straight back.
+- If a typed text opened another screen and the way back took more than one step, `skill compile` does not stop. It names the
+  text in `left_out`, with a warning.
 - An older `nxdb`, one without `--typing`, left typed text out without a word. Look at the skills it made with
   `nxdb body skill export`. If a text is missing, make a new skill.
 - After an app update, screens can look new. Then the old skill does not start (`wrong_start`) and has to be learned

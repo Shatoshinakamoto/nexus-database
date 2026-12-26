@@ -83,7 +83,9 @@ split the network for no measured gain.</p>
 <li><strong>States:</strong> the ones this body has seen itself (<code>seen &gt; 0</code>), in id order.</li>
 <li><strong>Edges:</strong> the ones between those states whose counts are its own, in (from, action, to) order. Peer edges are left
 out.</li>
-<li><strong>Skills:</strong> the ones compiled here, never peer skills.</li>
+<li><strong>Skills:</strong> the ones compiled here, never peer skills. A skill that touches a screen of an app that is not exported stays here: the pack
+would name that screen, and no import could use the skill without it. The command names these skills (<code>skills_left_out</code>, and a line
+on stderr); name the other app with <code>--app</code> too, to share both.</li>
 <li><strong>Steps between two apps</strong> are in a pack only when both apps are exported: a pack holds both ends of every step, or no import takes
 it. An app that is named twice counts once.</li>
 <li><strong>Labels:</strong> only with <code>--labels</code>, and only those given on this machine. The command says how many it left out
