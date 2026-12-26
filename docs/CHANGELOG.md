@@ -2,6 +2,21 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-26 — NXDB-24 measured: a learned index needs 100,000 evenly spread keys, which nothing here has
+
+### Added
+- `crates/nxdb/tests/nxdb24_learned_index.rs` (ignored, a measurement) and
+  `docs/research/nxdb24-learned-index.md`: `tiers::LearnedCdfIndex` against `binary_search` at equal recall, 1,000
+  to 1,000,000 keys, uniform and clustered. It pays only from about 100,000 keys and only when the keys are spread
+  evenly (+22 % at 100k, +20 % at 1M); it is 43 to 60 % slower at 1,000 keys and loses at every size on clustered
+  keys, where one straight line fits badly (window 121,343 of 970,632).
+
+### Changed
+- `docs/roadmap/NXDB-ARCHITECTURE-PLAN.md` row NXDB-24 from "library, nothing calls it yet" to "library, measured,
+  no gain here", with the two conditions that would have to hold and the lookups that do not meet them (router
+  postings are bounded by the leaf count, keyed-block first keys are prefixed names, partition files are found by
+  name). The row also said the index computes a piecewise-linear fit; it fits one line, and the row now says so.
+
 ## 2026-12-26 — Replay votes keep their signature, so a replica can mirror them (NXDB-105)
 
 ### Added
