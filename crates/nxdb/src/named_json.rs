@@ -29,7 +29,7 @@ use serde::forward_to_deserialize_any;
 ///
 /// # Security
 /// See the file header.
-pub(crate) fn read<T: DeserializeOwned>(b: &[u8]) -> serde_json::Result<T> {
+pub fn read<T: DeserializeOwned>(b: &[u8]) -> serde_json::Result<T> {
     let mut d = serde_json::Deserializer::from_slice(b);
     let t = T::deserialize(Named(&mut d))?;
     d.end()?;
