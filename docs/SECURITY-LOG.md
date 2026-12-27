@@ -1,5 +1,18 @@
 # Security log
 
+## 2026-12-26 — Shared model blobs: one writer, safe removal, checked reuse (NXDB-62)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-367, CWE-662 (no locking), CWE-345, CWE-400
+- **Severity:** no CVSS. No program called the library before this change, so no user data was at risk.
+- **Affected:** `crates/nxdb/src/sharing.rs`
+- **What changed:** an OS advisory lock and a re-read of the index around every change; the index is synced and saved
+  before blobs are deleted; an id is not replaced in place; a blob is re-hashed before it is shared; files are
+  streamed; the index has a size limit.
+- **Why it is secure now:** concurrent writers cannot lose each other's references, a crash cannot leave a model
+  pointing at a deleted blob, and a damaged blob is refused instead of being relied on (NIST SI-7).
+- **Verification:** `sharing::tests` (a second handle keeps the first one's models; a damaged blob is neither shared
+  nor exported), `tests/share_cli.rs`, clippy with `-D warnings`.
+
 ## 2026-12-26 — A mirrored vote is checked by the replica, not trusted from the primary (NXDB-105)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-345 (insufficient verification of data authenticity), CWE-347 (improper

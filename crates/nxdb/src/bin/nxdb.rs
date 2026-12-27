@@ -91,6 +91,10 @@ const USAGE: &str = "usage:
   nxdb convert detect <file-or-folder>
   nxdb convert import <model-file> <new.nxdbp> | export <part.nxdbp> <new-model-file> [--wear-ledger FILE]
   nxdb convert tensor <part.nxdbp> <tensor-name>   (raw bytes on stdout)
+  nxdb share add <store> <model-id> <model.gguf|model.safetensors>   (each tensor the store already holds is kept once)
+  nxdb share list <store>
+  nxdb share export <store> <model-id> <new-model-file>
+  nxdb share remove <store> <model-id>
   nxdb lineage merge <new-dir> --source DIR --weight W (2..8 times) [--soft-metadata] [--recipe-only]
                [--max-parameters N] [--max-storage-bytes N] [--min-free-bytes N (default 10 GiB)]
   nxdb lineage materialize <recipe-dir> <new-dir> --source DIR ...
@@ -1120,6 +1124,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
         Some("gguf") => cmd_gguf(args),
         Some("convert") => cmd_convert(args),
         Some("lineage") => cmd_lineage(args),
+        Some("share") => cmd_share(args),
         Some("model") => cmd_model(args),
         Some("nxm") => cmd_nxm(args),
         Some("decide-eval") => cmd_decide_eval(args),
@@ -1959,6 +1964,42 @@ fn cmd_convert(args: &[String]) -> Result<(), (u8, String)> {
             }
         }
         _ => Err(usage("convert needs detect, import, export or tensor")),
+    }
+}
+
+/// Runs `nxdb share` (NXDB-62): keep several model files in one store, each identical tensor once.
+#[inline(never)]
+fn cmd_share(args: &[String]) -> Result<(), (u8, String)> {
+    // SECURITY: paths are operator input; model files are untrusted and read by the bounded GGUF / safetensors
+    // parsers, model ids are allow-listed (CWE-20, CWE-117), and no existing file is overwritten.
+    let word = |i: usize, what: &str| args.get(i).map(String::as_str).ok_or_else(|| usage(what));
+    let sub = word(1, "share needs add, list, export or remove")?;
+    let root = Path::new(word(2, "share needs a store folder")?);
+    // Only `add` may create a store: a mistyped folder must not look like an empty one.
+    if sub != "add" && !root.join("index.json").is_file() {
+        return Err(rt("no shared store in that folder".into()));
+    }
+    let id = || -> Result<&str, (u8, String)> {
+        let id = word(3, "share needs a model id")?;
+        let ok = (1..=128).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric() || b"._:-".contains(&c));
+        ok.then_some(id).ok_or_else(|| usage("a model id is 1 to 128 of A-Z a-z 0-9 . _ : -"))
+    };
+    let mut store = nxdb::sharing::SharedStore::open(root).map_err(rt)?;
+    match sub {
+        "add" => {
+            let model = id()?;
+            let file = Path::new(word(4, "share add needs a model file")?);
+            print(&store.add_file(model, file).map_err(rt)?).map_err(rt)
+        }
+        "list" => print(&store.summary()).map_err(rt),
+        "export" => {
+            let model = id()?;
+            let dest = Path::new(word(4, "share export needs a new file path")?);
+            let bytes = store.export_file(model, dest).map_err(rt)?;
+            print(&serde_json::json!({ "model_id": model, "bytes": bytes, "verified": true })).map_err(rt)
+        }
+        "remove" => print(&store.remove_model(id()?).map_err(rt)?).map_err(rt),
+        _ => Err(usage("share needs add, list, export or remove")),
     }
 }
 
