@@ -224,6 +224,8 @@ pub mod tiers;
 pub mod sweep_slices;
 /// NXDB-43: tool cards as `tool` segments, per-request tool routing with a recall mode, tool-result cache.
 pub mod tools;
+/// Pure NEXUS-UMFS-v1 detached model sidecar validator & RS(k,m) shard overhead planner.
+pub mod umfs_sidecar;
 pub mod wear;
 #[cfg(windows)]
 mod winacl;
