@@ -526,7 +526,7 @@ mod platform {
                                 }
                                 filled += n;
                                 // Partial sector read indicates EOF under O_DIRECT; stop cleanly.
-                                if filled % cfg.sector_bytes != 0 {
+                                if !filled.is_multiple_of(cfg.sector_bytes) {
                                     break;
                                 }
                             }
