@@ -446,6 +446,62 @@ pub fn evaluate_rans_cost_gate(
     })
 }
 
+/// Planning report for opt-in unbuffered direct I/O (`FILE_FLAG_NO_BUFFERING` / `O_DIRECT`)
+/// and sequential startup preloading (FerrousLLM `FLM-04`, `Apache-2.0` design reference).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DirectIoPlan {
+    pub os_page_cache_bypass: bool,
+    pub recommended_queue_depth: u8,
+    pub sector_align_bytes: u32,
+    pub preload_recommended: bool,
+    pub fit_ratio: f64,
+    pub min_free_os_ram_bytes: u64,
+    pub reason: &'static str,
+}
+
+/// Evaluate whether a cold multi-GB store or model should bypass the OS page cache (`QD=4..8`),
+/// and whether `>=70%` fits inside `ram_plus_vram_budget_bytes` to justify sequential preloading.
+pub fn plan_direct_io_bypass(
+    store_bytes: u64,
+    avail_os_ram_bytes: u64,
+    ram_plus_vram_budget_bytes: u64,
+    sector_align_bytes: u32,
+) -> Result<DirectIoPlan, &'static str> {
+    if store_bytes == 0 {
+        return Err("store_bytes must be > 0");
+    }
+    if sector_align_bytes == 0 || !sector_align_bytes.is_power_of_two() || sector_align_bytes < 512 {
+        return Err("sector_align_bytes must be a power of two >= 512");
+    }
+    let fit_ratio = (ram_plus_vram_budget_bytes as f64) / (store_bytes as f64);
+    let bypass = store_bytes > avail_os_ram_bytes.saturating_div(2);
+    let qd = if !bypass {
+        1
+    } else if store_bytes >= 16_000_000_000 {
+        8
+    } else {
+        4
+    };
+    let preload = fit_ratio >= 0.70;
+    let reserve_floor = avail_os_ram_bytes.min(1_073_741_824); // preserve >=1 GiB OS headroom when available
+    let reason = if bypass && preload {
+        "store exceeds 50% of free OS RAM; bypass OS page cache (QD=4..8) and sequentially preload >=70% hot slice"
+    } else if bypass {
+        "store exceeds 50% of free OS RAM; bypass OS page cache (QD=4..8) and skip preload to avoid RAM thrash"
+    } else {
+        "store fits comfortably inside free OS RAM; buffered I/O with optional preload is sufficient"
+    };
+    Ok(DirectIoPlan {
+        os_page_cache_bypass: bypass,
+        recommended_queue_depth: qd,
+        sector_align_bytes,
+        preload_recommended: preload,
+        fit_ratio,
+        min_free_os_ram_bytes: reserve_floor,
+        reason,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -705,5 +761,28 @@ mod tests {
 
         assert!(evaluate_rans_cost_gate(100.0, 450.0, 1.0).is_err());
         assert!(evaluate_rans_cost_gate(f64::NAN, 450.0, 0.5).is_err());
+    }
+
+    #[test]
+    fn direct_io_bypass_and_preload_thresholds_match_flm04() {
+        let large_tight = plan_direct_io_bypass(25_000_000_000, 10_000_000_000, 8_000_000_000, 4096).unwrap();
+        assert!(large_tight.os_page_cache_bypass);
+        assert_eq!(large_tight.recommended_queue_depth, 8);
+        assert!(!large_tight.preload_recommended);
+        assert_eq!(large_tight.min_free_os_ram_bytes, 1_073_741_824);
+
+        let preload_ok = plan_direct_io_bypass(12_000_000_000, 16_000_000_000, 10_000_000_000, 4096).unwrap();
+        assert!(preload_ok.os_page_cache_bypass);
+        assert_eq!(preload_ok.recommended_queue_depth, 4);
+        assert!(preload_ok.preload_recommended);
+
+        let small = plan_direct_io_bypass(1_000_000_000, 16_000_000_000, 16_000_000_000, 4096).unwrap();
+        assert!(!small.os_page_cache_bypass);
+        assert_eq!(small.recommended_queue_depth, 1);
+        assert!(small.preload_recommended);
+
+        assert!(plan_direct_io_bypass(0, 1_000, 1_000, 4096).is_err());
+        assert!(plan_direct_io_bypass(1_000, 1_000, 1_000, 3000).is_err());
+        assert!(plan_direct_io_bypass(1_000, 1_000, 1_000, 256).is_err());
     }
 }
