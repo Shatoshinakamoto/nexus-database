@@ -334,6 +334,118 @@ pub fn advise_tier_placement(req: &TierAdviceRequest) -> Result<TierPlacementAdv
     })
 }
 
+/// Bottleneck reported by the 4-tier additive roofline (Whitepaper v7.0 §2.19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdditiveBottleneck {
+    Compute,
+    MemoryHierarchy,
+}
+
+/// Per-token work across VRAM, RAM, NVMe, and PCIe transfer tiers (Whitepaper v7.0 §2.19).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdditiveRooflineInput {
+    pub flops_active_gflops: f64,
+    pub peak_gflops: f64,
+    pub bytes_hot_gb: f64,
+    pub bw_vram_gbs: f64,
+    pub bytes_warm_gb: f64,
+    pub bw_ram_gbs: f64,
+    pub bytes_cold_gb: f64,
+    pub bw_nvme_gbs: f64,
+    pub bytes_xfer_gb: f64,
+    pub bw_pcie_gbs: f64,
+}
+
+/// Output of the 4-tier additive roofline model.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AdditiveRooflineReport {
+    pub compute_time_sec: f64,
+    pub memory_time_sec: f64,
+    pub token_time_sec: f64,
+    pub tok_per_sec_ceil: f64,
+    pub bottleneck: AdditiveBottleneck,
+}
+
+/// Evaluate `T_tok = max(FLOPs / P_peak, B_hot/BW_VRAM + B_warm/BW_RAM + B_cold/BW_NVMe + B_xfer/BW_PCIe)`.
+pub fn evaluate_additive_roofline(input: &AdditiveRooflineInput) -> Result<AdditiveRooflineReport, &'static str> {
+    if !input.flops_active_gflops.is_finite() || input.flops_active_gflops < 0.0 {
+        return Err("flops_active_gflops must be finite and >= 0");
+    }
+    if !input.peak_gflops.is_finite() || input.peak_gflops <= 0.0 {
+        return Err("peak_gflops must be finite and > 0");
+    }
+    let tiers = [
+        (input.bytes_hot_gb, input.bw_vram_gbs),
+        (input.bytes_warm_gb, input.bw_ram_gbs),
+        (input.bytes_cold_gb, input.bw_nvme_gbs),
+        (input.bytes_xfer_gb, input.bw_pcie_gbs),
+    ];
+    let mut mem_sec = 0.0;
+    for (bytes_gb, bw_gbs) in tiers {
+        if !bytes_gb.is_finite() || bytes_gb < 0.0 {
+            return Err("tier bytes must be finite and >= 0");
+        }
+        if !bw_gbs.is_finite() || bw_gbs < 0.0 || (bytes_gb > 0.0 && bw_gbs <= 0.0) {
+            return Err("active tier bandwidth must be finite and > 0");
+        }
+        if bytes_gb > 0.0 {
+            mem_sec += bytes_gb / bw_gbs;
+        }
+    }
+    let compute_sec = input.flops_active_gflops / input.peak_gflops;
+    let token_sec = compute_sec.max(mem_sec);
+    if !compute_sec.is_finite() || !mem_sec.is_finite() || !token_sec.is_finite() || token_sec <= 0.0 {
+        return Err("computed token latency must be finite and > 0");
+    }
+    let bottleneck = if compute_sec >= mem_sec {
+        AdditiveBottleneck::Compute
+    } else {
+        AdditiveBottleneck::MemoryHierarchy
+    };
+    Ok(AdditiveRooflineReport {
+        compute_time_sec: compute_sec,
+        memory_time_sec: mem_sec,
+        token_time_sec: token_sec,
+        tok_per_sec_ceil: 1.0 / token_sec,
+        bottleneck,
+    })
+}
+
+/// Output of the lossless entropy-coding cost gate (Whitepaper v7.0 §2.20).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RansCostGateReport {
+    pub breakeven_bandwidth_mbs: f64,
+    pub storage_bandwidth_mbs: f64,
+    pub rans_wins: bool,
+}
+
+/// Evaluate `storage_bandwidth_mbs < decompress_mbs * (1 - ratio)`.
+pub fn evaluate_rans_cost_gate(
+    storage_bandwidth_mbs: f64,
+    decompress_mbs: f64,
+    ratio: f64,
+) -> Result<RansCostGateReport, &'static str> {
+    if !storage_bandwidth_mbs.is_finite() || storage_bandwidth_mbs <= 0.0 {
+        return Err("storage_bandwidth_mbs must be finite and > 0");
+    }
+    if !decompress_mbs.is_finite() || decompress_mbs <= 0.0 {
+        return Err("decompress_mbs must be finite and > 0");
+    }
+    if !ratio.is_finite() || ratio <= 0.0 || ratio >= 1.0 {
+        return Err("ratio must be finite and in (0, 1)");
+    }
+    let breakeven = decompress_mbs * (1.0 - ratio);
+    if !breakeven.is_finite() {
+        return Err("computed breakeven overflowed finite bounds");
+    }
+    Ok(RansCostGateReport {
+        breakeven_bandwidth_mbs: breakeven,
+        storage_bandwidth_mbs,
+        rans_wins: storage_bandwidth_mbs < breakeven,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,5 +661,49 @@ mod tests {
         .unwrap();
         assert_eq!(stall_tight.recommended_residency, PartitionResidency::ColdNvmeStream);
         assert_eq!(stall_tight.status, PlacementStatus::ImpedanceMismatchedStallRisk);
+    }
+
+    #[test]
+    fn additive_roofline_and_rans_cost_gate_match_whitepaper_v7() {
+        let rf = evaluate_additive_roofline(&AdditiveRooflineInput {
+            flops_active_gflops: 40.0,
+            peak_gflops: 50_000.0,
+            bytes_hot_gb: 1.8,
+            bw_vram_gbs: 360.0,
+            bytes_warm_gb: 0.4,
+            bw_ram_gbs: 40.0,
+            bytes_cold_gb: 0.0,
+            bw_nvme_gbs: 0.0,
+            bytes_xfer_gb: 0.0,
+            bw_pcie_gbs: 0.0,
+        })
+        .unwrap();
+        assert_eq!(rf.bottleneck, AdditiveBottleneck::MemoryHierarchy);
+        assert!((rf.token_time_sec - 0.015).abs() < 1e-9);
+        assert!((rf.tok_per_sec_ceil - (1.0 / 0.015)).abs() < 1e-6);
+
+        assert!(evaluate_additive_roofline(&AdditiveRooflineInput {
+            flops_active_gflops: 1.0,
+            peak_gflops: 100.0,
+            bytes_hot_gb: 0.0,
+            bw_vram_gbs: 0.0,
+            bytes_warm_gb: 0.0,
+            bw_ram_gbs: 0.0,
+            bytes_cold_gb: 1.0,
+            bw_nvme_gbs: 0.0,
+            bytes_xfer_gb: 0.0,
+            bw_pcie_gbs: 0.0,
+        })
+        .is_err());
+
+        let nvme = evaluate_rans_cost_gate(1_800.0, 450.0, 0.663).unwrap();
+        assert!(!nvme.rans_wins);
+        assert!(nvme.breakeven_bandwidth_mbs > 150.0 && nvme.breakeven_bandwidth_mbs < 155.0);
+
+        let slow_disk = evaluate_rans_cost_gate(100.0, 450.0, 0.663).unwrap();
+        assert!(slow_disk.rans_wins);
+
+        assert!(evaluate_rans_cost_gate(100.0, 450.0, 1.0).is_err());
+        assert!(evaluate_rans_cost_gate(f64::NAN, 450.0, 0.5).is_err());
     }
 }
