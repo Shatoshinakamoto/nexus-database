@@ -97,6 +97,66 @@ pub fn plan_rs_storage(
     })
 }
 
+/// Independent permanent-loss `MTTDL` estimate for `RS(k, m)` stripes (Whitepaper v5 §2.15).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct RsMttdlEstimate {
+    pub stripe_mttdl_days: f64,
+    pub stripe_mttdl_years: f64,
+    pub model_mttdl_days: f64,
+    pub model_mttdl_years: f64,
+}
+
+fn ln_binom(n: u32, k: u32) -> f64 {
+    if k == 0 || k == n {
+        return 0.0;
+    }
+    let k = k.min(n - k);
+    let mut acc = 0.0_f64;
+    for i in 0..k {
+        acc += f64::from(n - i).ln() - f64::from(i + 1).ln();
+    }
+    acc
+}
+
+/// Estimates single-stripe and whole-model `MTTDL` under independent permanent losses:
+/// `MTTDL_stripe = MTTF^(m + 1) / (n * C(n - 1, m) * MTTR^m)`, `MTTDL_model = MTTDL_stripe / N_stripes`.
+pub fn estimate_rs_mttdl(
+    data_shards: u32,
+    parity_shards: u32,
+    mttf_days: f64,
+    mttr_days: f64,
+    stripe_count: u64,
+) -> Result<RsMttdlEstimate, &'static str> {
+    if data_shards == 0 || data_shards > 64 || parity_shards > 64 || stripe_count == 0 {
+        return Err("data_shards in 1..=64, parity_shards in 0..=64, stripe_count >= 1");
+    }
+    if !mttf_days.is_finite() || mttf_days <= 0.0 || !mttr_days.is_finite() || mttr_days <= 0.0 {
+        return Err("mttf_days and mttr_days must be finite > 0");
+    }
+    let n = data_shards + parity_shards;
+    let m = f64::from(parity_shards);
+    let ln_stripe_days =
+        (m + 1.0) * mttf_days.ln() - m * mttr_days.ln() - f64::from(n).ln() - ln_binom(n - 1, parity_shards);
+    let ln_model_days = ln_stripe_days - (stripe_count as f64).ln();
+    let stripe_mttdl_days = ln_stripe_days.exp();
+    let model_mttdl_days = ln_model_days.exp();
+    let stripe_mttdl_years = stripe_mttdl_days / 365.25;
+    let model_mttdl_years = model_mttdl_days / 365.25;
+    if !stripe_mttdl_days.is_finite()
+        || !model_mttdl_days.is_finite()
+        || !stripe_mttdl_years.is_finite()
+        || !model_mttdl_years.is_finite()
+    {
+        return Err("mttdl overflow");
+    }
+    Ok(RsMttdlEstimate {
+        stripe_mttdl_days,
+        stripe_mttdl_years,
+        model_mttdl_days,
+        model_mttdl_years,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,5 +205,27 @@ mod tests {
         assert!((plan.repl3_network_gb - 3564.0).abs() < 1e-6);
         assert!((plan.gb_per_peer - 1.782).abs() < 1e-6);
         assert!(plan_rs_storage(10.0, 0, 4, 10).is_err());
+    }
+
+    #[test]
+    fn estimates_rs8_4_mttdl_matching_whitepaper_v5() {
+        // 20d MTTF, 1d MTTR, 1000 stripes -> ~808 d stripe, ~0.81 d model (fail).
+        let fail = estimate_rs_mttdl(8, 4, 20.0, 1.0, 1_000).unwrap();
+        assert!((fail.stripe_mttdl_days - 808.08).abs() < 0.2);
+        assert!((fail.model_mttdl_days - 0.808).abs() < 0.01);
+
+        // 180d MTTF, 1d MTTR, 1000 stripes -> ~130,640 yr stripe, ~130.6 yr model (pass).
+        let pass = estimate_rs_mttdl(8, 4, 180.0, 1.0, 1_000).unwrap();
+        assert!((pass.stripe_mttdl_years - 130_640.3).abs() < 5.0);
+        assert!((pass.model_mttdl_years - 130.64).abs() < 0.1);
+
+        // m == 0 reduces to MTTF / k per stripe.
+        let bare = estimate_rs_mttdl(8, 0, 80.0, 1.0, 1).unwrap();
+        assert!((bare.stripe_mttdl_days - 10.0).abs() < 1e-9);
+
+        assert!(estimate_rs_mttdl(0, 4, 180.0, 1.0, 1_000).is_err());
+        assert!(estimate_rs_mttdl(8, 4, 0.0, 1.0, 1_000).is_err());
+        assert!(estimate_rs_mttdl(8, 4, 180.0, f64::NAN, 1_000).is_err());
+        assert!(estimate_rs_mttdl(8, 4, 180.0, 1.0, 0).is_err());
     }
 }
