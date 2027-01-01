@@ -173,6 +173,8 @@ pub mod mcp_body;
 pub mod mcp_lessons;
 /// NXDB-60a: native model schema (model, layer, global and row-table records).
 pub mod model;
+/// NXH-W5-02 / MATH-3D-05: 63-bit 3D Morton Z-order codec and exact-AABB 3D Morton-Octree index.
+pub mod morton_octree_3d;
 /// NXDB-100: records of other computers are read from named fields only, never from bare lists. Public so that
 /// nexus-engine's `nexus-embodb`, which reads the same pack format, takes exactly the same texts (NXDB-101).
 pub mod named_json;
