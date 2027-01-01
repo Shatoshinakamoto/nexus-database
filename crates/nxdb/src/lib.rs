@@ -222,6 +222,8 @@ pub mod snapshot;
 pub mod snapshot_bench;
 /// NXDB-57: the read-only snapshot endpoint (`nxdb snapshot serve`).
 pub mod snapshot_server;
+/// NXH-ENT-04 & NXH-OSS-08: monotonic `.nxskill`/`.nxbundle` revocation store & cold/warm benchmark paired CI.
+pub mod sneakernet_and_bench_index;
 pub mod storage;
 pub mod store;
 /// NXDB-46: partitions as sweep slices: router order, hash-chained signed full-audit receipt, incremental sweep.
