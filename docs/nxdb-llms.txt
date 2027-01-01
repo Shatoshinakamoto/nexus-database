@@ -1,0 +1,19 @@
+# nexus-database (NXDB, offline agent contract)
+
+Role: Split-file category database, storage-aware branching router, lineage/merge/grow store, embodied memory body, and MCP tool host.
+
+## Capability Contracts
+- `nxdb detect` / `nxdb probe`: needs=[fs.read] fails=[bad_path,cap_exceeded] provide=[storage.profile]
+- `nxdb plan`: needs=[fs.read] fails=[drive_strain_exceeded,bad_json] provide=[placement.map]
+- `nxdb store query` / `nxdb mcp`: needs=[fs.read] fails=[not_found,tampered_checksum,low_overlap] provide=[retrieval.cited]
+- `nxdb guards`: needs=[fs.read] fails=[child_safety_locked,missing_score] provide=[guard.verdict]
+- `nxdb body vault`: needs=[fs.read,crypto.dpapi_or_key] fails=[no_key,bad_key,bad_policy] provide=[secret.sealed]
+
+## Safety Invariants
+- Child-safety guard is permanently locked (refuses disable, redefine, or downgrade).
+- Read-only MCP by default; writes require explicit owner-only jail + allow-write flag.
+- SHA-256 Merkle/chunk verification refuses tampered files and unverified re-attachments.
+
+## Fast Verification
+- `cargo test -p nxdb --lib`
+- `cargo clippy -p nxdb --all-targets -- -D warnings`
