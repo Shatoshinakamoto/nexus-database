@@ -68,6 +68,8 @@ pub const DEFAULT_MAX_CONNS: usize = 64;
 /// Hard ceiling for `max_conns` (operator flag), so a typo cannot ask for unbounded threads (CWE-400).
 pub const MAX_CONNS_CEILING: usize = 4096;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Hard cap on requests served over one HTTP/1.1 keep-alive connection (`HWOPT-10`, `CWE-400`).
+const MAX_KEEPALIVE_REQS: usize = 128;
 /// ALPN protocol both sides offer: the API is HTTP/1.1 inside TLS 1.3.
 const ALPN_HTTP11: &[u8] = b"http/1.1";
 
@@ -336,7 +338,7 @@ fn log_busy(sh: &Shared, end: bool) {
     }
 }
 
-fn write_resp(out: &mut dyn Write, r: &Resp) {
+fn write_resp(out: &mut dyn Write, r: &Resp, keep_alive: bool) {
     let reason = match r.status {
         200 => "OK",
         400 => "Bad Request",
@@ -349,8 +351,9 @@ fn write_resp(out: &mut dyn Write, r: &Resp) {
         503 => "Service Unavailable",
         _ => "Internal Server Error",
     };
+    let conn = if keep_alive { "keep-alive" } else { "close" };
     let hdr = format!(
-        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {conn}\r\n\r\n",
         r.status,
         r.ctype,
         r.body.len()
@@ -401,6 +404,7 @@ struct Req {
     query: String,
     auth: Option<String>,
     body: Vec<u8>,
+    keep_alive: bool,
 }
 
 /// Method, path and query of a request line, or None when it is not one.
@@ -470,12 +474,15 @@ fn read_request<R: BufRead>(
     };
     let mut auth = None;
     let mut content_len: Option<usize> = None;
+    let mut keep_alive = false;
     for h in &head_lines[1..] {
         let Some((k, v)) = h.split_once(':') else {
             return Err(Resp::err(400, "malformed header"));
         };
         if k.eq_ignore_ascii_case("authorization") {
             auth = Some(v.trim().to_string());
+        } else if k.eq_ignore_ascii_case("connection") {
+            keep_alive = v.trim().eq_ignore_ascii_case("keep-alive");
         } else if k.eq_ignore_ascii_case("content-length") {
             // SECURITY: a repeated or unparsable length is refused (request smuggling, CWE-444).
             if content_len.is_some() {
@@ -513,6 +520,7 @@ fn read_request<R: BufRead>(
         query: query.to_string(),
         auth,
         body,
+        keep_alive,
     }))
 }
 
@@ -563,22 +571,27 @@ impl Write for Heard {
     }
 }
 
-/// Handles one connection: one request, one response, then close.
-fn serve_one<S: Peer>(rd: &mut BufReader<S>, sh: &Shared) {
+/// Handles one HTTP/1.1 request on a connection; returns `true` when the socket
+/// may be reused for the next bounded keep-alive request (`HWOPT-10`).
+fn serve_one<S: Peer>(rd: &mut BufReader<S>, sh: &Shared, allow_keep_alive: bool) -> bool {
     let mut seen = None;
     let read = read_request(rd, &sh.cfg, &mut seen);
     let peer = rd.get_ref();
-    let (mut resp, who) = match read {
-        Ok(Some(req)) => route(&req, sh),
+    let (mut resp, who, req_keep_alive) = match read {
+        Ok(Some(req)) => {
+            let ka = req.keep_alive;
+            let (r, w) = route(&req, sh);
+            (r, w, ka)
+        }
         // SECURITY: a TLS handshake that was begun and then broken off or left open is a refused request, not a port
         // check (CWE-778).
         Ok(None) if peer.handshaking() && peer.began_handshake() => {
-            (Resp::err(400, "unreadable header"), Some(("none".into(), None)))
+            (Resp::err(400, "unreadable header"), Some(("none".into(), None)), false)
         }
-        Ok(None) => return,
+        Ok(None) => return false,
         // SECURITY: a request refused while it was being read is logged too: broken and oversized requests are what an
         // attack looks like (CWE-778, NIST AU-2).
-        Err(resp) => (resp, Some(("none".into(), None))),
+        Err(resp) => (resp, Some(("none".into(), None)), false),
     };
     if let Some((role, tenant)) = who {
         let (method, path) = seen.unwrap_or_else(|| ("-".into(), "-".into()));
@@ -599,11 +612,14 @@ fn serve_one<S: Peer>(rd: &mut BufReader<S>, sh: &Shared) {
             resp = Resp::err(503, "audit_unavailable");
         }
     }
+    let keep = allow_keep_alive && req_keep_alive && resp.status < 400;
     // SECURITY: without a finished handshake nobody could read the answer, and the attempt to send it would wait for
     // the client and hold a connection place meanwhile (CWE-400).
     if !rd.get_ref().handshaking() {
-        write_resp(rd.get_mut(), &resp);
+        write_resp(rd.get_mut(), &resp, keep);
+        return keep;
     }
+    false
 }
 
 /// Who to audit a request as: (role, tenant index).
@@ -1309,6 +1325,8 @@ pub fn tls_server_config(cert_pem: &Path, key_pem: &Path) -> Result<Arc<rustls::
         .with_single_cert(certs, key)
         .map_err(|e| format!("tls certificate or key rejected: {e}"))?;
     cfg.alpn_protocols = vec![ALPN_HTTP11.to_vec()];
+    // HWOPT-10: stateless TLS 1.3 session tickets eliminate full handshakes on reconnect.
+    cfg.ticketer = rustls::crypto::ring::Ticketer::new().map_err(|e| format!("tls ticketer: {e}"))?;
     Ok(Arc::new(cfg))
 }
 
@@ -1331,6 +1349,7 @@ pub fn tls_client_config(ca_pem: &Path) -> Result<Arc<rustls::ClientConfig>, Str
         .with_root_certificates(roots)
         .with_no_client_auth();
     cfg.alpn_protocols = vec![ALPN_HTTP11.to_vec()];
+    cfg.resumption = rustls::client::Resumption::in_memory_sessions(32);
     Ok(Arc::new(cfg))
 }
 
@@ -1440,7 +1459,11 @@ fn handle_tcp(stream: TcpStream, sh: &Shared) {
                 return;
             };
             let mut rd = BufReader::new(rustls::StreamOwned::new(conn, Heard { stream, any: false }));
-            serve_one(&mut rd, sh);
+            for i in 0..MAX_KEEPALIVE_REQS {
+                if !serve_one(&mut rd, sh, i + 1 < MAX_KEEPALIVE_REQS) {
+                    break;
+                }
+            }
             // Close cleanly (close_notify) so the client can tell a complete response from a cut one. Without a finished
             // handshake there was no response, and closing would wait for the client once more.
             let mut s = rd.into_inner();
@@ -1451,7 +1474,11 @@ fn handle_tcp(stream: TcpStream, sh: &Shared) {
         }
         None => {
             let mut rd = BufReader::new(stream);
-            serve_one(&mut rd, sh);
+            for i in 0..MAX_KEEPALIVE_REQS {
+                if !serve_one(&mut rd, sh, i + 1 < MAX_KEEPALIVE_REQS) {
+                    break;
+                }
+            }
         }
     }
 }
@@ -1537,7 +1564,7 @@ pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>
                     sh.active.fetch_sub(1, Ordering::AcqRel);
                     if sh.cfg.tls.is_none() {
                         let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
-                        write_resp(&mut stream, &Resp::err(503, "server busy"));
+                        write_resp(&mut stream, &Resp::err(503, "server busy"), false);
                     }
                     // SECURITY: a full server is a sign of an attack or of a limit set too low (CWE-778).
                     sh.busy.lock().unwrap_or_else(|e| e.into_inner()).note();
