@@ -180,6 +180,8 @@ pub mod nxm_interop;
 pub mod op;
 pub mod partition;
 pub mod partition_map;
+/// HWOPT-17: compact binary manifest (`nxdb-partition-v2`) with raw 32-byte hashes & 1–4 MiB presets.
+pub mod partition_v2;
 pub mod placement;
 /// Polyglot zero-port-forwarding Merkle replication & TandemForge Dreaming checkpoint ledger.
 pub mod polyglot_replication_and_dream_store;
