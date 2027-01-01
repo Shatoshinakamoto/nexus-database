@@ -117,7 +117,8 @@ pub fn parse_engram_key(raw: &str) -> Result<u64, String> {
     if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         u64::from_str_radix(hex, 16).map_err(|_| "invalid hex engram key".into())
     } else {
-        s.parse::<u64>().map_err(|_| "invalid engram key (expected u64 or 0xHEX)".into())
+        s.parse::<u64>()
+            .map_err(|_| "invalid engram key (expected u64 or 0xHEX)".into())
     }
 }
 
@@ -248,10 +249,7 @@ impl ColdNvmeEngramStore {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let fname = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("engram.nxengm");
+        let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("engram.nxengm");
         let tmp_path = parent.join(format!(".{fname}.tmp.{}.{nanos}", std::process::id()));
 
         let write_res = (|| -> Result<(), String> {
@@ -265,7 +263,8 @@ impl ColdNvmeEngramStore {
             let mut page0 = vec![0u8; PAGE_ALIGN_BYTES];
             page0[0..40].copy_from_slice(&meta40);
             page0[40..72].copy_from_slice(&header_sha);
-            f.write_all(&page0).map_err(|_| "failed writing engram header page".to_string())?;
+            f.write_all(&page0)
+                .map_err(|_| "failed writing engram header page".to_string())?;
 
             // Payload region (per-record 4 KiB-aligned for v1; contiguous slab for v2).
             let mut end_written = align;
@@ -304,7 +303,8 @@ impl ColdNvmeEngramStore {
                 idx_buf.extend_from_slice(sha);
             }
             if !idx_buf.is_empty() {
-                f.write_all(&idx_buf).map_err(|_| "failed writing engram index".to_string())?;
+                f.write_all(&idx_buf)
+                    .map_err(|_| "failed writing engram index".to_string())?;
             }
             let tail_pad = (total_bytes - (index_offset + index_len)) as usize;
             if tail_pad > 0 {
@@ -338,7 +338,9 @@ impl ColdNvmeEngramStore {
     }
 
     fn read_and_verify_header(f: &mut File, file_len: u64) -> Result<(u32, u64, u64, u64, [u8; 32]), String> {
-        if file_len < PAGE_ALIGN_BYTES as u64 || file_len > MAX_FILE_BYTES || !file_len.is_multiple_of(PAGE_ALIGN_BYTES as u64)
+        if file_len < PAGE_ALIGN_BYTES as u64
+            || file_len > MAX_FILE_BYTES
+            || !file_len.is_multiple_of(PAGE_ALIGN_BYTES as u64)
         {
             return Err("invalid engram file size or 4 KiB page alignment (CWE-20)".into());
         }
@@ -429,8 +431,10 @@ impl ColdNvmeEngramStore {
         }
         let mut payload = vec![0u8; data_len as usize];
         if data_len > 0 {
-            f.seek(SeekFrom::Start(data_off)).map_err(|_| "payload seek failed".to_string())?;
-            f.read_exact(&mut payload).map_err(|_| "payload read failed".to_string())?;
+            f.seek(SeekFrom::Start(data_off))
+                .map_err(|_| "payload seek failed".to_string())?;
+            f.read_exact(&mut payload)
+                .map_err(|_| "payload read failed".to_string())?;
         }
         if compute_record_digest(key, &payload) != want_sha {
             return Err("engram payload failed SHA-256 verification on disk (CWE-345)".into());
@@ -491,8 +495,10 @@ impl ColdNvmeEngramStore {
 
         let mut idx_bytes = vec![0u8; index_len as usize];
         if index_len > 0 {
-            f.seek(SeekFrom::Start(index_offset)).map_err(|_| "index seek failed".to_string())?;
-            f.read_exact(&mut idx_bytes).map_err(|_| "index read failed".to_string())?;
+            f.seek(SeekFrom::Start(index_offset))
+                .map_err(|_| "index seek failed".to_string())?;
+            f.read_exact(&mut idx_bytes)
+                .map_err(|_| "index read failed".to_string())?;
         }
 
         let mut store = Self::new();
@@ -520,8 +526,10 @@ impl ColdNvmeEngramStore {
             last_key = Some(k);
             let mut payload = vec![0u8; len as usize];
             if len > 0 {
-                f.seek(SeekFrom::Start(off)).map_err(|_| "payload seek failed".to_string())?;
-                f.read_exact(&mut payload).map_err(|_| "payload read failed".to_string())?;
+                f.seek(SeekFrom::Start(off))
+                    .map_err(|_| "payload seek failed".to_string())?;
+                f.read_exact(&mut payload)
+                    .map_err(|_| "payload read failed".to_string())?;
             }
             if compute_record_digest(k, &payload) != want_sha {
                 return Err("engram record SHA-256 mismatch on load (CWE-345)".into());
@@ -562,7 +570,8 @@ mod tests {
         st.put_checked(0x1001, b"static fact: speed of light = 299792458 m/s".to_vec())
             .unwrap();
         st.put_checked(0x9999_AAAA, vec![42u8; 5000]).unwrap(); // spans 2x 4KiB pages
-        st.put_checked(0x0042, b"engram vector zero-vram tier".to_vec()).unwrap();
+        st.put_checked(0x0042, b"engram vector zero-vram tier".to_vec())
+            .unwrap();
 
         let info = st.save_to_path(&file_path).unwrap();
         assert_eq!(info.record_count, 3);
@@ -570,11 +579,16 @@ mod tests {
 
         // A lookup on disk, without loading the table
         assert_eq!(
-            ColdNvmeEngramStore::lookup_on_disk(&file_path, 0x1001).unwrap().as_deref(),
+            ColdNvmeEngramStore::lookup_on_disk(&file_path, 0x1001)
+                .unwrap()
+                .as_deref(),
             Some(&b"static fact: speed of light = 299792458 m/s"[..])
         );
         assert_eq!(
-            ColdNvmeEngramStore::lookup_on_disk(&file_path, 0x9999_AAAA).unwrap().unwrap().len(),
+            ColdNvmeEngramStore::lookup_on_disk(&file_path, 0x9999_AAAA)
+                .unwrap()
+                .unwrap()
+                .len(),
             5000
         );
         assert_eq!(ColdNvmeEngramStore::lookup_on_disk(&file_path, 0x7777).unwrap(), None);
@@ -582,10 +596,7 @@ mod tests {
         // Full reload round-trip
         let loaded = ColdNvmeEngramStore::load_from_path(&file_path).unwrap();
         assert_eq!(loaded.len(), 3);
-        assert_eq!(
-            loaded.get_verified(0x0042),
-            Some(&b"engram vector zero-vram tier"[..])
-        );
+        assert_eq!(loaded.get_verified(0x0042), Some(&b"engram vector zero-vram tier"[..]));
 
         // Tamper one payload byte at page 1 (offset 4096) -> must fail closed (CWE-345)!
         let mut raw = std::fs::read(&file_path).unwrap();
@@ -632,11 +643,17 @@ mod tests {
                 }
                 // Nor does the wrong key bring out a record.
                 if wrong % 10 != 0 {
-                    assert!(!matches!(ColdNvmeEngramStore::lookup_on_disk(&file, wrong), Ok(Some(_))));
+                    assert!(!matches!(
+                        ColdNvmeEngramStore::lookup_on_disk(&file, wrong),
+                        Ok(Some(_))
+                    ));
                 }
             }
         }
-        assert!(refused >= N, "the damaged entry's own key is always an error: {refused}");
+        assert!(
+            refused >= N,
+            "the damaged entry's own key is always an error: {refused}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -658,7 +675,9 @@ mod tests {
         raw.copy_within(at + 8..at + 16, at + INDEX_ENTRY_BYTES + 8);
         std::fs::write(&file, &raw).unwrap();
         assert_eq!(ColdNvmeEngramStore::lookup_on_disk(&file, 2).unwrap().unwrap(), b"same");
-        assert!(ColdNvmeEngramStore::load_from_path(&file).unwrap_err().contains("bounds"));
+        assert!(ColdNvmeEngramStore::load_from_path(&file)
+            .unwrap_err()
+            .contains("bounds"));
 
         // The second record has the key (and the hash) of the first.
         let mut raw = good.clone();
@@ -666,7 +685,9 @@ mod tests {
         raw.copy_within(at..at + 8, second);
         raw.copy_within(at + 24..at + 56, second + 24);
         std::fs::write(&file, &raw).unwrap();
-        assert!(ColdNvmeEngramStore::load_from_path(&file).unwrap_err().contains("bounds"));
+        assert!(ColdNvmeEngramStore::load_from_path(&file)
+            .unwrap_err()
+            .contains("bounds"));
 
         std::fs::write(&file, &good).unwrap();
         assert_eq!(ColdNvmeEngramStore::load_from_path(&file).unwrap().len(), 2);
@@ -688,9 +709,17 @@ mod tests {
         assert_eq!(info1.version, ENGRAM_VERSION);
         assert_eq!(info2.version, ENGRAM_VERSION_PACKED);
         // 100 x 128 B: v1 takes > 400 KiB; v2 packs into ~28 KiB (>14x smaller!).
-        assert!(info2.file_bytes * 10 < info1.file_bytes, "v2={} v1={}", info2.file_bytes, info1.file_bytes);
+        assert!(
+            info2.file_bytes * 10 < info1.file_bytes,
+            "v2={} v1={}",
+            info2.file_bytes,
+            info1.file_bytes
+        );
         assert_eq!(ColdNvmeEngramStore::inspect_path(&v2).unwrap().version, 2);
-        assert_eq!(ColdNvmeEngramStore::lookup_on_disk(&v2, 42).unwrap().unwrap(), vec![41u8; 128]);
+        assert_eq!(
+            ColdNvmeEngramStore::lookup_on_disk(&v2, 42).unwrap().unwrap(),
+            vec![41u8; 128]
+        );
         assert_eq!(ColdNvmeEngramStore::lookup_on_disk(&v2, 999).unwrap(), None);
         assert_eq!(ColdNvmeEngramStore::load_from_path(&v2).unwrap().len(), 100);
         let _ = std::fs::remove_dir_all(&dir);

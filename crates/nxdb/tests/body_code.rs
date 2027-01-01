@@ -711,12 +711,20 @@ fn a_file_that_is_no_code_index_is_never_replaced() {
         let f = st.0.join(format!("notes{end}"));
         // A document, and a partition of a store whose text speaks of the index format.
         std::fs::write(&f, "my notes\n").unwrap();
-        assert_eq!(CodeGraph::open(&root.0, Some(&idx)).unwrap_err(), "not_a_code_index", "{end}");
+        assert_eq!(
+            CodeGraph::open(&root.0, Some(&idx)).unwrap_err(),
+            "not_a_code_index",
+            "{end}"
+        );
         assert_eq!(std::fs::read(&f).unwrap(), b"my notes\n", "{end}");
         std::fs::remove_file(&f).unwrap();
         part(&f, br#"{"code_format":"nxdb-codegraph-v2"}"#);
         let had = std::fs::read(&f).unwrap();
-        assert_eq!(CodeGraph::open(&root.0, Some(&idx)).unwrap_err(), "not_a_code_index", "{end}");
+        assert_eq!(
+            CodeGraph::open(&root.0, Some(&idx)).unwrap_err(),
+            "not_a_code_index",
+            "{end}"
+        );
         assert_eq!(std::fs::read(&f).unwrap(), had, "{end}");
         std::fs::remove_file(&f).unwrap();
     }
@@ -725,7 +733,11 @@ fn a_file_that_is_no_code_index_is_never_replaced() {
     let sums = format!("{}  doc.txt\n", "0123456789abcdef".repeat(4));
     for text in [sums.as_str(), &sums[..64], "42"] {
         std::fs::write(&log, text).unwrap();
-        assert_eq!(CodeGraph::open(&root.0, Some(&idx)).unwrap_err(), "not_a_code_index", "{text}");
+        assert_eq!(
+            CodeGraph::open(&root.0, Some(&idx)).unwrap_err(),
+            "not_a_code_index",
+            "{text}"
+        );
         assert_eq!(std::fs::read_to_string(&log).unwrap(), text);
     }
     std::fs::remove_file(&log).unwrap();

@@ -1050,7 +1050,8 @@ mod tests {
         assert!(load_or_first_key(&b1, &ka, &a).is_ok());
         assert_eq!(load_or_first_key(&b1, &kc, &a).err().unwrap(), "wrong_key");
         // A body whose fields were stored under two keys: each key opens it, and `check` says which field it cannot fill.
-        v2.put(&mut b1, "c.d", "value three", &pol(&["app:x"], false, 5)).unwrap();
+        v2.put(&mut b1, "c.d", "value three", &pol(&["app:x"], false, 5))
+            .unwrap();
         for (dir, ready, refused) in [(&ka, "a.b", "c.d"), (&kc, "c.d", "a.b")] {
             let v = load_or_first_key(&b1, dir, &a).unwrap();
             let got = v.check(&b1, "{vault:a.b}{vault:c.d}", "app:x").unwrap();

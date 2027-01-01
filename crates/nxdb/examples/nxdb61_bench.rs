@@ -106,7 +106,10 @@ fn main() {
     let cost = m
         .selective_cost(
             &[("token_embd.weight".into(), 5)],
-            &[(0, "ffn_gate_exps.weight".into(), 2), (0, "ffn_gate_exps.weight".into(), 9)],
+            &[
+                (0, "ffn_gate_exps.weight".into(), 2),
+                (0, "ffn_gate_exps.weight".into(), 9),
+            ],
         )
         .unwrap();
     let t_exp = Instant::now();
@@ -114,9 +117,24 @@ fn main() {
     let e9 = m.read_expert(0, "ffn_gate_exps.weight", 9).unwrap();
     let exp_ms = t_exp.elapsed().as_secs_f64() * 1000.0;
 
-    println!("NXDB-61 benchmark (source={} bytes, row={} bytes, expert={} bytes)", rep.source_bytes, row_bytes, e2.len());
-    println!("RowTable::read (verified): p50={} us, p95={} us, p99={} us", pct(&nxdb_us, 0.5), pct(&nxdb_us, 0.95), pct(&nxdb_us, 0.99));
-    println!("Raw file read (unverified): p50={} us, p95={} us, p99={} us", pct(&raw_us, 0.5), pct(&raw_us, 0.95), pct(&raw_us, 0.99));
+    println!(
+        "NXDB-61 benchmark (source={} bytes, row={} bytes, expert={} bytes)",
+        rep.source_bytes,
+        row_bytes,
+        e2.len()
+    );
+    println!(
+        "RowTable::read (verified): p50={} us, p95={} us, p99={} us",
+        pct(&nxdb_us, 0.5),
+        pct(&nxdb_us, 0.95),
+        pct(&nxdb_us, 0.99)
+    );
+    println!(
+        "Raw file read (unverified): p50={} us, p95={} us, p99={} us",
+        pct(&raw_us, 0.5),
+        pct(&raw_us, 0.95),
+        pct(&raw_us, 0.99)
+    );
     println!("MoE top-2/16 selective read: dense={} B, selected={} B, needed={} B ({:.2}% of model), 2-expert verified read={:.2} ms (e9={})",
         cost.dense_bytes, cost.selected_bytes, cost.needed_bytes, cost.fraction_read * 100.0, exp_ms, e9.len());
 

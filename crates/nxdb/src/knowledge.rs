@@ -36,7 +36,10 @@ const MAX_TOOL_RESULT: u64 = 4 << 20;
 /// Refuses `data` that is over the limit its reader has, before anything is written. `what` names it in the message.
 fn check_size(what: &str, data: &[u8], max: u64) -> Result<(), String> {
     if data.len() as u64 > max {
-        return Err(format!("{what} is over the limit of {} MiB; nothing was changed", max >> 20));
+        return Err(format!(
+            "{what} is over the limit of {} MiB; nothing was changed",
+            max >> 20
+        ));
     }
     Ok(())
 }
@@ -68,7 +71,9 @@ pub struct EpisodicConsolidator {
 impl EpisodicConsolidator {
     pub fn open(root: &Path) -> Result<Self, String> {
         fs::create_dir_all(root.join("episodes")).map_err(|e| e.to_string())?;
-        Ok(Self { root: root.to_path_buf() })
+        Ok(Self {
+            root: root.to_path_buf(),
+        })
     }
 
     pub fn stage(&self, ep: &Episode) -> Result<(), String> {
@@ -112,8 +117,8 @@ impl EpisodicConsolidator {
             if p.extension().and_then(|x| x.to_str()) != Some("json") {
                 continue;
             }
-            let ep: Episode = serde_json::from_slice(&fs::read(&p).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
+            let ep: Episode =
+                serde_json::from_slice(&fs::read(&p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
             if !ep.confirmed {
                 rep.skipped_unconfirmed += 1;
                 continue;
@@ -160,7 +165,9 @@ pub struct DocVersionStore {
 impl DocVersionStore {
     pub fn open(root: &Path) -> Result<Self, String> {
         fs::create_dir_all(root.join("docs_v")).map_err(|e| e.to_string())?;
-        Ok(Self { root: root.to_path_buf() })
+        Ok(Self {
+            root: root.to_path_buf(),
+        })
     }
 
     pub fn put(&self, library: &str, version: &str, pages: &[(&str, &str)]) -> Result<PathBuf, String> {
@@ -171,7 +178,14 @@ impl DocVersionStore {
         let bytes = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
         check_size("the documentation version", &bytes, MAX_DOC_VERSION)?;
         let p = self.root.join("docs_v").join(format!("{library}@{version}.nxdbp"));
-        write_seg(&p, "docs/pages", SegmentKind::Meta, "lib_ver", &format!("{library}@{version}"), &bytes)?;
+        write_seg(
+            &p,
+            "docs/pages",
+            SegmentKind::Meta,
+            "lib_ver",
+            &format!("{library}@{version}"),
+            &bytes,
+        )?;
         Ok(p)
     }
 
@@ -216,7 +230,9 @@ impl ToolRouter {
     pub fn open(root: &Path) -> Result<Self, String> {
         fs::create_dir_all(root.join("tools")).map_err(|e| e.to_string())?;
         fs::create_dir_all(root.join("tool_cache")).map_err(|e| e.to_string())?;
-        Ok(Self { root: root.to_path_buf() })
+        Ok(Self {
+            root: root.to_path_buf(),
+        })
     }
 
     pub fn register_tool(&self, card: &ToolCard) -> Result<(), String> {
@@ -233,7 +249,10 @@ impl ToolRouter {
     /// Routes only the tool cards matching `request` keywords.
     pub fn route(&self, request: &str, limit: usize) -> Result<Vec<ToolCard>, String> {
         let low = request.to_ascii_lowercase();
-        let terms: Vec<&str> = low.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|t| t.len() >= 2).collect();
+        let terms: Vec<&str> = low
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .filter(|t| t.len() >= 2)
+            .collect();
         let mut scored: Vec<(usize, ToolCard)> = Vec::new();
         for ent in fs::read_dir(self.root.join("tools")).map_err(|e| e.to_string())? {
             let p = ent.map_err(|e| e.to_string())?.path();
@@ -263,8 +282,11 @@ impl ToolRouter {
     pub fn cache_put(&self, tool: &str, args_json: &str, output: &str, expires_ms: u64) -> Result<(), String> {
         let k = Self::cache_key(tool, args_json);
         let p = self.root.join("tool_cache").join(format!("{k}.nxdbp"));
-        let bytes = serde_json::to_vec(&CachedToolResult { expires_ms, output: output.to_string() })
-            .map_err(|e| e.to_string())?;
+        let bytes = serde_json::to_vec(&CachedToolResult {
+            expires_ms,
+            output: output.to_string(),
+        })
+        .map_err(|e| e.to_string())?;
         check_size("the tool result", &bytes, MAX_TOOL_RESULT)?;
         write_seg(&p, "tool/result", SegmentKind::Cache, "tool_key", &k, &bytes)
     }
@@ -310,7 +332,10 @@ mod tests {
         assert_eq!(ec.consolidate(u64::MAX).unwrap().merged, 1);
         assert_eq!(ec.consolidated().unwrap(), [ep("a", 3)]);
         ec.stage(&ep("b", 15)).unwrap();
-        assert!(ec.consolidate(u64::MAX).unwrap_err().contains("over the limit of 16 MiB"));
+        assert!(ec
+            .consolidate(u64::MAX)
+            .unwrap_err()
+            .contains("over the limit of 16 MiB"));
         assert_eq!(ec.consolidated().unwrap(), [ep("a", 3)]);
         assert!(d.join("episodes").join("b.json").is_file(), "still staged");
 
@@ -322,8 +347,16 @@ mod tests {
         tr.cache_put("t", "{}", &"y".repeat(3 << 20), 10).unwrap();
         assert_eq!(tr.cache_get("t", "{}", 1).unwrap().unwrap().len(), 3 << 20);
         assert!(tr.cache_put("t", "{}", &"y".repeat(5 << 20), 10).is_err());
-        assert!(tr.cache_get("t", "{}", 1).unwrap().is_some(), "the earlier result stays");
-        let card = ToolCard { name: "big".into(), description: "z".repeat(2 << 20), tags: vec![], schema_json: "{}".into() };
+        assert!(
+            tr.cache_get("t", "{}", 1).unwrap().is_some(),
+            "the earlier result stays"
+        );
+        let card = ToolCard {
+            name: "big".into(),
+            description: "z".repeat(2 << 20),
+            tags: vec![],
+            schema_json: "{}".into(),
+        };
         assert!(tr.register_tool(&card).is_err());
         assert!(tr.route("anything else", 4).unwrap().is_empty());
         let _ = fs::remove_dir_all(&d);
@@ -335,30 +368,59 @@ mod tests {
 
         // 1. NXDB-30: confirmed episodes merge within budget, unconfirmed stay staged.
         let ec = EpisodicConsolidator::open(&d).unwrap();
-        ec.stage(&Episode { id: "ep1".into(), topic: "git".into(), text: "use squash merge".into(), confirmed: true }).unwrap();
-        ec.stage(&Episode { id: "ep2".into(), topic: "tmp".into(), text: "unconfirmed guess".into(), confirmed: false }).unwrap();
+        ec.stage(&Episode {
+            id: "ep1".into(),
+            topic: "git".into(),
+            text: "use squash merge".into(),
+            confirmed: true,
+        })
+        .unwrap();
+        ec.stage(&Episode {
+            id: "ep2".into(),
+            topic: "tmp".into(),
+            text: "unconfirmed guess".into(),
+            confirmed: false,
+        })
+        .unwrap();
         let rep = ec.consolidate(1024).unwrap();
         assert_eq!((rep.merged, rep.skipped_unconfirmed), (1, 1));
         assert_eq!(ec.consolidated().unwrap().len(), 1);
 
         // 2. NXDB-33: versioned docs
         let docs = DocVersionStore::open(&d).unwrap();
-        docs.put("serde", "1.0.230", &[("derive.md", "Use #[derive(Serialize)]")]).unwrap();
-        docs.put("serde", "0.9.0", &[("derive.md", "Old serde 0.9 macros")]).unwrap();
+        docs.put("serde", "1.0.230", &[("derive.md", "Use #[derive(Serialize)]")])
+            .unwrap();
+        docs.put("serde", "0.9.0", &[("derive.md", "Old serde 0.9 macros")])
+            .unwrap();
         let hits = docs.query("serde", "1.0.230", "Serialize").unwrap();
         assert_eq!(hits.len(), 1);
         assert!(hits[0].1.contains("Serialize"));
 
         // 3. NXDB-43: tool routing & TTL cache
         let tr = ToolRouter::open(&d).unwrap();
-        tr.register_tool(&ToolCard { name: "git_diff".into(), description: "inspect git diff".into(), tags: vec!["git".into()], schema_json: "{}".into() }).unwrap();
-        tr.register_tool(&ToolCard { name: "sql_query".into(), description: "run sqlite sql".into(), tags: vec!["sql".into()], schema_json: "{}".into() }).unwrap();
+        tr.register_tool(&ToolCard {
+            name: "git_diff".into(),
+            description: "inspect git diff".into(),
+            tags: vec!["git".into()],
+            schema_json: "{}".into(),
+        })
+        .unwrap();
+        tr.register_tool(&ToolCard {
+            name: "sql_query".into(),
+            description: "run sqlite sql".into(),
+            tags: vec!["sql".into()],
+            schema_json: "{}".into(),
+        })
+        .unwrap();
         let routed = tr.route("show me the git diff", 4).unwrap();
         assert_eq!(routed.len(), 1);
         assert_eq!(routed[0].name, "git_diff");
 
         tr.cache_put("git_diff", "{}", "diff --git", 5000).unwrap();
-        assert_eq!(tr.cache_get("git_diff", "{}", 4000).unwrap().as_deref(), Some("diff --git"));
+        assert_eq!(
+            tr.cache_get("git_diff", "{}", 4000).unwrap().as_deref(),
+            Some("diff --git")
+        );
         assert!(tr.cache_get("git_diff", "{}", 6000).unwrap().is_none());
 
         let _ = fs::remove_dir_all(&d);

@@ -2111,7 +2111,7 @@ fn hex_is(h: &str, d: &[u8; 32]) -> bool {
     let h = h.as_bytes();
     h.len() == 64
         && d.iter()
-            .zip(h.chunks_exact(2))
+            .zip(h.as_chunks::<2>().0)
             .all(|(&x, p)| p[0] == H[(x >> 4) as usize] && p[1] == H[(x & 15) as usize])
 }
 
@@ -2535,19 +2535,17 @@ fn find_newline(b: &[u8]) -> Option<usize> {
     const LO: u64 = 0x0101_0101_0101_0101;
     const HI: u64 = 0x8080_8080_8080_8080;
     const NL: u64 = LO * b'\n' as u64;
-    let mut chunks = b.chunks_exact(8);
+    let (chunks, remainder) = b.as_chunks::<8>();
     let mut at = 0usize;
-    for c in &mut chunks {
-        let mut w = [0u8; 8];
-        w.copy_from_slice(c);
-        let v = u64::from_le_bytes(w) ^ NL;
+    for c in chunks {
+        let v = u64::from_le_bytes(*c) ^ NL;
         let z = v.wrapping_sub(LO) & !v & HI;
         if z != 0 {
             return Some(at + (z.trailing_zeros() / 8) as usize);
         }
         at += 8;
     }
-    chunks.remainder().iter().position(|&x| x == b'\n').map(|i| at + i)
+    remainder.iter().position(|&x| x == b'\n').map(|i| at + i)
 }
 
 /// Bytes a journal scan reads at once (NXDB-58.11b).
@@ -3320,9 +3318,7 @@ impl Body {
             // (OWASP LLM06, CWE-345). A run carries the digest its skill had when the run began, so the body being
             // opened is asked for that skill's digest now: a changed skill, or one that is gone, drops its runs.
             let now = b.fac.0.skills()?;
-            let same = |name: &str, digest: &str| {
-                now.export(name).is_ok_and(|e| e["sha256"].as_str() == Some(digest))
-            };
+            let same = |name: &str, digest: &str| now.export(name).is_ok_and(|e| e["sha256"].as_str() == Some(digest));
             b.runs.take_matching(&mut self.runs, same);
         }
         if b.fold_due() {
@@ -5431,7 +5427,10 @@ impl Body {
                 return Ok(true);
             }
             let others_equal = got.len() == want.len()
-                && got.iter().zip(&want).all(|(a, b)| a == b || (a.0 == b.0 && a.0 == "records/kb"));
+                && got
+                    .iter()
+                    .zip(&want)
+                    .all(|(a, b)| a == b || (a.0 == b.0 && a.0 == "records/kb"));
             let rounded = if others_equal {
                 fac.records()?.differ_by_rounding(latest.records()?)
             } else {
@@ -5918,7 +5917,12 @@ mod tests {
         let half = b.ckpt.journal_len + (b.journal_len - b.ckpt.journal_len) / 2 + 40;
         b.poisoned = true;
         let j = d.join(b.ckpt.journal_name());
-        std::fs::OpenOptions::new().write(true).open(&j).unwrap().set_len(half).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&j)
+            .unwrap()
+            .set_len(half)
+            .unwrap();
         b.rest();
         assert_eq!(b.task_add(None, "two", None, 3).unwrap_err(), "read_only");
         let mut other = Body::open_rw(&d).unwrap();
@@ -9113,8 +9117,12 @@ mod tests {
         let mut x = 0.123_456_789_f64;
         for i in 0..200 {
             x = 3.7 * x * (1.0 - x);
-            b.stores_write(vec![RecSet::put("aff", &format!("k{i}"), serde_json::json!({ "p": x }))])
-                .unwrap();
+            b.stores_write(vec![RecSet::put(
+                "aff",
+                &format!("k{i}"),
+                serde_json::json!({ "p": x }),
+            )])
+            .unwrap();
         }
         b.fold().unwrap();
         drop(b);
@@ -9185,7 +9193,11 @@ mod tests {
         as_older_nxdb(&d, CHECKPOINT_FILE);
         assert!(!marked(&d));
         assert!(Body::verify(&d).unwrap().checkpoint_matches);
-        assert_eq!(shared(&Body::open(&d).unwrap()), want, "asked from the journal, nothing written");
+        assert_eq!(
+            shared(&Body::open(&d).unwrap()),
+            want,
+            "asked from the journal, nothing written"
+        );
         assert!(!marked(&d));
         // The next fold writes the marks.
         let mut b = Body::open_rw(&d).unwrap();
@@ -9202,7 +9214,11 @@ mod tests {
         b.trim().unwrap();
         let base = base_name(b.status().unwrap().base_seq);
         drop(b);
-        assert_eq!(shared(&Body::open(&d).unwrap()), want, "cut by this nxdb the marks stay");
+        assert_eq!(
+            shared(&Body::open(&d).unwrap()),
+            want,
+            "cut by this nxdb the marks stay"
+        );
         as_older_nxdb(&d, CHECKPOINT_FILE);
         as_older_nxdb(&d, &base);
         assert!(Body::verify(&d).unwrap().checkpoint_matches);
@@ -9248,7 +9264,11 @@ mod tests {
                 let v: Vec<String> = s.states.into_iter().filter_map(|x| x.label).collect();
                 (v, b.labels_left_out(&apps).unwrap())
             };
-            let want = if with_names { (vec!["early".to_string()], 1) } else { (vec![], 0) };
+            let want = if with_names {
+                (vec!["early".to_string()], 1)
+            } else {
+                (vec![], 0)
+            };
             assert_eq!(shared(&Body::open(&d).unwrap()), want);
             let mut b = Body::open_rw(&d).unwrap();
             // Past the size at which a writer folds on its own.

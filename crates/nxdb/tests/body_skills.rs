@@ -658,7 +658,10 @@ fn nxdb70_the_person_ends_a_step_that_the_screen_does_not_show() {
     };
     let (_, runs, _) = nxdb(&["runs"]);
     assert_eq!((&runs[0]["run"], &runs[0]["index"]), (&json!(run), &json!(1)));
-    assert_eq!((&runs[0]["action"], &runs[0]["screen_stays"]), (&json!(to), &json!(true)));
+    assert_eq!(
+        (&runs[0]["action"], &runs[0]["screen_stays"]),
+        (&json!(to), &json!(true))
+    );
     assert_eq!(nxdb(&["step-done", &run, "one"]).0, Some(2));
     assert_eq!(nxdb(&["step-done", &run]).0, Some(2));
     let (code, said, _) = nxdb(&["step-done", &run, "1"]);
@@ -750,7 +753,9 @@ fn typing_that_does_not_change_the_screen_is_never_left_out_without_a_word() {
     assert_eq!(b.skill_begin("mail", &from, only_one).unwrap_err(), "missing_argument");
     let both = [("text_1", "ann"), ("text_2", "Lunch")].map(|(k, v)| (k.to_string(), v.to_string()));
     let run = b.skill_begin("mail", &from, BTreeMap::from(both)).unwrap().run;
-    let typed: Vec<Option<String>> = (0..3).map(|_| next(b.skill_observe(&run, &ids[1]).unwrap()).text).collect();
+    let typed: Vec<Option<String>> = (0..3)
+        .map(|_| next(b.skill_observe(&run, &ids[1]).unwrap()).text)
+        .collect();
     assert_eq!(typed, [Some("ann".to_string()), Some("Lunch".to_string()), None]);
 
     // Left out on request: said, not silent.
@@ -774,14 +779,31 @@ fn typing_that_does_not_change_the_screen_is_never_left_out_without_a_word() {
 
     // The program says it in words, and takes the answer.
     let nxdb = |more: &[&str]| {
-        let base = ["body", "skill", "compile", t.0.to_str().unwrap(), "cli", "--from", &from, "--goal", &goal];
+        let base = [
+            "body",
+            "skill",
+            "compile",
+            t.0.to_str().unwrap(),
+            "cli",
+            "--from",
+            &from,
+            "--goal",
+            &goal,
+        ];
         let bin = env!("CARGO_BIN_EXE_nxdb");
         let o = std::process::Command::new(bin).args(base).args(more).output().unwrap();
-        (o.status.code(), String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
+        (
+            o.status.code(),
+            String::from_utf8(o.stdout).unwrap(),
+            String::from_utf8(o.stderr).unwrap(),
+        )
     };
     let (code, _, err) = nxdb(&[]);
     assert_eq!(code, Some(1));
-    assert!(err.contains("Nothing was compiled") && err.contains("--typing include"), "{err}");
+    assert!(
+        err.contains("Nothing was compiled") && err.contains("--typing include"),
+        "{err}"
+    );
     assert_eq!(nxdb(&["--typing", "maybe"]).0, Some(2));
     let (code, out, err) = nxdb(&["--typing", "skip"]);
     assert_eq!(code, Some(0), "{err}");
@@ -824,7 +846,9 @@ fn typing_that_opens_another_screen_for_a_moment_is_named_too() {
     let c = b.skill_compile_with("list2", &ids[0], &ids[2], 3, None, Typing::Include);
     assert_eq!(c.unwrap().skill.params.len(), 1);
     // To the end, it is now a step that a skill can hold, and it is not named a second time.
-    let c = b.skill_compile_with("mail2", &ids[0], &ids[3], 3, None, Typing::Include).unwrap();
+    let c = b
+        .skill_compile_with("mail2", &ids[0], &ids[3], 3, None, Typing::Include)
+        .unwrap();
     assert_eq!((c.skill.params.len(), c.left_out.len()), (1, 0));
     drop(b);
     let args = ["--from", &ids[0], "--goal", &ids[3], "--typing", "skip"];
@@ -834,7 +858,10 @@ fn typing_that_opens_another_screen_for_a_moment_is_named_too() {
         .output()
         .unwrap();
     let err = String::from_utf8(o.stderr).unwrap();
-    assert!(o.status.success() && err.contains("does not type into \"edit:To\""), "{err}");
+    assert!(
+        o.status.success() && err.contains("does not type into \"edit:To\""),
+        "{err}"
+    );
 }
 
 /// NXDB-70 (CWE-400): positions nobody comes back to give way, oldest first; open runs stay.
@@ -998,7 +1025,10 @@ fn typing_that_comes_back_after_more_steps_is_named() {
         .output()
         .unwrap();
     let err = String::from_utf8(o.stderr).unwrap();
-    assert!(o.status.success() && err.contains("does not type into \"edit:Customer\""), "{err}");
+    assert!(
+        o.status.success() && err.contains("does not type into \"edit:Customer\""),
+        "{err}"
+    );
     assert!(!err.contains("edit:Search"), "{err}");
 }
 
@@ -1047,7 +1077,8 @@ fn a_long_list_of_what_is_left_out_names_text_first() {
     let (_t, mut b) = new_body("left-long");
     let ids = app(&mut b, 1);
     for i in 0..70 {
-        b.record(&ids[0], &act("click", &format!("checkbox:c{i}")), &ids[0], true).unwrap();
+        b.record(&ids[0], &act("click", &format!("checkbox:c{i}")), &ids[0], true)
+            .unwrap();
     }
     b.record(&ids[0], &act("type", "edit:Zip"), &ids[0], true).unwrap();
     let c = b
@@ -1055,5 +1086,8 @@ fn a_long_list_of_what_is_left_out_names_text_first() {
         .unwrap();
     let c = serde_json::to_value(&c).unwrap();
     assert_eq!(c["left_out"][0]["action"]["target"], json!("edit:Zip"));
-    assert_eq!((c["left_out"].as_array().unwrap().len(), &c["left_out_more"]), (64, &json!(7)));
+    assert_eq!(
+        (c["left_out"].as_array().unwrap().len(), &c["left_out_more"]),
+        (64, &json!(7))
+    );
 }

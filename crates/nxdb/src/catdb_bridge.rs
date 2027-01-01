@@ -160,15 +160,12 @@ pub fn build_catdb_bridge(
         if total > MAX_BRIDGE_JSON_BYTES {
             return Err(too_large());
         }
-        categories
-            .entry(category.clone())
-            .or_default()
-            .push(CatDbBridgeEntry {
-                doc_key: doc_key.clone(),
-                category: category.clone(),
-                snippet: bounded,
-                nxdb_partition_sha256: part_sha.clone(),
-            });
+        categories.entry(category.clone()).or_default().push(CatDbBridgeEntry {
+            doc_key: doc_key.clone(),
+            category: category.clone(),
+            snippet: bounded,
+            nxdb_partition_sha256: part_sha.clone(),
+        });
     }
 
     let hex = compute_manifest_digest(source_nxdb_id, &categories);
@@ -182,15 +179,13 @@ pub fn build_catdb_bridge(
 
 /// The message for a manifest over the limit that every reader has.
 fn too_large() -> String {
-    "the excerpts are over the 64 MiB that a bridge file may have: use a smaller --max-snippet; nothing was written".into()
+    "the excerpts are over the 64 MiB that a bridge file may have: use a smaller --max-snippet; nothing was written"
+        .into()
 }
 
 fn is_allowlisted_part_filename(name: &str) -> bool {
     let bytes = name.as_bytes();
-    bytes.len() == 13
-        && bytes[0] == b'p'
-        && bytes[1..7].iter().all(|b| b.is_ascii_digit())
-        && &bytes[7..] == b".nxdbp"
+    bytes.len() == 13 && bytes[0] == b'p' && bytes[1..7].iter().all(|b| b.is_ascii_digit()) && &bytes[7..] == b".nxdbp"
 }
 
 /// Read a real on-disk NXDB store directory (`<store_dir>/parts/pXXXXXX.nxdbp`),
@@ -198,16 +193,10 @@ fn is_allowlisted_part_filename(name: &str) -> bool {
 ///
 /// # Errors
 /// As [`store_records`]; a partition that is not in `parts/` because of its tier: an export without it would look complete.
-pub fn bridge_nxdb_store_dir(
-    store_dir: &Path,
-    max_snippet_bytes: usize,
-) -> Result<DbrtBridgeManifest, String> {
+pub fn bridge_nxdb_store_dir(store_dir: &Path, max_snippet_bytes: usize) -> Result<DbrtBridgeManifest, String> {
     crate::store::tiers::refuse_if_tiered(store_dir)?;
     let records = store_records(store_dir)?;
-    let source_id = store_dir
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("nxdb-store");
+    let source_id = store_dir.file_name().and_then(|s| s.to_str()).unwrap_or("nxdb-store");
     build_catdb_bridge(source_id, &records, max_snippet_bytes)
 }
 
@@ -239,8 +228,8 @@ fn store_records(store_dir: &Path) -> Result<Vec<(String, String, String, String
     let mut records: Vec<(String, String, String, String)> = Vec::new();
     for fname in &part_files {
         let ppath = parts_dir.join(fname);
-        let mut reader = PartitionReader::open(&ppath)
-            .map_err(|e| format!("partition {fname} failed verification: {e}"))?;
+        let mut reader =
+            PartitionReader::open(&ppath).map_err(|e| format!("partition {fname} failed verification: {e}"))?;
         let root_hex = reader.manifest().root.clone();
         let category = reader
             .manifest()
@@ -254,8 +243,7 @@ fn store_records(store_dir: &Path) -> Result<Vec<(String, String, String, String
             reader
                 .copy_segment("docs/jsonl", &mut raw)
                 .map_err(|e| format!("partition {fname} docs/jsonl integrity error: {e}"))?;
-            let text = std::str::from_utf8(&raw)
-                .map_err(|_| format!("partition {fname} docs/jsonl is not UTF-8"))?;
+            let text = std::str::from_utf8(&raw).map_err(|_| format!("partition {fname} docs/jsonl is not UTF-8"))?;
             for (line_idx, line) in text.lines().enumerate() {
                 if line.trim().is_empty() {
                     continue;
@@ -263,18 +251,14 @@ fn store_records(store_dir: &Path) -> Result<Vec<(String, String, String, String
                 if records.len() >= MAX_BRIDGE_DOCS {
                     return Err("catdb bridge exceeded 100,000 document cap (CWE-400)".into());
                 }
-                let val: serde_json::Value = serde_json::from_str(line)
-                    .map_err(|_| format!("partition {fname} has malformed JSONL row"))?;
+                let val: serde_json::Value =
+                    serde_json::from_str(line).map_err(|_| format!("partition {fname} has malformed JSONL row"))?;
                 let doc_key = match val.get("id") {
                     Some(serde_json::Value::Number(n)) => format!("doc-{n}"),
                     Some(serde_json::Value::String(s)) => s.clone(),
                     _ => format!("{fname}-row-{line_idx}"),
                 };
-                let snippet = val
-                    .get("text")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
+                let snippet = val.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 records.push((doc_key, category.clone(), snippet, root_hex.clone()));
             }
         }
@@ -385,7 +369,10 @@ impl DbrtBridgeManifest {
                             .map_err(|why| format!("bridge entry {:?} cannot be checked: {why}", e.doc_key))?;
                     }
                     // SECURITY: the key is store-derived text; Debug-quote it so it cannot inject lines (CWE-117).
-                    return Err(format!("bridge entry {:?} does not match the store (CWE-345)", e.doc_key));
+                    return Err(format!(
+                        "bridge entry {:?} does not match the store (CWE-345)",
+                        e.doc_key
+                    ));
                 }
                 n += 1;
             }
@@ -482,7 +469,10 @@ mod tests {
         let first = forged.categories.values_mut().next().unwrap().first_mut().unwrap();
         first.snippet = "forged text".into();
         forged.manifest_sha256 = compute_manifest_digest(&forged.source_nxdb_id, &forged.categories);
-        assert!(forged.verify_against_store(&base).unwrap_err().contains("does not match"));
+        assert!(forged
+            .verify_against_store(&base)
+            .unwrap_err()
+            .contains("does not match"));
         let hits = query_catdb_bridge(&reloaded, "systems/", "northpole");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].doc_key, "doc-102");
@@ -511,7 +501,9 @@ mod tests {
         let m = build_catdb_bridge("s", &[rec(0, "é".repeat(100))], 65).unwrap();
         assert_eq!(m.categories["a"][0].snippet, "é".repeat(32));
         let many: Vec<_> = (0..1100).map(|i| rec(i, "x".repeat(65_536))).collect();
-        assert!(build_catdb_bridge("s", &many, 65_536).unwrap_err().contains("--max-snippet"));
+        assert!(build_catdb_bridge("s", &many, 65_536)
+            .unwrap_err()
+            .contains("--max-snippet"));
         assert!(build_catdb_bridge("s", &many, 4096).is_ok());
         // 40 MB of quotation marks take 80 MB in the file.
         let quotes: Vec<_> = (0..640).map(|i| rec(i, "\"".repeat(65_536))).collect();

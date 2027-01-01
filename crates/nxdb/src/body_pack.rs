@@ -1096,10 +1096,38 @@ pub fn verify(p: &Pack, trusted: &[String], own_key: Option<&str>, policy: Polic
 /// list and matching as P2P-AI `embodiedpack.IrreversibleWords` (Go), pinned by the shared vector
 /// `tests/data/enw12-irreversible-vectors.json`. Common harmless menu words are listed only as phrases.
 pub const IRREVERSIBLE_WORDS: &[&str] = &[
-    "send", "pay", "payment", "purchase", "buy", "checkout", "place order", "donate", "transfer", "withdraw",
-    "publish", "post", "tweet", "share", "submit",
-    "delete", "erase", "wipe", "remove", "uninstall", "format disk", "format drive", "empty trash", "empty recycle bin",
-    "password", "passcode", "credentials", "2fa", "mfa", "unsubscribe", "close account", "deactivate",
+    "send",
+    "pay",
+    "payment",
+    "purchase",
+    "buy",
+    "checkout",
+    "place order",
+    "donate",
+    "transfer",
+    "withdraw",
+    "publish",
+    "post",
+    "tweet",
+    "share",
+    "submit",
+    "delete",
+    "erase",
+    "wipe",
+    "remove",
+    "uninstall",
+    "format disk",
+    "format drive",
+    "empty trash",
+    "empty recycle bin",
+    "password",
+    "passcode",
+    "credentials",
+    "2fa",
+    "mfa",
+    "unsubscribe",
+    "close account",
+    "deactivate",
 ];
 
 /// The LAST element of a selector (`role:Name/role:Name`): from the last `/` after which a role begins to the end.
@@ -1141,7 +1169,9 @@ pub fn target_irreversible(target: &str) -> bool {
             Some("") => true,
             // A phrase ("place order"): its other words must follow in the name.
             Some(rest) => rest.strip_prefix(' ').is_some_and(|more| {
-                more.split(' ').enumerate().all(|(n, w)| words.get(at + 1 + n) == Some(&w))
+                more.split(' ')
+                    .enumerate()
+                    .all(|(n, w)| words.get(at + 1 + n) == Some(&w))
             }),
             None => false,
         })
@@ -1275,7 +1305,10 @@ pub fn irreversible_skills(segment: &str) -> Result<Vec<String>, String> {
         if steps.len() > 512 {
             return Err(err("bad_skills_segment"));
         }
-        let mut targets = steps.iter().flatten().filter_map(|st| st.action.as_ref()?.target.as_deref());
+        let mut targets = steps
+            .iter()
+            .flatten()
+            .filter_map(|st| st.action.as_ref()?.target.as_deref());
         if targets.any(target_irreversible) {
             out.push(s.name.unwrap_or_default());
         }
@@ -1389,7 +1422,8 @@ mod cross_language_vectors {
 
     #[test]
     fn signed_head_text_matches_shared_cross_language_vectors() {
-        let doc: Value = serde_json::from_str(include_str!("../tests/data/embodied-pack-cross-language-vectors.json")).unwrap();
+        let doc: Value =
+            serde_json::from_str(include_str!("../tests/data/embodied-pack-cross-language-vectors.json")).unwrap();
         for case in doc["head_cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
             let text = case["head"].as_str().unwrap();

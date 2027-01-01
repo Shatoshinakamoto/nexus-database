@@ -291,7 +291,9 @@ pub fn load_or_create_key(dir: &Path) -> Result<(Ed25519KeyPair, bool), SignErro
         let f = std::fs::File::open(&path).map_err(|_| SignError("io"))?;
         #[cfg(unix)]
         let opened = f.metadata().map_err(|_| SignError("io"))?;
-        f.take(MAX_KEY_FILE).read_to_end(&mut bytes).map_err(|_| SignError("io"))?;
+        f.take(MAX_KEY_FILE)
+            .read_to_end(&mut bytes)
+            .map_err(|_| SignError("io"))?;
         let key = Ed25519KeyPair::from_pkcs8(&bytes).map_err(|_| SignError("bad_key"))?;
         // SECURITY: a key that other accounts can read or replace, or that another account owns, is refused: never
         // used, and never quietly repaired, because it may already have been copied (CWE-732, CWE-345). The check is
@@ -399,7 +401,10 @@ pub fn read_signature(path: &Path) -> Result<Signature, SignError> {
 ///
 /// Security: strict 64-lowercase-hex-per-key format (CWE-20, CWE-180) and a hard count cap (MAX_TRUSTED), so a
 /// hostile or fat-fingered file cannot allocate without bound (CWE-400).
-fn parse_hex_keys<'a>(values: impl IntoIterator<Item = &'a str>, bad: &'static str) -> Result<Vec<[u8; 32]>, SignError> {
+fn parse_hex_keys<'a>(
+    values: impl IntoIterator<Item = &'a str>,
+    bad: &'static str,
+) -> Result<Vec<[u8; 32]>, SignError> {
     let mut out = Vec::new();
     for v in values {
         let v = v.trim();
@@ -713,7 +718,10 @@ mod tests {
         let (key, _) = load_or_create_key(&d.join("keys")).unwrap();
         let mut b = std::fs::read(&p).unwrap();
         // Change one byte of the content itself; the manifest still agrees with its own root.
-        let at = b.windows(9).position(|w| w == b"that will").expect("content is stored as given");
+        let at = b
+            .windows(9)
+            .position(|w| w == b"that will")
+            .expect("content is stored as given");
         b[at] ^= 1;
         std::fs::write(&p, &b).unwrap();
         assert!(PartitionReader::open(&p).is_ok(), "the manifest alone looks fine");

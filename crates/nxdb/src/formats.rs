@@ -76,7 +76,10 @@ impl Format {
 
 /// Detects the format from the first bytes (`head`) and the file name.
 pub fn detect(head: &[u8], file_name: &str) -> Format {
-    let ext = file_name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let ext = file_name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
     if head.starts_with(b"GGUF") {
         return Format::Gguf;
     }
@@ -190,7 +193,9 @@ fn parse_safetensors(f: &mut File, file_len: u64) -> Result<(u64, Vec<StTensor>)
     let mut json = vec![0u8; n as usize];
     f.read_exact(&mut json)?;
     let v: serde_json::Value = serde_json::from_slice(&json).map_err(|_| invalid("safetensors header is not JSON"))?;
-    let obj = v.as_object().ok_or_else(|| invalid("safetensors header is not an object"))?;
+    let obj = v
+        .as_object()
+        .ok_or_else(|| invalid("safetensors header is not an object"))?;
     let data_start = 8 + n;
     let data_len = file_len - data_start;
     let mut out = Vec::new();
@@ -199,9 +204,14 @@ fn parse_safetensors(f: &mut File, file_len: u64) -> Result<(u64, Vec<StTensor>)
             continue;
         }
         let dtype = t["dtype"].as_str().ok_or_else(|| invalid("tensor without dtype"))?;
-        let offs = t["data_offsets"].as_array().filter(|a| a.len() == 2).ok_or_else(|| invalid("tensor without data_offsets"))?;
+        let offs = t["data_offsets"]
+            .as_array()
+            .filter(|a| a.len() == 2)
+            .ok_or_else(|| invalid("tensor without data_offsets"))?;
         let (b, e) = (offs[0].as_u64(), offs[1].as_u64());
-        let (Some(b), Some(e)) = (b, e) else { return Err(invalid("bad data_offsets")) };
+        let (Some(b), Some(e)) = (b, e) else {
+            return Err(invalid("bad data_offsets"));
+        };
         if b > e || e > data_len {
             return Err(invalid("tensor range lies outside the file"));
         }
@@ -212,7 +222,13 @@ fn parse_safetensors(f: &mut File, file_len: u64) -> Result<(u64, Vec<StTensor>)
         if dtype.len() > 32 || out.len() >= 1_000_000 {
             return Err(invalid("safetensors header above its caps"));
         }
-        out.push(StTensor { name: k.clone(), dtype: dtype.to_string(), shape, begin: b, end: e });
+        out.push(StTensor {
+            name: k.clone(),
+            dtype: dtype.to_string(),
+            shape,
+            begin: b,
+            end: e,
+        });
     }
     out.sort_by(|a, b| a.begin.cmp(&b.begin).then(a.end.cmp(&b.end)).then(a.name.cmp(&b.name)));
     let mut prev = 0u64;
@@ -237,7 +253,13 @@ struct Cut {
 fn st_cuts(data_start: u64, ts: Vec<StTensor>) -> Vec<Cut> {
     ts.into_iter()
         .filter(|t| t.end > t.begin)
-        .map(|t| Cut { name: t.name, dtype: t.dtype, dims: t.shape, begin: data_start + t.begin, end: data_start + t.end })
+        .map(|t| Cut {
+            name: t.name,
+            dtype: t.dtype,
+            dims: t.shape,
+            begin: data_start + t.begin,
+            end: data_start + t.end,
+        })
         .collect()
 }
 
@@ -269,8 +291,13 @@ impl Pb<'_> {
         Err(invalid("protobuf varint too long"))
     }
     fn skip(&mut self, n: u64, end: u64) -> Result<()> {
-        let to = self.pos.checked_add(n).filter(|t| *t <= end).ok_or_else(|| invalid("protobuf field overruns its parent"))?;
-        self.r.seek_relative(i64::try_from(n).map_err(|_| invalid("skip too large"))?)?;
+        let to = self
+            .pos
+            .checked_add(n)
+            .filter(|t| *t <= end)
+            .ok_or_else(|| invalid("protobuf field overruns its parent"))?;
+        self.r
+            .seek_relative(i64::try_from(n).map_err(|_| invalid("skip too large"))?)?;
         self.pos = to;
         Ok(())
     }
@@ -306,7 +333,10 @@ impl Pb<'_> {
 /// Everything else (graph nodes, metadata, small tensors) stays in the gaps. Any framing doubt is an `Err` and the
 /// caller stores the file whole. Initialisers kept in external files are not embedded and are not cut.
 fn parse_onnx(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
-    let mut p = Pb { r: BufReader::new(f), pos: 0 };
+    let mut p = Pb {
+        r: BufReader::new(f),
+        pos: 0,
+    };
     let mut out = Vec::new();
     // ModelProto: field 7 = graph.
     while p.pos < file_len {
@@ -395,7 +425,13 @@ fn onnx_tensor(p: &mut Pb, end: u64, out: &mut Vec<Cut>) -> Result<()> {
             if out.len() >= ONNX_MAX_TENSORS {
                 return Err(invalid("too many tensors"));
             }
-            out.push(Cut { name, dtype: format!("onnx{dtype}"), dims, begin, end: begin + n });
+            out.push(Cut {
+                name,
+                dtype: format!("onnx{dtype}"),
+                dims,
+                begin,
+                end: begin + n,
+            });
         }
     }
     Ok(())
@@ -406,10 +442,14 @@ const ZIP_MIN_ENTRY: u64 = 4096;
 const ZIP_MAX_CD: u64 = 64 << 20;
 
 fn le16(b: &[u8], o: usize) -> Result<u64> {
-    b.get(o..o + 2).map(|x| u64::from(u16::from_le_bytes([x[0], x[1]]))).ok_or_else(|| invalid("zip record is truncated"))
+    b.get(o..o + 2)
+        .map(|x| u64::from(u16::from_le_bytes([x[0], x[1]])))
+        .ok_or_else(|| invalid("zip record is truncated"))
 }
 fn le32(b: &[u8], o: usize) -> Result<u64> {
-    b.get(o..o + 4).map(|x| u64::from(u32::from_le_bytes([x[0], x[1], x[2], x[3]]))).ok_or_else(|| invalid("zip record is truncated"))
+    b.get(o..o + 4)
+        .map(|x| u64::from(u32::from_le_bytes([x[0], x[1], x[2], x[3]])))
+        .ok_or_else(|| invalid("zip record is truncated"))
 }
 fn le64(b: &[u8], o: usize) -> Result<u64> {
     b.get(o..o + 8)
@@ -431,7 +471,11 @@ fn parse_zip(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
         .rev()
         .find(|&i| tail[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])
         .ok_or_else(|| invalid("no zip end record"))?;
-    let (mut count, mut cd_size, mut cd_off) = (le16(&tail, eocd + 10)?, le32(&tail, eocd + 12)?, le32(&tail, eocd + 16)?);
+    let (mut count, mut cd_size, mut cd_off) = (
+        le16(&tail, eocd + 10)?,
+        le32(&tail, eocd + 12)?,
+        le32(&tail, eocd + 16)?,
+    );
     if count == 0xFFFF || cd_size == 0xFFFF_FFFF || cd_off == 0xFFFF_FFFF {
         // zip64: locator sits right before the end record and points at the zip64 end record.
         let loc = eocd.checked_sub(20).ok_or_else(|| invalid("no zip64 locator"))?;
@@ -466,10 +510,20 @@ fn parse_zip(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
             return Err(invalid("bad zip directory entry"));
         }
         let (flags, method) = (le16(&cd, at + 8)?, le16(&cd, at + 10)?);
-        let (mut csize, mut usize_, nlen, elen, clen, mut lho) =
-            (le32(&cd, at + 20)?, le32(&cd, at + 24)?, le16(&cd, at + 28)? as usize, le16(&cd, at + 30)? as usize, le16(&cd, at + 32)? as usize, le32(&cd, at + 42)?);
-        let name_b = cd.get(at + 46..at + 46 + nlen).ok_or_else(|| invalid("zip name is truncated"))?;
-        let extra = cd.get(at + 46 + nlen..at + 46 + nlen + elen).ok_or_else(|| invalid("zip extra is truncated"))?;
+        let (mut csize, mut usize_, nlen, elen, clen, mut lho) = (
+            le32(&cd, at + 20)?,
+            le32(&cd, at + 24)?,
+            le16(&cd, at + 28)? as usize,
+            le16(&cd, at + 30)? as usize,
+            le16(&cd, at + 32)? as usize,
+            le32(&cd, at + 42)?,
+        );
+        let name_b = cd
+            .get(at + 46..at + 46 + nlen)
+            .ok_or_else(|| invalid("zip name is truncated"))?;
+        let extra = cd
+            .get(at + 46 + nlen..at + 46 + nlen + elen)
+            .ok_or_else(|| invalid("zip extra is truncated"))?;
         // zip64 extended info (id 1): values appear, in order, for each 32-bit field that was 0xFFFFFFFF.
         let mut e = 0usize;
         while e + 4 <= extra.len() {
@@ -487,7 +541,13 @@ fn parse_zip(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
         }
         at += 46 + nlen + elen + clen;
         let name = String::from_utf8_lossy(name_b).into_owned();
-        if method != 0 || flags & 1 != 0 || csize != usize_ || name.ends_with('/') || name.ends_with(".pkl") || csize < ZIP_MIN_ENTRY {
+        if method != 0
+            || flags & 1 != 0
+            || csize != usize_
+            || name.ends_with('/')
+            || name.ends_with(".pkl")
+            || csize < ZIP_MIN_ENTRY
+        {
             continue;
         }
         f.seek(SeekFrom::Start(lho))?;
@@ -497,7 +557,10 @@ fn parse_zip(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
             return Err(invalid("bad zip local header"));
         }
         let begin = lho + 30 + le16(&lh, 26)? + le16(&lh, 28)?;
-        let end = begin.checked_add(csize).filter(|e| *e <= file_len).ok_or_else(|| invalid("zip entry outside the file"))?;
+        let end = begin
+            .checked_add(csize)
+            .filter(|e| *e <= file_len)
+            .ok_or_else(|| invalid("zip entry outside the file"))?;
         let seg_name: String = name.chars().map(|c| if c == '/' { ':' } else { c }).collect();
         if !seen.insert(seg_name.clone()) {
             return Err(invalid("duplicate zip entry names"));
@@ -505,7 +568,13 @@ fn parse_zip(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
         if out.len() >= 1_000_000 {
             return Err(invalid("too many zip entries"));
         }
-        out.push(Cut { name: seg_name, dtype: "zip-entry".into(), dims: Vec::new(), begin, end });
+        out.push(Cut {
+            name: seg_name,
+            dtype: "zip-entry".into(),
+            dims: Vec::new(),
+            begin,
+            end,
+        });
     }
     out.sort_by_key(|c| c.begin);
     if out.windows(2).any(|w| w[0].end > w[1].begin) {
@@ -513,8 +582,6 @@ fn parse_zip(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
     }
     Ok(out)
 }
-
-
 
 const MAX_NATIVE_HEADER: u64 = 64 << 20;
 const MAX_NATIVE_TENSORS: usize = 1_000_000;
@@ -538,26 +605,46 @@ fn parse_dbrt(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
     let mut json = vec![0u8; hlen as usize];
     f.read_exact(&mut json)?;
     let v: serde_json::Value = serde_json::from_slice(&json).map_err(|_| invalid("dbrt header is not JSON"))?;
-    let tensors = v.get("tensors").and_then(|t| t.as_object()).ok_or_else(|| invalid("dbrt missing tensors"))?;
+    let tensors = v
+        .get("tensors")
+        .and_then(|t| t.as_object())
+        .ok_or_else(|| invalid("dbrt missing tensors"))?;
     if tensors.len() > MAX_NATIVE_TENSORS {
         return Err(invalid("too many dbrt tensors"));
     }
     let mut out = Vec::new();
     for (name, e) in tensors {
-        let dtype = e.get("dtype").and_then(|x| x.as_str()).ok_or_else(|| invalid("dbrt tensor missing dtype"))?;
-        let offset = e.get("offset").and_then(|x| x.as_u64()).ok_or_else(|| invalid("dbrt tensor missing offset"))?;
-        let nbytes = e.get("nbytes").and_then(|x| x.as_u64()).ok_or_else(|| invalid("dbrt tensor missing nbytes"))?;
+        let dtype = e
+            .get("dtype")
+            .and_then(|x| x.as_str())
+            .ok_or_else(|| invalid("dbrt tensor missing dtype"))?;
+        let offset = e
+            .get("offset")
+            .and_then(|x| x.as_u64())
+            .ok_or_else(|| invalid("dbrt tensor missing offset"))?;
+        let nbytes = e
+            .get("nbytes")
+            .and_then(|x| x.as_u64())
+            .ok_or_else(|| invalid("dbrt tensor missing nbytes"))?;
         let dims: Vec<u64> = e
             .get("shape")
             .and_then(|s| s.as_array())
             .map(|a| a.iter().filter_map(|x| x.as_u64()).collect())
             .unwrap_or_default();
-        let end = offset.checked_add(nbytes).ok_or_else(|| invalid("dbrt tensor overflow"))?;
+        let end = offset
+            .checked_add(nbytes)
+            .ok_or_else(|| invalid("dbrt tensor overflow"))?;
         if offset < data_floor || end > file_len {
             return Err(invalid("dbrt tensor outside file"));
         }
         if nbytes > 0 {
-            out.push(Cut { name: name.clone(), dtype: dtype.to_string(), dims, begin: offset, end });
+            out.push(Cut {
+                name: name.clone(),
+                dtype: dtype.to_string(),
+                dims,
+                begin: offset,
+                end,
+            });
         }
     }
     out.sort_by_key(|c| c.begin);
@@ -582,8 +669,12 @@ fn parse_nexus(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
     let man_len = u64::from(u32::from_le_bytes(hdr[16..20].try_into().unwrap()));
     let pay_off = u64::from(u32::from_le_bytes(hdr[20..24].try_into().unwrap()));
     let pay_len = u64::from_le_bytes(hdr[24..32].try_into().unwrap());
-    let man_end = man_off.checked_add(man_len).ok_or_else(|| invalid("nexus manifest overflow"))?;
-    let pay_end = pay_off.checked_add(pay_len).ok_or_else(|| invalid("nexus payload overflow"))?;
+    let man_end = man_off
+        .checked_add(man_len)
+        .ok_or_else(|| invalid("nexus manifest overflow"))?;
+    let pay_end = pay_off
+        .checked_add(pay_len)
+        .ok_or_else(|| invalid("nexus payload overflow"))?;
     if man_off < 64 || man_len > MAX_NATIVE_HEADER || man_end > pay_off || pay_end > file_len {
         return Err(invalid("nexus header offsets out of range"));
     }
@@ -591,28 +682,50 @@ fn parse_nexus(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
     let mut json = vec![0u8; man_len as usize];
     f.read_exact(&mut json)?;
     let v: serde_json::Value = serde_json::from_slice(&json).map_err(|_| invalid("nexus manifest is not JSON"))?;
-    let tensors = v.get("tensors").and_then(|t| t.as_array()).ok_or_else(|| invalid("nexus missing tensors"))?;
+    let tensors = v
+        .get("tensors")
+        .and_then(|t| t.as_array())
+        .ok_or_else(|| invalid("nexus missing tensors"))?;
     if tensors.len() > MAX_NATIVE_TENSORS {
         return Err(invalid("too many nexus tensors"));
     }
     let mut out = Vec::with_capacity(tensors.len());
     for t in tensors {
-        let name = t.get("name").and_then(|x| x.as_str()).ok_or_else(|| invalid("nexus tensor missing name"))?;
-        let byte_off = t.get("byte_offset").and_then(|x| x.as_u64()).ok_or_else(|| invalid("nexus missing byte_offset"))?;
-        let byte_len = t.get("byte_len").and_then(|x| x.as_u64()).ok_or_else(|| invalid("nexus missing byte_len"))?;
+        let name = t
+            .get("name")
+            .and_then(|x| x.as_str())
+            .ok_or_else(|| invalid("nexus tensor missing name"))?;
+        let byte_off = t
+            .get("byte_offset")
+            .and_then(|x| x.as_u64())
+            .ok_or_else(|| invalid("nexus missing byte_offset"))?;
+        let byte_len = t
+            .get("byte_len")
+            .and_then(|x| x.as_u64())
+            .ok_or_else(|| invalid("nexus missing byte_len"))?;
         let dtype = t.get("dtype").and_then(|x| x.as_str()).unwrap_or("nexus");
         let dims: Vec<u64> = t
             .get("shape")
             .and_then(|s| s.as_array())
             .map(|a| a.iter().filter_map(|x| x.as_u64()).collect())
             .unwrap_or_default();
-        let begin = pay_off.checked_add(byte_off).ok_or_else(|| invalid("nexus tensor offset overflow"))?;
-        let end = begin.checked_add(byte_len).ok_or_else(|| invalid("nexus tensor end overflow"))?;
+        let begin = pay_off
+            .checked_add(byte_off)
+            .ok_or_else(|| invalid("nexus tensor offset overflow"))?;
+        let end = begin
+            .checked_add(byte_len)
+            .ok_or_else(|| invalid("nexus tensor end overflow"))?;
         if end > pay_end {
             return Err(invalid("nexus tensor outside payload"));
         }
         if byte_len > 0 {
-            out.push(Cut { name: name.to_string(), dtype: dtype.to_string(), dims, begin, end });
+            out.push(Cut {
+                name: name.to_string(),
+                dtype: dtype.to_string(),
+                dims,
+                begin,
+                end,
+            });
         }
     }
     out.sort_by_key(|c| c.begin);
@@ -668,7 +781,6 @@ fn parse_nxm_v2(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
     }
     Ok(out)
 }
-
 
 const TFLITE_MIN_BUFFER: u64 = 4096;
 
@@ -749,7 +861,9 @@ fn parse_tflite(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
     }
     let bufs_field_pos = root_off + u64::from(bufs_foff);
     let bufs_rel = u64::from(read_u32_at(f, file_len, bufs_field_pos)?);
-    let bufs_vec = bufs_field_pos.checked_add(bufs_rel).ok_or_else(|| invalid("tflite buffers vec overflow"))?;
+    let bufs_vec = bufs_field_pos
+        .checked_add(bufs_rel)
+        .ok_or_else(|| invalid("tflite buffers vec overflow"))?;
     let count = u64::from(read_u32_at(f, file_len, bufs_vec)?);
     if count > 1_000_000 {
         return Err(invalid("too many tflite buffers"));
@@ -762,7 +876,9 @@ fn parse_tflite(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
     for i in 0..count {
         let elem_pos = vec_data + i * 4;
         let rel = u64::from(read_u32_at(f, file_len, elem_pos)?);
-        let buf_table = elem_pos.checked_add(rel).ok_or_else(|| invalid("tflite buffer table overflow"))?;
+        let buf_table = elem_pos
+            .checked_add(rel)
+            .ok_or_else(|| invalid("tflite buffer table overflow"))?;
         let (bvt_off, bvt_len) = fb_vtable(f, file_len, buf_table)?;
         // tflite.Buffer field 0 = data ([uint8])
         let data_foff = fb_field_u16(f, file_len, bvt_off, bvt_len, 0)?;
@@ -771,10 +887,15 @@ fn parse_tflite(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
         }
         let data_field_pos = buf_table + u64::from(data_foff);
         let data_rel = u64::from(read_u32_at(f, file_len, data_field_pos)?);
-        let data_vec = data_field_pos.checked_add(data_rel).ok_or_else(|| invalid("tflite data vec overflow"))?;
+        let data_vec = data_field_pos
+            .checked_add(data_rel)
+            .ok_or_else(|| invalid("tflite data vec overflow"))?;
         let byte_len = u64::from(read_u32_at(f, file_len, data_vec)?);
         let begin = data_vec + 4;
-        let end = begin.checked_add(byte_len).filter(|e| *e <= file_len).ok_or_else(|| invalid("tflite data truncated"))?;
+        let end = begin
+            .checked_add(byte_len)
+            .filter(|e| *e <= file_len)
+            .ok_or_else(|| invalid("tflite data truncated"))?;
         if byte_len >= TFLITE_MIN_BUFFER {
             out.push(Cut {
                 name: format!("buf_{i}"),
@@ -873,7 +994,9 @@ pub fn import_dir(src: &Path, dest: &Path) -> Result<AnyImport> {
     for (rel, path) in files {
         let mut f = File::open(&path)?;
         let len = f.metadata()?.len();
-        total_bytes = total_bytes.checked_add(len).ok_or_else(|| invalid("folder size overflow"))?;
+        total_bytes = total_bytes
+            .checked_add(len)
+            .ok_or_else(|| invalid("folder size overflow"))?;
         let mut head = vec![0u8; 64.min(len as usize)];
         f.read_exact(&mut head)?;
         let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -883,11 +1006,16 @@ pub fn import_dir(src: &Path, dest: &Path) -> Result<AnyImport> {
             match fmt {
                 Format::Safetensors => {
                     f.seek(std::io::SeekFrom::Start(0))?;
-                    parse_safetensors(&mut f, len).ok().map(|(ds, ts)| ("st", st_cuts(ds, ts)))
+                    parse_safetensors(&mut f, len)
+                        .ok()
+                        .map(|(ds, ts)| ("st", st_cuts(ds, ts)))
                 }
                 Format::Onnx => {
                     f.seek(std::io::SeekFrom::Start(0))?;
-                    parse_onnx(&mut f, len).ok().filter(|c| !c.is_empty()).map(|c| ("onnx", c))
+                    parse_onnx(&mut f, len)
+                        .ok()
+                        .filter(|c| !c.is_empty())
+                        .map(|c| ("onnx", c))
                 }
                 Format::TorchPickle => {
                     f.seek(std::io::SeekFrom::Start(0))?;
@@ -895,19 +1023,31 @@ pub fn import_dir(src: &Path, dest: &Path) -> Result<AnyImport> {
                 }
                 Format::Dbrt => {
                     f.seek(std::io::SeekFrom::Start(0))?;
-                    parse_dbrt(&mut f, len).ok().filter(|c| !c.is_empty()).map(|c| ("dbrt", c))
+                    parse_dbrt(&mut f, len)
+                        .ok()
+                        .filter(|c| !c.is_empty())
+                        .map(|c| ("dbrt", c))
                 }
                 Format::NexusV1 => {
                     f.seek(std::io::SeekFrom::Start(0))?;
-                    parse_nexus(&mut f, len).ok().filter(|c| !c.is_empty()).map(|c| ("nexus", c))
+                    parse_nexus(&mut f, len)
+                        .ok()
+                        .filter(|c| !c.is_empty())
+                        .map(|c| ("nexus", c))
                 }
                 Format::NxmV2 => {
                     f.seek(std::io::SeekFrom::Start(0))?;
-                    parse_nxm_v2(&mut f, len).ok().filter(|c| !c.is_empty()).map(|c| ("nxm", c))
+                    parse_nxm_v2(&mut f, len)
+                        .ok()
+                        .filter(|c| !c.is_empty())
+                        .map(|c| ("nxm", c))
                 }
                 Format::Tflite => {
                     f.seek(std::io::SeekFrom::Start(0))?;
-                    parse_tflite(&mut f, len).ok().filter(|c| !c.is_empty()).map(|c| ("tflite", c))
+                    parse_tflite(&mut f, len)
+                        .ok()
+                        .filter(|c| !c.is_empty())
+                        .map(|c| ("tflite", c))
                 }
                 _ => None,
             }
@@ -917,7 +1057,13 @@ pub fn import_dir(src: &Path, dest: &Path) -> Result<AnyImport> {
         if let Some((_, ref cuts)) = layout {
             total_cuts += cuts.len();
         }
-        prepared.push(PreparedFile { rel, path, fmt, len, layout });
+        prepared.push(PreparedFile {
+            rel,
+            path,
+            fmt,
+            len,
+            layout,
+        });
     }
 
     let cb = chunk_for(total_bytes.max(1));
@@ -949,7 +1095,10 @@ pub fn import_dir(src: &Path, dest: &Path) -> Result<AnyImport> {
                             } else {
                                 format!("f/{fi}/{prefix}/gap/{ci}")
                             };
-                            let mut hr = HashingReader { inner: &mut rd, hasher: &mut file_hasher };
+                            let mut hr = HashingReader {
+                                inner: &mut rd,
+                                hasher: &mut file_hasher,
+                            };
                             w.add_segment(&gap, SegmentKind::Meta, BTreeMap::new(), &mut hr, c.begin - cursor)?;
                             segs.push(gap);
                         }
@@ -962,11 +1111,23 @@ pub fn import_dir(src: &Path, dest: &Path) -> Result<AnyImport> {
                         };
                         let attrs = BTreeMap::from([
                             ("dtype".to_string(), c.dtype.clone()),
-                            ("dims".to_string(), c.dims.iter().map(u64::to_string).collect::<Vec<_>>().join("x")),
-                            ("tensor_name".to_string(), c.name.chars().take(1024).filter(|ch| !ch.is_control()).collect()),
-                            ("file_rel".to_string(), pf.rel.chars().take(1024).filter(|ch| !ch.is_control()).collect()),
+                            (
+                                "dims".to_string(),
+                                c.dims.iter().map(u64::to_string).collect::<Vec<_>>().join("x"),
+                            ),
+                            (
+                                "tensor_name".to_string(),
+                                c.name.chars().take(1024).filter(|ch| !ch.is_control()).collect(),
+                            ),
+                            (
+                                "file_rel".to_string(),
+                                pf.rel.chars().take(1024).filter(|ch| !ch.is_control()).collect(),
+                            ),
                         ]);
-                        let mut hr = HashingReader { inner: &mut rd, hasher: &mut file_hasher };
+                        let mut hr = HashingReader {
+                            inner: &mut rd,
+                            hasher: &mut file_hasher,
+                        };
                         w.add_segment(&seg, SegmentKind::Extent, attrs, &mut hr, seg_len)?;
                         segs.push(seg);
                         tensors += 1;
@@ -974,7 +1135,10 @@ pub fn import_dir(src: &Path, dest: &Path) -> Result<AnyImport> {
                     }
                     if pf.len > cursor {
                         let tail = format!("f/{fi}/{prefix}/tail");
-                        let mut hr = HashingReader { inner: &mut rd, hasher: &mut file_hasher };
+                        let mut hr = HashingReader {
+                            inner: &mut rd,
+                            hasher: &mut file_hasher,
+                        };
                         w.add_segment(&tail, SegmentKind::Meta, BTreeMap::new(), &mut hr, pf.len - cursor)?;
                         segs.push(tail);
                     }
@@ -982,10 +1146,16 @@ pub fn import_dir(src: &Path, dest: &Path) -> Result<AnyImport> {
                 None => {
                     let raw = format!("f/{fi}/raw");
                     let attrs = BTreeMap::from([
-                        ("file_rel".to_string(), pf.rel.chars().take(1024).filter(|ch| !ch.is_control()).collect()),
+                        (
+                            "file_rel".to_string(),
+                            pf.rel.chars().take(1024).filter(|ch| !ch.is_control()).collect(),
+                        ),
                         ("source_format".to_string(), pf.fmt.name().to_string()),
                     ]);
-                    let mut hr = HashingReader { inner: &mut rd, hasher: &mut file_hasher };
+                    let mut hr = HashingReader {
+                        inner: &mut rd,
+                        hasher: &mut file_hasher,
+                    };
                     w.add_segment(&raw, SegmentKind::Extent, attrs, &mut hr, pf.len)?;
                     segs.push(raw);
                 }
@@ -1006,14 +1176,26 @@ pub fn import_dir(src: &Path, dest: &Path) -> Result<AnyImport> {
         });
     }
 
-    let fm_bytes = serde_json::to_vec(&FolderManifest { files: manifest_entries })
-        .map_err(|e| invalid(format!("folder manifest encode: {e}")))?;
+    let fm_bytes = serde_json::to_vec(&FolderManifest {
+        files: manifest_entries,
+    })
+    .map_err(|e| invalid(format!("folder manifest encode: {e}")))?;
     let fm_len = fm_bytes.len() as u64;
     let mut fm_cur = std::io::Cursor::new(fm_bytes);
-    w.add_segment("folder/manifest", SegmentKind::Meta, BTreeMap::new(), &mut fm_cur, fm_len)?;
+    w.add_segment(
+        "folder/manifest",
+        SegmentKind::Meta,
+        BTreeMap::new(),
+        &mut fm_cur,
+        fm_len,
+    )?;
 
     let folder_sha = hex(&folder_hasher.finalize());
-    let mode = if any_tensor_aware { "tensor-aware" } else { "stored-whole" };
+    let mode = if any_tensor_aware {
+        "tensor-aware"
+    } else {
+        "stored-whole"
+    };
     w.set_attr("source_format", Format::Folder.name());
     w.set_attr("source_len", &total_bytes.to_string());
     w.set_attr("source_sha256", &folder_sha);
@@ -1037,7 +1219,11 @@ pub fn export_dir(part: &Path, dest: &Path) -> Result<AnyExport> {
     }
     let mut r = PartitionReader::open(part)?;
     let m = r.manifest().clone();
-    let want_sha = m.attrs.get("source_sha256").cloned().ok_or_else(|| invalid("missing source_sha256"))?;
+    let want_sha = m
+        .attrs
+        .get("source_sha256")
+        .cloned()
+        .ok_or_else(|| invalid("missing source_sha256"))?;
     let want_len: u64 = m
         .attrs
         .get("source_len")
@@ -1048,8 +1234,7 @@ pub fn export_dir(part: &Path, dest: &Path) -> Result<AnyExport> {
         .ok_or_else(|| invalid("missing folder/manifest"))?
         .length;
     let fm_raw = r.read_range("folder/manifest", 0, fm_seg_len, MAX_MANIFEST_BYTES)?;
-    let fm: FolderManifest =
-        serde_json::from_slice(&fm_raw).map_err(|_| invalid("invalid folder/manifest JSON"))?;
+    let fm: FolderManifest = serde_json::from_slice(&fm_raw).map_err(|_| invalid("invalid folder/manifest JSON"))?;
 
     let tmp_dir = temp_path_for(dest)?;
     std::fs::create_dir_all(&tmp_dir)?;
@@ -1083,7 +1268,9 @@ pub fn export_dir(part: &Path, dest: &Path) -> Result<AnyExport> {
                     entry.rel
                 )));
             }
-            total_bytes = total_bytes.checked_add(n).ok_or_else(|| invalid("folder length overflow"))?;
+            total_bytes = total_bytes
+                .checked_add(n)
+                .ok_or_else(|| invalid("folder length overflow"))?;
             folder_hasher.update(entry.rel.as_bytes());
             folder_hasher.update(b"\0");
             folder_hasher.update(n.to_le_bytes());
@@ -1155,35 +1342,59 @@ pub fn import_any(src: &Path, dest: &Path) -> Result<AnyImport> {
     let layout: Option<(&'static str, Vec<Cut>)> = match fmt {
         Format::Safetensors => {
             f.seek(std::io::SeekFrom::Start(0))?;
-            parse_safetensors(&mut f, file_len).ok().map(|(ds, ts)| ("st", st_cuts(ds, ts)))
+            parse_safetensors(&mut f, file_len)
+                .ok()
+                .map(|(ds, ts)| ("st", st_cuts(ds, ts)))
         }
         Format::Onnx => {
             f.seek(std::io::SeekFrom::Start(0))?;
-            parse_onnx(&mut f, file_len).ok().filter(|c| !c.is_empty()).map(|c| ("onnx", c))
+            parse_onnx(&mut f, file_len)
+                .ok()
+                .filter(|c| !c.is_empty())
+                .map(|c| ("onnx", c))
         }
         Format::TorchPickle => {
             f.seek(std::io::SeekFrom::Start(0))?;
-            parse_zip(&mut f, file_len).ok().filter(|c| !c.is_empty()).map(|c| ("pt", c))
+            parse_zip(&mut f, file_len)
+                .ok()
+                .filter(|c| !c.is_empty())
+                .map(|c| ("pt", c))
         }
         Format::Dbrt => {
             f.seek(std::io::SeekFrom::Start(0))?;
-            parse_dbrt(&mut f, file_len).ok().filter(|c| !c.is_empty()).map(|c| ("dbrt", c))
+            parse_dbrt(&mut f, file_len)
+                .ok()
+                .filter(|c| !c.is_empty())
+                .map(|c| ("dbrt", c))
         }
         Format::NexusV1 => {
             f.seek(std::io::SeekFrom::Start(0))?;
-            parse_nexus(&mut f, file_len).ok().filter(|c| !c.is_empty()).map(|c| ("nexus", c))
+            parse_nexus(&mut f, file_len)
+                .ok()
+                .filter(|c| !c.is_empty())
+                .map(|c| ("nexus", c))
         }
         Format::NxmV2 => {
             f.seek(std::io::SeekFrom::Start(0))?;
-            parse_nxm_v2(&mut f, file_len).ok().filter(|c| !c.is_empty()).map(|c| ("nxm", c))
+            parse_nxm_v2(&mut f, file_len)
+                .ok()
+                .filter(|c| !c.is_empty())
+                .map(|c| ("nxm", c))
         }
         Format::Tflite => {
             f.seek(std::io::SeekFrom::Start(0))?;
-            parse_tflite(&mut f, file_len).ok().filter(|c| !c.is_empty()).map(|c| ("tflite", c))
+            parse_tflite(&mut f, file_len)
+                .ok()
+                .filter(|c| !c.is_empty())
+                .map(|c| ("tflite", c))
         }
         _ => None,
     };
-    let mode = if layout.is_some() { "tensor-aware" } else { "stored-whole" };
+    let mode = if layout.is_some() {
+        "tensor-aware"
+    } else {
+        "stored-whole"
+    };
     let seg_guess = layout.as_ref().map(|(_, t)| t.len() * 2 + 4).unwrap_or(2) as u64;
     let reserve = (65_536 + (file_len / cb + seg_guess) * 70 + seg_guess * 1024).min(MAX_MANIFEST_BYTES);
     let mut w = PartitionWriter::create(dest, cb, reserve)?;
@@ -1196,29 +1407,61 @@ pub fn import_any(src: &Path, dest: &Path) -> Result<AnyImport> {
             let mut cursor = 0u64;
             for (i, c) in cuts.iter().enumerate() {
                 if c.begin > cursor {
-                    let gap = if cursor == 0 { format!("{prefix}/header") } else { format!("{prefix}/gap/{i}") };
-                    let mut hr = HashingReader { inner: &mut rd, hasher: &mut hasher };
+                    let gap = if cursor == 0 {
+                        format!("{prefix}/header")
+                    } else {
+                        format!("{prefix}/gap/{i}")
+                    };
+                    let mut hr = HashingReader {
+                        inner: &mut rd,
+                        hasher: &mut hasher,
+                    };
                     w.add_segment(&gap, SegmentKind::Meta, BTreeMap::new(), &mut hr, c.begin - cursor)?;
                 }
                 let len = c.end - c.begin;
-                let seg = if name_ok(&c.name) { format!("tensor/{}", c.name) } else { format!("tensor-idx/{i}") };
+                let seg = if name_ok(&c.name) {
+                    format!("tensor/{}", c.name)
+                } else {
+                    format!("tensor-idx/{i}")
+                };
                 let attrs = BTreeMap::from([
                     ("dtype".to_string(), c.dtype.clone()),
-                    ("dims".to_string(), c.dims.iter().map(u64::to_string).collect::<Vec<_>>().join("x")),
-                    ("tensor_name".to_string(), c.name.chars().take(1024).filter(|ch| !ch.is_control()).collect()),
+                    (
+                        "dims".to_string(),
+                        c.dims.iter().map(u64::to_string).collect::<Vec<_>>().join("x"),
+                    ),
+                    (
+                        "tensor_name".to_string(),
+                        c.name.chars().take(1024).filter(|ch| !ch.is_control()).collect(),
+                    ),
                 ]);
-                let mut hr = HashingReader { inner: &mut rd, hasher: &mut hasher };
+                let mut hr = HashingReader {
+                    inner: &mut rd,
+                    hasher: &mut hasher,
+                };
                 w.add_segment(&seg, SegmentKind::Extent, attrs, &mut hr, len)?;
                 tensors += 1;
                 cursor = c.end;
             }
             if file_len > cursor {
-                let mut hr = HashingReader { inner: &mut rd, hasher: &mut hasher };
-                w.add_segment(&format!("{prefix}/tail"), SegmentKind::Meta, BTreeMap::new(), &mut hr, file_len - cursor)?;
+                let mut hr = HashingReader {
+                    inner: &mut rd,
+                    hasher: &mut hasher,
+                };
+                w.add_segment(
+                    &format!("{prefix}/tail"),
+                    SegmentKind::Meta,
+                    BTreeMap::new(),
+                    &mut hr,
+                    file_len - cursor,
+                )?;
             }
         }
         None => {
-            let mut hr = HashingReader { inner: &mut rd, hasher: &mut hasher };
+            let mut hr = HashingReader {
+                inner: &mut rd,
+                hasher: &mut hasher,
+            };
             if file_len == 0 {
                 return Err(invalid("empty file"));
             }
@@ -1279,12 +1522,20 @@ pub fn export_any(part: &Path, dest: &Path) -> Result<AnyExport> {
         });
     }
     let m = r.manifest().clone();
-    let fmt = m.attrs.get("source_format").cloned().ok_or_else(|| invalid("partition has no source_format"))?;
+    let fmt = m
+        .attrs
+        .get("source_format")
+        .cloned()
+        .ok_or_else(|| invalid("partition has no source_format"))?;
     if fmt == "folder" {
         drop(r);
         return export_dir(part, dest);
     }
-    let want_sha = m.attrs.get("source_sha256").cloned().ok_or_else(|| invalid("missing source_sha256"))?;
+    let want_sha = m
+        .attrs
+        .get("source_sha256")
+        .cloned()
+        .ok_or_else(|| invalid("missing source_sha256"))?;
     let want_len: u64 = m
         .attrs
         .get("source_len")
@@ -1305,7 +1556,11 @@ pub fn export_any(part: &Path, dest: &Path) -> Result<AnyExport> {
     let result = (|| -> Result<AnyExport> {
         let file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         let file = crate::wear::Counted(file);
-        let mut out = HashingWriter { inner: std::io::BufWriter::with_capacity(4 << 20, file), hasher: Sha256::new(), n: 0 };
+        let mut out = HashingWriter {
+            inner: std::io::BufWriter::with_capacity(4 << 20, file),
+            hasher: Sha256::new(),
+            n: 0,
+        };
         for s in &m.segments {
             r.copy_segment(&s.name, &mut out)?;
         }
@@ -1314,9 +1569,16 @@ pub fn export_any(part: &Path, dest: &Path) -> Result<AnyExport> {
         file.0.sync_all()?;
         let sha = hex(&hasher.finalize());
         if sha != want_sha || n != want_len {
-            return Err(PartitionError::Integrity("exported bytes do not match the source SHA-256".into()));
+            return Err(PartitionError::Integrity(
+                "exported bytes do not match the source SHA-256".into(),
+            ));
         }
-        Ok(AnyExport { format: fmt.clone(), bytes: n, sha256: sha, matches_source: true })
+        Ok(AnyExport {
+            format: fmt.clone(),
+            bytes: n,
+            sha256: sha,
+            matches_source: true,
+        })
     })();
     match result {
         Ok(rep) => {
@@ -1390,7 +1652,11 @@ pub const MAX_NXM_COMPONENT: u64 = 512 << 20;
 /// Never hides a second format (CWE-345): records `nxdb_merkle_root` and `component_name` in the
 /// `.nxm` partition manifest and verifies the source partition before wrapping. A partition larger than
 /// [`MAX_NXM_COMPONENT`], which [`extract_nxdb_from_nxm`] would refuse, is refused before it is read (CWE-400).
-pub fn declare_nxdb_in_nxm(nxdb_part: &Path, out_nxm: &Path, component_name: &str) -> std::result::Result<String, String> {
+pub fn declare_nxdb_in_nxm(
+    nxdb_part: &Path,
+    out_nxm: &Path,
+    component_name: &str,
+) -> std::result::Result<String, String> {
     if component_name.is_empty() || component_name.len() > 128 || component_name.contains("..") {
         return Err("invalid component name".into());
     }
@@ -1408,8 +1674,14 @@ pub fn declare_nxdb_in_nxm(nxdb_part: &Path, out_nxm: &Path, component_name: &st
     attrs.insert("nxm_declared_component".into(), "nxdb".into());
     attrs.insert("component_name".into(), component_name.into());
     attrs.insert("nxdb_merkle_root".into(), orig_root.clone());
-    w.add_segment("nxm/nxdb_component", SegmentKind::Extent, attrs, &mut &raw[..], raw.len() as u64)
-        .map_err(|e| e.to_string())?;
+    w.add_segment(
+        "nxm/nxdb_component",
+        SegmentKind::Extent,
+        attrs,
+        &mut &raw[..],
+        raw.len() as u64,
+    )
+    .map_err(|e| e.to_string())?;
     w.finish().map_err(|e| e.to_string())?;
     Ok(orig_root)
 }
@@ -1489,7 +1761,10 @@ mod tests {
         let out = export_any(&d.join("m.nxdbp"), &d.join("back.safetensors")).unwrap();
         assert!(out.matches_source);
         assert_eq!(std::fs::read(d.join("back.safetensors")).unwrap(), src);
-        assert!(export_any(&d.join("m.nxdbp"), &d.join("back.safetensors")).is_err(), "never overwrites");
+        assert!(
+            export_any(&d.join("m.nxdbp"), &d.join("back.safetensors")).is_err(),
+            "never overwrites"
+        );
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1513,16 +1788,25 @@ mod tests {
             let p = d.join(format!("{part}.nxdbp"));
             let back = d.join(format!("{part}.back"));
             let out = export_any(&p, &back).unwrap();
-            assert_eq!((out.format.as_str(), out.matches_source), ("safetensors", true), "{part}");
+            assert_eq!(
+                (out.format.as_str(), out.matches_source),
+                ("safetensors", true),
+                "{part}"
+            );
             assert_eq!(std::fs::read(&back).unwrap(), src, "{part}");
             assert!(export_any(&p, &back).is_err(), "{part}: never overwrites");
             // A name that is no legal segment name is found by its name in both layouts.
-            assert_eq!(read_tensor(&p, "a.weight", 1 << 20).unwrap(), (0..8u8).collect::<Vec<_>>());
+            assert_eq!(
+                read_tensor(&p, "a.weight", 1 << 20).unwrap(),
+                (0..8u8).collect::<Vec<_>>()
+            );
             assert_eq!(read_tensor(&p, "has space", 1 << 20).unwrap(), [7, 8, 9], "{part}");
             assert!(read_tensor(&p, "has spac", 1 << 20).is_err() && read_tensor(&p, "a.weight", 4).is_err());
         }
         // The other way round the answer names the way out.
-        let e = StPartition::open(&d.join("convert.nxdbp"), &Limits::default()).err().unwrap();
+        let e = StPartition::open(&d.join("convert.nxdbp"), &Limits::default())
+            .err()
+            .unwrap();
         assert!(e.contains("nxdb convert export"), "{e}");
         // SECURITY: a changed byte of a tensor is refused and leaves no file (NIST SI-7).
         let mut bytes = std::fs::read(d.join("image.nxdbp")).unwrap();
@@ -1543,12 +1827,19 @@ mod tests {
         std::fs::write(d.join("w.bin"), &evil).unwrap();
         std::fs::write(d.join("m.onnx"), b"\x08\x07\x12\x04test-onnx-bytes").unwrap();
         std::fs::write(d.join("x.unknownfmt"), b"anything at all").unwrap();
-        for (file, fmt) in [("w.bin", Format::TorchPickle), ("m.onnx", Format::Onnx), ("x.unknownfmt", Format::Unknown)] {
+        for (file, fmt) in [
+            ("w.bin", Format::TorchPickle),
+            ("m.onnx", Format::Onnx),
+            ("x.unknownfmt", Format::Unknown),
+        ] {
             let r = import_any(&d.join(file), &d.join(format!("{file}.nxdbp"))).unwrap();
             assert_eq!((r.format, r.mode), (fmt, "stored-whole"));
             let o = export_any(&d.join(format!("{file}.nxdbp")), &d.join(format!("back-{file}"))).unwrap();
             assert!(o.matches_source);
-            assert_eq!(std::fs::read(d.join(file)).unwrap(), std::fs::read(d.join(format!("back-{file}"))).unwrap());
+            assert_eq!(
+                std::fs::read(d.join(file)).unwrap(),
+                std::fs::read(d.join(format!("back-{file}"))).unwrap()
+            );
         }
         assert!(!Path::new("/tmp/NXDB_PWNED").exists());
         std::fs::remove_dir_all(&d).unwrap();
@@ -1692,14 +1983,21 @@ mod tests {
         let d = tmp("diffusers");
         let src_dir = d.join("sd-model");
         std::fs::create_dir_all(src_dir.join("unet")).unwrap();
-        std::fs::write(src_dir.join("model_index.json"), br#"{"_class_name":"StableDiffusionPipeline"}"#).unwrap();
+        std::fs::write(
+            src_dir.join("model_index.json"),
+            br#"{"_class_name":"StableDiffusionPipeline"}"#,
+        )
+        .unwrap();
         std::fs::write(src_dir.join("empty.txt"), b"").unwrap();
         let unet_bytes = make_safetensors(&src_dir.join("unet/diffusion_pytorch_model.safetensors"));
 
         let part = d.join("sd.nxdbp");
         let rep = import_any(&src_dir, &part).unwrap();
         assert_eq!((rep.format, rep.mode, rep.tensors), (Format::Folder, "tensor-aware", 2));
-        assert_eq!(read_tensor(&part, "a.weight", 1 << 20).unwrap(), (0..32u8).collect::<Vec<_>>());
+        assert_eq!(
+            read_tensor(&part, "a.weight", 1 << 20).unwrap(),
+            (0..32u8).collect::<Vec<_>>()
+        );
 
         let out_dir = d.join("sd-back");
         let exp = export_any(&part, &out_dir).unwrap();
@@ -1779,7 +2077,10 @@ mod tests {
         std::fs::write(d.join("m.nxm"), &nxm).unwrap();
         let r3 = import_any(&d.join("m.nxm"), &d.join("m.nxm.nxdbp")).unwrap();
         assert_eq!((r3.format, r3.mode, r3.tensors), (Format::NxmV2, "tensor-aware", 1));
-        assert_eq!(read_tensor(&d.join("m.nxm.nxdbp"), "seg2_tiled_weights", 1 << 20).unwrap(), seg2);
+        assert_eq!(
+            read_tensor(&d.join("m.nxm.nxdbp"), "seg2_tiled_weights", 1 << 20).unwrap(),
+            seg2
+        );
         export_any(&d.join("m.nxm.nxdbp"), &d.join("back.nxm")).unwrap();
         assert_eq!(std::fs::read(d.join("back.nxm")).unwrap(), nxm);
 
@@ -1800,13 +2101,13 @@ mod tests {
         buf.resize(256, 0);
         buf[0..4].copy_from_slice(&56u32.to_le_bytes());
         buf[32..34].copy_from_slice(&14u16.to_le_bytes()); // vtable_size
-        buf[34..36].copy_from_slice(&8u16.to_le_bytes());  // obj_size
+        buf[34..36].copy_from_slice(&8u16.to_le_bytes()); // obj_size
         buf[32 + 4 + 4 * 2..32 + 4 + 4 * 2 + 2].copy_from_slice(&4u16.to_le_bytes()); // slot 4 -> +4
         buf[56..60].copy_from_slice(&24i32.to_le_bytes()); // Model soff -> vtable at 32
-        // buffers vector at 80: rel = 80 - 60 = 20
+                                                           // buffers vector at 80: rel = 80 - 60 = 20
         buf[60..64].copy_from_slice(&20u32.to_le_bytes());
         buf[80..84].copy_from_slice(&2u32.to_le_bytes()); // 2 buffers: buf_0 empty, buf_1 large
-        // elem 0 at 84 -> Buffer0 at 100 (rel = 16); elem 1 at 88 -> Buffer1 at 120 (rel = 32)
+                                                          // elem 0 at 84 -> Buffer0 at 100 (rel = 16); elem 1 at 88 -> Buffer1 at 120 (rel = 32)
         buf[84..88].copy_from_slice(&16u32.to_le_bytes());
         buf[88..92].copy_from_slice(&32u32.to_le_bytes());
         // Buffer0 vtable at 94 (size=4, obj=4), Buffer0 table at 100 (soff = 6)
@@ -1827,7 +2128,10 @@ mod tests {
         std::fs::write(d.join("m.tflite"), &buf).unwrap();
         let r = import_any(&d.join("m.tflite"), &d.join("m.tflite.nxdbp")).unwrap();
         assert_eq!((r.format, r.mode, r.tensors), (Format::Tflite, "tensor-aware", 1));
-        assert_eq!(read_tensor(&d.join("m.tflite.nxdbp"), "buf_1", 1 << 20).unwrap(), payload);
+        assert_eq!(
+            read_tensor(&d.join("m.tflite.nxdbp"), "buf_1", 1 << 20).unwrap(),
+            payload
+        );
         export_any(&d.join("m.tflite.nxdbp"), &d.join("back.tflite")).unwrap();
         assert_eq!(std::fs::read(d.join("back.tflite")).unwrap(), buf);
         std::fs::remove_dir_all(&d).unwrap();
@@ -1848,17 +2152,30 @@ mod tests {
         let data = b"hello nxdb44 composite component";
         let mut a = BTreeMap::new();
         a.insert("role".into(), "test".into());
-        pw.add_segment("meta/test", SegmentKind::Meta, a, &mut &data[..], data.len() as u64).unwrap();
+        pw.add_segment("meta/test", SegmentKind::Meta, a, &mut &data[..], data.len() as u64)
+            .unwrap();
         // Over 3 MB: more chunk hashes than the 4 KiB the manifest had before 2026-12-26.
         let big = vec![7u8; 6_000_001];
-        pw.add_segment("extent/test", SegmentKind::Extent, BTreeMap::new(), &mut &big[..], big.len() as u64).unwrap();
+        pw.add_segment(
+            "extent/test",
+            SegmentKind::Extent,
+            BTreeMap::new(),
+            &mut &big[..],
+            big.len() as u64,
+        )
+        .unwrap();
         let orig_root = pw.finish().unwrap().root;
 
         let nxm = d.join("composite.nxm");
         // One that the reader would refuse is refused before it is read (the test file is a hole without data).
         let large = d.join("large.nxdbp");
-        std::fs::File::create(&large).unwrap().set_len(MAX_NXM_COMPONENT + 1).unwrap();
-        assert!(declare_nxdb_in_nxm(&large, &nxm, "weights-0").unwrap_err().contains("larger than 512 MiB"));
+        std::fs::File::create(&large)
+            .unwrap()
+            .set_len(MAX_NXM_COMPONENT + 1)
+            .unwrap();
+        assert!(declare_nxdb_in_nxm(&large, &nxm, "weights-0")
+            .unwrap_err()
+            .contains("larger than 512 MiB"));
         assert!(!nxm.exists());
         let wrapped_root = declare_nxdb_in_nxm(&part, &nxm, "weights-0").unwrap();
         assert_eq!(wrapped_root, orig_root);

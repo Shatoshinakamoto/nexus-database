@@ -1358,7 +1358,10 @@ mod tests {
         assert!(st2.table.pick("a knight at dawn", 0.5).is_none());
         // A narrow win is no confident pick; a clear one is.
         assert_eq!(
-            st2.table.pick_confident("a knight, pixel sprite", 0.5, CONFIDENT_RATIO).unwrap().id,
+            st2.table
+                .pick_confident("a knight, pixel sprite", 0.5, CONFIDENT_RATIO)
+                .unwrap()
+                .id,
             "pixel-style"
         );
         assert!(st2.table.pick_confident("a knight at dawn", 0.5, f64::NAN).is_none());

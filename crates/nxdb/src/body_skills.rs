@@ -828,7 +828,8 @@ mod tests {
     }
     #[test]
     fn skill_body_shape_matches_shared_cross_language_vectors() {
-        let doc: Value = serde_json::from_str(include_str!("../tests/data/embodied-pack-cross-language-vectors.json")).unwrap();
+        let doc: Value =
+            serde_json::from_str(include_str!("../tests/data/embodied-pack-cross-language-vectors.json")).unwrap();
         for case in doc["skill_body_cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
             let raw = case["body"].as_str().unwrap();
@@ -837,6 +838,4 @@ mod tests {
             assert_eq!(parse_skill_body(&body).is_ok(), expected, "{name}");
         }
     }
-
-
 }

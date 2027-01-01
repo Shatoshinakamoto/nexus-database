@@ -2169,7 +2169,10 @@ impl Lessons {
                             let commit: String = field("commit").chars().take(12).collect();
                             self.lesson_record_fix(
                                 &sig,
-                                &format!("passed again in run {id} (commit {commit}): {}", cut(&field("title"), 512)),
+                                &format!(
+                                    "passed again in run {id} (commit {commit}): {}",
+                                    cut(&field("title"), 512)
+                                ),
                                 "test",
                                 at,
                             )?;

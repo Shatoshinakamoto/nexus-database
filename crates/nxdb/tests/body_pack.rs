@@ -608,16 +608,27 @@ fn the_pack_inbox_follows_the_post_quantum_switch() {
     }
     drop(a);
     // (switch, answer to the Ed25519-only pack)
-    for (n, (env, want)) in [(Some("1"), Some("pq_required")), (Some("0"), None), (None, None)].into_iter().enumerate() {
+    for (n, (env, want)) in [(Some("1"), Some("pq_required")), (Some("0"), None), (None, None)]
+        .into_iter()
+        .enumerate()
+    {
         let db = t.0.join(format!("b{n}"));
         Body::create(&db).unwrap();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_nxdb"));
-        cmd.args(["mcp", "--allow-write", "--body"]).arg(&db).arg("--pack-inbox").arg(&inbox);
+        cmd.args(["mcp", "--allow-write", "--body"])
+            .arg(&db)
+            .arg("--pack-inbox")
+            .arg(&inbox);
         cmd.env_remove(body_pack::REQUIRE_PQ_ENV);
         if let Some(v) = env {
             cmd.env(body_pack::REQUIRE_PQ_ENV, v);
         }
-        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
         let msg = |id: u64, params: Value| {
             json!({"jsonrpc": "2.0", "id": id, "method": "nxdb/pack_import", "params": params}).to_string() + "\n"
         };
@@ -655,7 +666,12 @@ fn irreversible_edges_of_a_peer_are_never_imported_or_planned() {
         .collect();
     let send = act("click", "window:Mail/button:Send");
     let pay = act("click", "button:Pay $4.99/month"); // a name with a slash is one name
-    for (f, x, to) in [(0, act("click", "button:New"), 1), (1, send.clone(), 2), (0, act("click", "button:Basket"), 3), (3, pay.clone(), 4)] {
+    for (f, x, to) in [
+        (0, act("click", "button:New"), 1),
+        (1, send.clone(), 2),
+        (0, act("click", "button:Basket"), 3),
+        (3, pay.clone(), 4),
+    ] {
         for _ in 0..5 {
             a.record(&id[f], &x, &id[to], true).unwrap();
         }
@@ -665,21 +681,36 @@ fn irreversible_edges_of_a_peer_are_never_imported_or_planned() {
     // This version does not even write such steps into a pack ...
     let p = body_pack::export(&a, &apps(), ExportOptions::default(), &k, Some(&pq)).unwrap();
     let mut c = Body::create(&t.0.join("c")).unwrap();
-    let at = body_pack::import(&mut c, &p, std::slice::from_ref(&pk), None, None, ON).unwrap().atlas.unwrap();
+    let at = body_pack::import(&mut c, &p, std::slice::from_ref(&pk), None, None, ON)
+        .unwrap()
+        .atlas
+        .unwrap();
     assert_eq!((at.states_added, at.edges_added, at.edges_refused), (5, 2, 0));
     // ... but another version or program does, so the reader leaves them out as well.
     let mut seg = a.atlas().unwrap().export_peer(&apps(), false).unwrap();
     assert_eq!(seg.edges.len(), 2);
     for (f, x, to) in [(1, send.clone(), 2), (3, pay, 4)] {
         let (from, action, to) = (id[f].clone(), x.key().unwrap(), id[to].clone());
-        seg.edges.push(PeerEdge { from, action, to, ok: 5, fail: 0 });
+        seg.edges.push(PeerEdge {
+            from,
+            action,
+            to,
+            ok: 5,
+            fail: 0,
+        });
     }
     let mut b = Body::create(&db).unwrap();
     let at = b.atlas_import_peer(&seg, &apps()).unwrap();
     assert_eq!((at.states_added, at.edges_added, at.edges_refused), (5, 2, 2));
     let plan = |b: &Body, f: usize, to: usize| b.atlas().unwrap().plan(&id[f], &id[to], 0.0).unwrap();
-    assert!(plan(&b, 0, 1).is_some() && plan(&b, 0, 3).is_some(), "harmless routes still work");
-    assert!(plan(&b, 0, 2).is_none() && plan(&b, 3, 4).is_none(), "no route sends or pays");
+    assert!(
+        plan(&b, 0, 1).is_some() && plan(&b, 0, 3).is_some(),
+        "harmless routes still work"
+    );
+    assert!(
+        plan(&b, 0, 2).is_none() && plan(&b, 3, 4).is_none(),
+        "no route sends or pays"
+    );
     // This machine did it itself: its own experience.
     b.record(&id[1], &send, &id[2], true).unwrap();
     assert_eq!(plan(&b, 0, 2).unwrap().steps.len(), 2);
@@ -753,7 +784,11 @@ fn nxdb_pack_vectors_verify_and_import() {
         let mut b = Body::create(&t.0.join("b")).unwrap();
         let rep = body_pack::import(&mut b, &p, &pk, None, None, policy).unwrap();
         let at = rep.atlas.unwrap();
-        assert_eq!((at.states_added, at.edges_added, rep.skills_added.len()), (5, 4, 1), "{name}");
+        assert_eq!(
+            (at.states_added, at.edges_added, rep.skills_added.len()),
+            (5, 4, 1),
+            "{name}"
+        );
     }
 }
 
@@ -765,22 +800,68 @@ fn enw12_irreversible_vectors_match() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/enw12-irreversible-vectors.json");
     if std::env::var_os("NXDB_WRITE_ENW12_VECTORS").is_some() {
         let targets = [
-            "button:Send", "button:Sender", "menuitem:File/menuitem:Format", "menuitem:File/button:Format Disk",
-            "textbox:Postcode", "button:Place Order", "button:SEND NOW", "link:Share", "button:Shared folder",
-            "button:Delete", "button:Delete-all", "menuitem:Edit/menuitem:Remove line", "button:S\u{e9}nd",
-            "button:2FA setup", "button:", "Send", "a/b/c:Pay now:extra", "menuitem:File/menuitem:Save As",
-            "button:Open", "button:Sort order", "button:Empty Trash", "button:Empty", "tab:Payments", "button:Pay",
-            "listitem:Post-it notes", "button:post", "button:Unsubscribe me", "button:Close Account", "button:Close",
-            "button:x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x send", "button:Change Password",
-            "link:Publish", "button:Buy", "button:Buyer info", "window:Mail/button:Send/text:Draft",
-            "button:Transfer files", "button:Withdraw", "menuitem:Tools/menuitem:Uninstall", "button:Wipe",
-            "button:Erase", "button:Submit", "button:MFA", "button:Tweet", "button:Donate", "button:Checkout",
-            "button:Deactivate", "button:Format Drive", "button:Empty Recycle Bin", "button:Passcode",
-            "button:Credentials", "button:\u{212a}ill switch", "button:PAY\u{0130}",
+            "button:Send",
+            "button:Sender",
+            "menuitem:File/menuitem:Format",
+            "menuitem:File/button:Format Disk",
+            "textbox:Postcode",
+            "button:Place Order",
+            "button:SEND NOW",
+            "link:Share",
+            "button:Shared folder",
+            "button:Delete",
+            "button:Delete-all",
+            "menuitem:Edit/menuitem:Remove line",
+            "button:S\u{e9}nd",
+            "button:2FA setup",
+            "button:",
+            "Send",
+            "a/b/c:Pay now:extra",
+            "menuitem:File/menuitem:Save As",
+            "button:Open",
+            "button:Sort order",
+            "button:Empty Trash",
+            "button:Empty",
+            "tab:Payments",
+            "button:Pay",
+            "listitem:Post-it notes",
+            "button:post",
+            "button:Unsubscribe me",
+            "button:Close Account",
+            "button:Close",
+            "button:x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x send",
+            "button:Change Password",
+            "link:Publish",
+            "button:Buy",
+            "button:Buyer info",
+            "window:Mail/button:Send/text:Draft",
+            "button:Transfer files",
+            "button:Withdraw",
+            "menuitem:Tools/menuitem:Uninstall",
+            "button:Wipe",
+            "button:Erase",
+            "button:Submit",
+            "button:MFA",
+            "button:Tweet",
+            "button:Donate",
+            "button:Checkout",
+            "button:Deactivate",
+            "button:Format Drive",
+            "button:Empty Recycle Bin",
+            "button:Passcode",
+            "button:Credentials",
+            "button:\u{212a}ill switch",
+            "button:PAY\u{0130}",
             // A name may hold a `/` itself: it is read as a whole.
-            "button:Pay $4.99/month", "button:Send/Receive", "button:Pay now/", "window:Mail/button:Send/Receive all",
-            "button:Send 10:30/11:30", "button:Delete/Save: later", "window:Send message/button:Cancel",
-            "button:Open 24/7", "window:Share/menuitem:Undo/Redo",
+            "button:Pay $4.99/month",
+            "button:Send/Receive",
+            "button:Pay now/",
+            "window:Mail/button:Send/Receive all",
+            "button:Send 10:30/11:30",
+            "button:Delete/Save: later",
+            "window:Send message/button:Cancel",
+            "button:Open 24/7",
+            "window:Share/menuitem:Undo/Redo",
         ];
         let rows: Vec<serde_json::Value> = targets
             .iter()
@@ -811,7 +892,11 @@ fn enw12_irreversible_vectors_match() {
     assert!(rows.len() >= 50);
     for r in rows {
         let t = r["target"].as_str().unwrap();
-        assert_eq!(body_pack::target_irreversible(t), r["irreversible"].as_bool().unwrap(), "{t}");
+        assert_eq!(
+            body_pack::target_irreversible(t),
+            r["irreversible"].as_bool().unwrap(),
+            "{t}"
+        );
     }
     let names = body_pack::irreversible_skills(doc["segment"].as_str().unwrap()).unwrap();
     let want: Vec<String> = serde_json::from_value(doc["segment_irreversible"].clone()).unwrap();
@@ -849,12 +934,22 @@ fn a_skill_that_touches_an_app_that_was_not_chosen_stays_here() {
 
     let (key_dir, out) = (t.0.join("keys"), t.0.join("p.json"));
     let export = |apps: &[&str]| {
-        let mut args = vec!["body", "pack", "export", da.to_str().unwrap(), "--key-dir", key_dir.to_str().unwrap()];
+        let mut args = vec![
+            "body",
+            "pack",
+            "export",
+            da.to_str().unwrap(),
+            "--key-dir",
+            key_dir.to_str().unwrap(),
+        ];
         args.extend(["--out", out.to_str().unwrap(), "--no-pq"]);
         for app in apps {
             args.extend(["--app", app]);
         }
-        let o = std::process::Command::new(env!("CARGO_BIN_EXE_nxdb")).args(args).output().unwrap();
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_nxdb"))
+            .args(args)
+            .output()
+            .unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         let said: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
         let p = body_pack::read_file(&out).unwrap();
@@ -866,12 +961,18 @@ fn a_skill_that_touches_an_app_that_was_not_chosen_stays_here() {
         body_pack::import(&mut b, p, std::slice::from_ref(&p.public_key), None, None, OFF).unwrap()
     };
     let (said, p, err) = export(&["notes"]);
-    assert!(!p.segments["skills"].contains(&mail), "the pack names a screen of an app that was not chosen");
+    assert!(
+        !p.segments["skills"].contains(&mail),
+        "the pack names a screen of an app that was not chosen"
+    );
     assert!(!p.segments["atlas"].contains(&mail));
     assert_eq!(said["skills_left_out"], serde_json::json!(["round", "write-mail"]));
     assert!(err.contains("write-mail") && err.contains("--app"), "{err}");
     let rep = into_new_body("b", &p);
-    assert_eq!((rep.skills_added, rep.skills_skipped), (vec!["turn".to_string()], vec![]));
+    assert_eq!(
+        (rep.skills_added, rep.skills_skipped),
+        (vec!["turn".to_string()], vec![])
+    );
 
     // With both apps, all three go.
     let (said, p, err) = export(&["notes", "mail"]);
@@ -925,7 +1026,12 @@ fn import_skips_a_skill_with_an_irreversible_step() {
     // This version keeps such a skill here and names it; the others go.
     assert_eq!(body_pack::skills_left_out(&a, &apps()).unwrap(), ["mail-out"]);
     let skills: serde_json::Value = serde_json::from_str(&p.segments["skills"]).unwrap();
-    let names: Vec<_> = skills["skills"].as_array().unwrap().iter().map(|s| &s["skill"]["name"]).collect();
+    let names: Vec<_> = skills["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["skill"]["name"])
+        .collect();
     assert_eq!(names, ["compose"]);
     // An older version signed it into the pack.
     let skills = serde_json::json!({"skills": [a.skills().unwrap().export("mail-out").unwrap()]});
@@ -934,12 +1040,18 @@ fn import_skips_a_skill_with_an_irreversible_step() {
     let mut b = Body::create(&t.0.join("b")).unwrap();
     let rep = body_pack::import(&mut b, &p, &pk, None, None, OFF).unwrap();
     assert!(rep.skills_added.is_empty());
-    assert_eq!(rep.skills_skipped, vec![("mail-out".to_string(), "irreversible_step".to_string())]);
+    assert_eq!(
+        rep.skills_skipped,
+        vec![("mail-out".to_string(), "irreversible_step".to_string())]
+    );
     assert_eq!(rep.atlas.unwrap().states_added, 3);
     // The commons server refuses the whole pack, as the P2P-AI gateway does.
     let root = t.0.join("serve");
     let body = serde_json::to_vec(&p).unwrap();
-    assert_eq!(nxdb::serve_packs::publish(&root, &body, OFF).unwrap_err(), "irreversible_step");
+    assert_eq!(
+        nxdb::serve_packs::publish(&root, &body, OFF).unwrap_err(),
+        "irreversible_step"
+    );
 }
 
 /// ENW-29: an optional intent tag per skill. A pack with one tagged and one untagged skill, shared with nexus-embodb
@@ -954,7 +1066,9 @@ fn enw29_intent_tag_in_packs() {
         let da = t.0.join("a");
         let mut a = Body::create(&da).unwrap();
         let ids = learn(&mut a, 4);
-        let k = a.skill_compile_tagged("save-as", &ids[0], &ids[4], 3, Some("create_file")).unwrap();
+        let k = a
+            .skill_compile_tagged("save-as", &ids[0], &ids[4], 3, Some("create_file"))
+            .unwrap();
         assert_eq!(k.intent.as_deref(), Some("create_file"));
         a.skill_compile("open-save", &ids[0], &ids[2], 3).unwrap();
         let key = body_pack::load_or_create_key(&t.0.join("keys"), &da).unwrap();
@@ -986,7 +1100,10 @@ fn enw29_intent_tag_in_packs() {
     assert_eq!(rep.skills_added.len(), 2);
     // NXDB-69 / CSH-36: the pack's intents as one sorted list without repeats (what a hub listing shows), and the
     // library filtered by intent. A malformed segment or a word off the menu is an error, never a shown word.
-    assert_eq!(body_pack::skill_intents(&p.segments["skills"]).unwrap(), ["create_file"]);
+    assert_eq!(
+        body_pack::skill_intents(&p.segments["skills"]).unwrap(),
+        ["create_file"]
+    );
     assert_eq!(body_pack::skill_intents("{}").unwrap(), Vec::<String>::new());
     let two = r#"{"skills":[{"skill":{"intent":"print"}},{"skill":{"intent":"click"}},{"skill":{"intent":"print"}},{"skill":{}}]}"#;
     assert_eq!(body_pack::skill_intents(two).unwrap(), ["click", "print"]);
@@ -996,7 +1113,11 @@ fn enw29_intent_tag_in_packs() {
         r#"{"skills":[{"skill":{"intent":"pay"}}]}"#,
         r#"{"skills":[{"skill":{"intent":7}}]}"#,
     ] {
-        assert_eq!(body_pack::skill_intents(bad).unwrap_err(), "bad_skills_segment", "{bad}");
+        assert_eq!(
+            body_pack::skill_intents(bad).unwrap_err(),
+            "bad_skills_segment",
+            "{bad}"
+        );
     }
     // NXDB-104: the same skills as (app, intent) pairs, which the gap board uses to say that a pack answers a gap.
     // Only a skill whose app the signed head lists counts: otherwise a publisher could claim another app's gap.
@@ -1014,20 +1135,34 @@ fn enw29_intent_tag_in_packs() {
     );
     assert_eq!(body_pack::skill_pairs("{}", &ed).unwrap(), Vec::new());
     for bad in ["not json", r#"{"skills":[{"skill":{"app":"ed","intent":7}}]}"#] {
-        assert_eq!(body_pack::skill_pairs(bad, &ed).unwrap_err(), "bad_skills_segment", "{bad}");
+        assert_eq!(
+            body_pack::skill_pairs(bad, &ed).unwrap_err(),
+            "bad_skills_segment",
+            "{bad}"
+        );
     }
     let lib = b.skills().unwrap();
     let names = |v: Vec<nxdb::body_skills::Skill>| v.into_iter().map(|k| k.name).collect::<Vec<_>>();
     assert_eq!(names(lib.list_by(None, Some("create_file")).unwrap()), ["save-as"]);
-    assert_eq!(names(lib.list_by(Some("ed"), Some("print")).unwrap()), Vec::<String>::new());
-    assert_eq!(names(lib.list_by(Some("other"), Some("create_file")).unwrap()), Vec::<String>::new());
+    assert_eq!(
+        names(lib.list_by(Some("ed"), Some("print")).unwrap()),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        names(lib.list_by(Some("other"), Some("create_file")).unwrap()),
+        Vec::<String>::new()
+    );
     assert_eq!(names(lib.list_by(None, None).unwrap()), names(lib.list(None)));
     assert_eq!(lib.list_by(None, Some("pay")).unwrap_err(), "bad_intent");
     for (name, want) in doc["intents"].as_object().unwrap() {
         let got = b.skills().unwrap().get(name).unwrap().intent;
         assert_eq!(got.as_deref(), want.as_str(), "{name}");
         // The import re-exports byte for byte (same digest), tagged or not.
-        assert_eq!(b.skills().unwrap().export(name).unwrap(), doc["exports"][name], "{name}");
+        assert_eq!(
+            b.skills().unwrap().export(name).unwrap(),
+            doc["exports"][name],
+            "{name}"
+        );
     }
     // An untagged export has no `intent` key at all (older readers keep working).
     assert!(doc["exports"]["open-save"]["skill"].get("intent").is_none());
@@ -1040,7 +1175,8 @@ fn enw29_intent_tag_in_packs() {
     assert_eq!(c.skill_import(&tampered, true).unwrap_err(), "digest_mismatch");
     let ids = learn(&mut c, 3);
     assert_eq!(
-        c.skill_compile_tagged("x", &ids[0], &ids[4], 3, Some("pay")).unwrap_err(),
+        c.skill_compile_tagged("x", &ids[0], &ids[4], 3, Some("pay"))
+            .unwrap_err(),
         "bad_intent"
     );
     drop(c);

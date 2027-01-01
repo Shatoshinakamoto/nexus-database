@@ -73,7 +73,19 @@ fn read_only_vault_commands_never_mint_a_key() {
     assert!(o.status.success());
     assert!(!String::from_utf8_lossy(&o.stdout).contains("Quiet"));
     let put = |body: &str, name: &str, keys: &str| {
-        nxdb(&["body", "vault", "put", body, name, "--value-file", v, "--allow", "app:x", "--key-dir", keys])
+        nxdb(&[
+            "body",
+            "vault",
+            "put",
+            body,
+            name,
+            "--value-file",
+            v,
+            "--allow",
+            "app:x",
+            "--key-dir",
+            keys,
+        ])
     };
     let refused = |out: Output, code: &str| {
         assert_eq!(out.status.code(), Some(1));
@@ -112,7 +124,9 @@ fn read_only_vault_commands_never_mint_a_key() {
     assert!(put(b, "e.f", k1s).status.success());
     assert!(put(b, "g.h", k1s).status.success());
     for (name, keys) in [("a.b", k3s), ("e.f", k2s), ("g.h", k4s)] {
-        assert!(nxdb(&["body", "vault", "forget", b, name, "--key-dir", keys]).status.success());
+        assert!(nxdb(&["body", "vault", "forget", b, name, "--key-dir", keys])
+            .status
+            .success());
     }
     assert!(!k2.exists());
     assert!(put(b, "c.d", k3s).status.success());

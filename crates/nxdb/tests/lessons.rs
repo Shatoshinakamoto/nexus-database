@@ -1010,7 +1010,13 @@ fn a_missing_argument_of_a_lessons_command_is_a_usage_error() {
     // A fix that is too long is refused whole: half a fix would be shown as the known one.
     let mut db = Lessons::open(Path::new(dir)).unwrap();
     let sig = db
-        .lesson_record_failure("psql", "connection refused", "nightly job", T0, &LessonLimits::default())
+        .lesson_record_failure(
+            "psql",
+            "connection refused",
+            "nightly job",
+            T0,
+            &LessonLimits::default(),
+        )
         .unwrap()
         .signature;
     drop(db);
@@ -1032,12 +1038,14 @@ fn a_merge_keeps_the_evidence_of_a_lesson_that_is_not_verified() {
     let errs = ["linker not found", "could not build wheels"];
     for err in errs {
         let f = db.lesson_record_failure("pip:install", err, "", T0, &lim).unwrap();
-        db.lesson_record_fix(&f.signature, "use python 3.12", "person", T0 + 1).unwrap();
+        db.lesson_record_fix(&f.signature, "use python 3.12", "person", T0 + 1)
+            .unwrap();
         db.lesson_verify(&f.signature, T0 + 2).unwrap();
     }
     for err in errs {
         let f = db.lesson_record_failure("pip:install", err, "", T0 + 9, &lim).unwrap();
-        db.lesson_record_fix(&f.signature, "use python 3.12", "person", T0 + 10).unwrap();
+        db.lesson_record_fix(&f.signature, "use python 3.12", "person", T0 + 10)
+            .unwrap();
     }
     assert_eq!(db.lessons_merge_families(T0 + 11).unwrap().families, 1);
     let l = db.lessons_list(Some("pip:install"), None, 10).unwrap().remove(0);

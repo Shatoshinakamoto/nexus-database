@@ -233,18 +233,16 @@ fn load(body: &Body, id: &str) -> Result<Option<(DemoRec, Vec<SanitizedStep>)>, 
 /// `bad_demo`, `unknown_demo`, `store`, atlas errors (`unknown_state`, `cross_app`, `bad_action`), skill errors
 /// (`bad_name`, `skill_exists`, `typing_left_out` with [`Typing::Ask`], `too_long`, `already_there`), journal errors. All
 /// but the last come before anything is recorded, so a compile that is tried again does not count the demo twice.
-pub fn compile_to_skill(
-    body: &mut Body,
-    demo_id: &str,
-    skill_name: &str,
-    typing: Typing,
-) -> Result<Compiled, String> {
+pub fn compile_to_skill(body: &mut Body, demo_id: &str, skill_name: &str, typing: Typing) -> Result<Compiled, String> {
     check_id(demo_id, "bad_demo")?;
     let (mut rec, steps) = load(body, demo_id)?.ok_or("unknown_demo")?;
     if steps.is_empty() {
         return Err("bad_demo".into());
     }
-    let way: Vec<WayStep> = steps.into_iter().map(|s| (s.from_state, s.action, s.to_state)).collect();
+    let way: Vec<WayStep> = steps
+        .into_iter()
+        .map(|s| (s.from_state, s.action, s.to_state))
+        .collect();
     let made = body.skill_compile_shown(skill_name, &way, typing)?;
     rec.compiled_skill = Some(skill_name.to_string());
     body.stores_write(vec![RecSet::put(KIND_DEMO, demo_id, to_value(&rec)?)])?;

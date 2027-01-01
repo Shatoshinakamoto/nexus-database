@@ -919,7 +919,11 @@ fn a_replica_that_did_not_take_every_pack_says_so() {
             .output()
             .unwrap();
         let rep: Value = serde_json::from_slice(&out.stdout).expect("the report comes first");
-        (out.status.code(), rep, String::from_utf8_lossy(&out.stderr).into_owned())
+        (
+            out.status.code(),
+            rep,
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
     };
     let (code, rep, e) = pull("1");
     assert_eq!((code, rep["refused"].as_u64()), (Some(1), Some(1)), "{rep} {e}");

@@ -257,7 +257,9 @@ pub(crate) fn origin(dir: &Path) -> Option<Origin> {
     let path = dir.join(MANIFEST_FILE);
     let (m, root) = read_manifest(&path).ok()?;
     // SECURITY: the attribute is covered by the manifest's root like the list of files (CWE-345).
-    let r = PartitionReader::open(&path).ok().filter(|r| r.manifest().root == root)?;
+    let r = PartitionReader::open(&path)
+        .ok()
+        .filter(|r| r.manifest().root == root)?;
     let generation = r.manifest().attrs.get(GENERATION_ATTR).and_then(|g| g.parse().ok());
     Some(Origin {
         generation,
@@ -1418,7 +1420,10 @@ mod tests {
         assert!(src.range("router.nxdbp", 0, 4).unwrap_err().contains("503"));
         // A wait longer than the client allows is not begun; the reason is named.
         let e = src.range("router.nxdbp", 0, 4).unwrap_err();
-        assert!(e.contains("too many requests; it asks to wait 9999 s, longer than"), "{e}");
+        assert!(
+            e.contains("too many requests; it asks to wait 9999 s, longer than"),
+            "{e}"
+        );
         assert_eq!(src.asked_again.load(Ordering::Relaxed), 2);
         server.join().unwrap();
         // Without a number of the server the waits double, and all of them together stay inside the bound.

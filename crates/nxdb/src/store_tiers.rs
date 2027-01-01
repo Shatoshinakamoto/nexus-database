@@ -615,7 +615,10 @@ impl TierState {
     /// one, and the only copy of the state that was replaced (CWE-459, NIST CP-9). Only the manifest is read, no data.
     fn is_known_copy(&self, n: &str) -> bool {
         self.placed.get(n).is_some_and(|p| {
-            p.tier == Tier::Warm && self.warm_path(n).is_ok_and(|w| file_root(&w).as_deref() == Some(p.root.as_str()))
+            p.tier == Tier::Warm
+                && self
+                    .warm_path(n)
+                    .is_ok_and(|w| file_root(&w).as_deref() == Some(p.root.as_str()))
         })
     }
 
@@ -631,7 +634,10 @@ impl TierState {
         if self.warm_folder(dir) != Folder::Ours {
             return Vec::new();
         }
-        let Some(d) = tier_sub(&self.warm_dir, &self.tag, false).ok().and_then(|s| std::fs::read_dir(s).ok()) else {
+        let Some(d) = tier_sub(&self.warm_dir, &self.tag, false)
+            .ok()
+            .and_then(|s| std::fs::read_dir(s).ok())
+        else {
             return Vec::new();
         };
         let mut v: Vec<String> = d
@@ -639,9 +645,7 @@ impl TierState {
             .filter_map(|e| e.file_name().into_string().ok())
             .filter(|n| super::is_part_file(n))
             // A warm partition without a file in `parts/` is read from here; whether it is whole is for `verify` to say.
-            .filter(|n| {
-                self.tier_of(n) != Tier::Warm || (dir.join("parts").join(n).exists() && !self.is_known_copy(n))
-            })
+            .filter(|n| self.tier_of(n) != Tier::Warm || (dir.join("parts").join(n).exists() && !self.is_known_copy(n)))
             .collect();
         v.sort();
         v
@@ -1235,8 +1239,7 @@ fn copy_partition(src: &mut dyn Read, len: u64, dest: &Path, root: &str) -> Resu
     if let Ok((f, _)) = open_plain(dest) {
         // SECURITY: kept only when every chunk is good: the source is removed next, and a damaged file with the right root
         // would then be the only one (NIST SI-7, CWE-354).
-        let same = PartitionReader::from_file(f)
-            .is_ok_and(|mut r| r.manifest().root == root && r.verify_all().is_ok());
+        let same = PartitionReader::from_file(f).is_ok_and(|mut r| r.manifest().root == root && r.verify_all().is_ok());
         if same {
             let _ = std::fs::remove_file(&tmp);
             return Ok((len, sha));
@@ -1586,9 +1589,8 @@ impl Ctx {
 
     /// True when `parts/` holds partition `n` with the root the store committed.
     fn hot_is_committed(&self, n: &str) -> bool {
-        self.root(n).is_ok_and(|root| {
-            file_root(&self.hot_path(n)).as_deref() == Some(root)
-        })
+        self.root(n)
+            .is_ok_and(|root| file_root(&self.hot_path(n)).as_deref() == Some(root))
     }
 
     /// Checks every chunk of partition `n` in `parts/`, and that it is the one the store committed. Asked before the last
@@ -2118,7 +2120,11 @@ fn move_one(cx: &mut Ctx, m: &Move, ledger: Option<&Path>) -> Result<(u64, u64, 
     let unknown = cx.st.tier_of(&m.file) != Tier::Warm && !cx.leftover.contains(&m.file);
     if m.to == Tier::Warm && unknown && dest.exists() && file_root(&dest).as_deref() != Some(root.as_str()) {
         // `apply` removes such a file only for a partition that is whole in `parts/`.
-        let first = if m.from == Tier::Hot { "" } else { "bring the partition back with `move --to hot`, then " };
+        let first = if m.from == Tier::Hot {
+            ""
+        } else {
+            "bring the partition back with `move --to hot`, then "
+        };
         return Err(format!(
             "the warm folder holds another file of this name, which this store does not use (`unlisted_warm`), so it is \
              left alone. If no other state of the store needs it: {first}`apply --remove-unlisted` removes such files"
@@ -2528,8 +2534,7 @@ pub const USES_COUNTED: &str = "questions of `nxdb store query` and of commands 
      explain, compose-batch, sweep-slices, serve, mcp); a partition that only other programs read looks unused";
 
 /// What a command says when the store was never given tiers.
-pub const NO_TIERS: &str =
-    "the store has no tiers: run `nxdb store tiers <store> init --warm DIR --archive DIR` first";
+pub const NO_TIERS: &str = "the store has no tiers: run `nxdb store tiers <store> init --warm DIR --archive DIR` first";
 
 /// Tier summary.
 #[derive(Debug, Clone, Serialize)]
@@ -2879,7 +2884,9 @@ mod tests {
         if let Some(l) = &st.uses {
             let mut l = l.lock().unwrap();
             // `None`: the machine is on for less than a minute.
-            let Some(t) = l.last.checked_sub(USES_FLUSH_EVERY) else { return };
+            let Some(t) = l.last.checked_sub(USES_FLUSH_EVERY) else {
+                return;
+            };
             l.last = t;
         }
         st.write_uses_when_due();
@@ -3395,7 +3402,10 @@ mod tests {
         std::fs::rename(&dir, &moved).unwrap();
         let r = move_parts(&moved, &[], true, Tier::Hot, &o).unwrap();
         let said = r.left_in_place.as_ref().unwrap();
-        assert!(r.refused == 0 && said.contains("claim") && said.contains("before anything else"), "{r:?}");
+        assert!(
+            r.refused == 0 && said.contains("claim") && said.contains("before anything else"),
+            "{r:?}"
+        );
         let f = Store::open(&moved, 64).unwrap().forget(100).unwrap();
         assert!(f.text_may_remain_in.contains(&"warm".to_string()));
         assert!(!verify(&moved).unwrap().outdated_warm.is_empty());
@@ -3413,12 +3423,28 @@ mod tests {
         assert_eq!(verify(&moved).unwrap().unlisted_warm, std::slice::from_ref(&river));
         assert_eq!(claim(&moved).unwrap().unlisted_warm, std::slice::from_ref(&river));
         let r = apply(&moved, &o).unwrap();
-        assert!(left.exists() && r.unlisted_warm == [river.clone()] && r.removed_unlisted.is_empty(), "{r:?}");
-        let yes = MoveOptions { remove_unlisted: true, ..MoveOptions::default() };
-        let r = apply(&moved, &MoveOptions { dry_run: true, ..yes.clone() }).unwrap();
+        assert!(
+            left.exists() && r.unlisted_warm == [river.clone()] && r.removed_unlisted.is_empty(),
+            "{r:?}"
+        );
+        let yes = MoveOptions {
+            remove_unlisted: true,
+            ..MoveOptions::default()
+        };
+        let r = apply(
+            &moved,
+            &MoveOptions {
+                dry_run: true,
+                ..yes.clone()
+            },
+        )
+        .unwrap();
         assert!(left.exists() && r.unlisted_warm == [river.clone()], "{r:?}");
         let r = apply(&moved, &yes).unwrap();
-        assert!(!left.exists() && r.unlisted_warm.is_empty() && r.removed_unlisted == [river.clone()], "{r:?}");
+        assert!(
+            !left.exists() && r.unlisted_warm.is_empty() && r.removed_unlisted == [river.clone()],
+            "{r:?}"
+        );
         assert!(verify(&moved).unwrap().unlisted_warm.is_empty());
 
         // Never the only good one: with a damaged file in `parts/` the copy stays, also when only one byte of the data is
@@ -3439,7 +3465,11 @@ mod tests {
         assert!(!v.ok && v.errors[0].contains("in parts/"), "{v:?}");
         let mut st = TierState::load(&moved).unwrap().unwrap();
         let root = Ctx::load(&moved).unwrap().root(&river).unwrap().to_string();
-        let placed = Placed { tier: Tier::Warm, root, archive: None };
+        let placed = Placed {
+            tier: Tier::Warm,
+            root,
+            archive: None,
+        };
         st.placed.insert(river.clone(), placed);
         st.save(&moved).unwrap();
         let r = apply(&moved, &o).unwrap();
@@ -3475,14 +3505,20 @@ mod tests {
         let r = move_parts(&dir, &[river, blue.partition.clone()], false, Tier::Warm, &o).unwrap();
         let refused = |m: &&MoveResult| m.refused.is_some();
         // The file with the later text is not replaced by the older one; an equal one is taken as it is.
-        assert_eq!(r.moves.iter().filter(refused).map(|m| &m.file).collect::<Vec<_>>(), [&blue.partition]);
+        assert_eq!(
+            r.moves.iter().filter(refused).map(|m| &m.file).collect::<Vec<_>>(),
+            [&blue.partition]
+        );
         answers(&dir, &[("red apple", 100), ("river flows", 104)]);
 
         // The newer state still has everything when it comes back.
         std::fs::rename(&dir, &backup).unwrap();
         std::fs::rename(&live, &dir).unwrap();
         assert!(verify(&dir).unwrap().ok);
-        answers(&dir, &[("blue apple", blue.id), ("river flows", 104), ("desert sand", 106)]);
+        answers(
+            &dir,
+            &[("blue apple", blue.id), ("river flows", 104), ("desert sand", 106)],
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -3496,15 +3532,22 @@ mod tests {
         init(&dir, &warm, &arch, policy()).unwrap();
         move_parts(&dir, &[], true, Tier::Warm, &o).unwrap();
         let mut st = Store::open(&dir, 64).unwrap();
-        let white = st.teach("A/X/x1", "white apple, taught before the backup", None).unwrap();
-        let grey = st.teach("A/X/x1", "grey apple, taught before the backup", None).unwrap();
+        let white = st
+            .teach("A/X/x1", "white apple, taught before the backup", None)
+            .unwrap();
+        let grey = st
+            .teach("A/X/x1", "grey apple, taught before the backup", None)
+            .unwrap();
         drop(st);
         let backup = base.join("backup");
         copy_dir(&dir, &backup);
         // The store goes on: the only copy of its newer partition is the warm one.
         let mut st = Store::open(&dir, 64).unwrap();
         let blue = st.teach("A/X/x1", "blue apple, taught later", None).unwrap();
-        let early = [&white, &grey].into_iter().find(|t| t.partition == blue.partition).unwrap();
+        let early = [&white, &grey]
+            .into_iter()
+            .find(|t| t.partition == blue.partition)
+            .unwrap();
         drop(st);
         let part = std::slice::from_ref(&blue.partition);
         assert_eq!(move_parts(&dir, part, false, Tier::Warm, &o).unwrap().refused, 0);
@@ -3513,7 +3556,10 @@ mod tests {
         std::fs::rename(&backup, &dir).unwrap();
 
         let v = verify(&dir).unwrap();
-        assert!(v.ok && v.unlisted_warm == part && !v.outdated_warm.contains(&part[0]), "{v:?}");
+        assert!(
+            v.ok && v.unlisted_warm == part && !v.outdated_warm.contains(&part[0]),
+            "{v:?}"
+        );
         // The placement still names the file in both cases: first a forget on its own, then `apply`, then a move.
         let again = base.join("again");
         copy_dir(&dir, &again);
@@ -3524,16 +3570,29 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::rename(&again, &dir).unwrap();
         let r = apply(&dir, &o).unwrap();
-        assert!(r.unlisted_warm == part && r.removed_unlisted.is_empty() && on_disk(&warm, "blue apple"), "{r:?}");
+        assert!(
+            r.unlisted_warm == part && r.removed_unlisted.is_empty() && on_disk(&warm, "blue apple"),
+            "{r:?}"
+        );
         let r = move_parts(&dir, part, false, Tier::Warm, &o).unwrap();
         assert!(r.refused == 1 && on_disk(&warm, "blue apple"), "{r:?}");
-        answers(&dir, &[("white apple", white.id), ("grey apple", grey.id), ("river flows", 104)]);
+        answers(
+            &dir,
+            &[("white apple", white.id), ("grey apple", grey.id), ("river flows", 104)],
+        );
 
         // The newer state still has everything when it comes back.
         std::fs::rename(&dir, &backup).unwrap();
         std::fs::rename(&live, &dir).unwrap();
         assert!(verify(&dir).unwrap().ok);
-        answers(&dir, &[("blue apple", blue.id), ("white apple", white.id), ("grey apple", grey.id)]);
+        answers(
+            &dir,
+            &[
+                ("blue apple", blue.id),
+                ("white apple", white.id),
+                ("grey apple", grey.id),
+            ],
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -3566,7 +3625,9 @@ mod tests {
         drop(st);
         // The next archive would get the same name: refused with the reason, and the file is as it was.
         let file = TierState::load(&dir).unwrap().unwrap().archive_dir.clone();
-        let file = tier_sub(&file, &TierState::load(&dir).unwrap().unwrap().tag, false).unwrap().join(&a);
+        let file = tier_sub(&file, &TierState::load(&dir).unwrap().unwrap().tag, false)
+            .unwrap()
+            .join(&a);
         let was = std::fs::read(&file).unwrap();
         let r = move_parts(&dir, std::slice::from_ref(&sand), false, Tier::Archive, &o).unwrap();
         assert!(r.refused == 1 && format!("{r:?}").contains("does not know"), "{r:?}");

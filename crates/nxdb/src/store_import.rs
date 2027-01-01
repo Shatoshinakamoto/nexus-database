@@ -766,7 +766,11 @@ mod tests {
             assert_eq!((r.parts, r.truncated), (MAX_DOC_CHUNKS, cut), "{lines} lines");
             // Findings of 2026-12-26, 44: the record of a cut document is used too, so it is not converted each time.
             let again = import_unchanged(&dir, &key, "docs/long", &name).unwrap().unwrap();
-            assert_eq!((again.parts, again.truncated, again.new), (MAX_DOC_CHUNKS, cut, 0), "{lines} lines");
+            assert_eq!(
+                (again.parts, again.truncated, again.new),
+                (MAX_DOC_CHUNKS, cut, 0),
+                "{lines} lines"
+            );
         }
         // The record of an older nxdb does not have the mark, so its `truncated` still leads to a new look.
         let old = r#"{"topic":"a","source":"b","parts":1,"truncated":true,"doc_ids":[1],"added":[],"unix_ms":1}"#;

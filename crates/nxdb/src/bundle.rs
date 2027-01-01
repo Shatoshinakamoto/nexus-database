@@ -80,7 +80,9 @@ pub struct BundleStore {
 impl BundleStore {
     pub fn open(root: &Path) -> Result<Self, String> {
         fs::create_dir_all(root).map_err(|e| e.to_string())?;
-        Ok(Self { root: root.to_path_buf() })
+        Ok(Self {
+            root: root.to_path_buf(),
+        })
     }
 
     fn state_path(&self) -> PathBuf {
@@ -280,7 +282,8 @@ mod tests {
             layer_kind: "gqa".into(),
             root_sha256: "aa".repeat(32),
             tags: vec!["rust".into()],
-        }).unwrap();
+        })
+        .unwrap();
         bs.register_part(BundlePart {
             id: "mamba-ssm".into(),
             family: "mamba2".into(),
@@ -289,7 +292,8 @@ mod tests {
             layer_kind: "recurrent".into(),
             root_sha256: "bb".repeat(32),
             tags: vec!["long-context".into()],
-        }).unwrap();
+        })
+        .unwrap();
         bs.register_part(BundlePart {
             id: "sdxl-unet".into(),
             family: "sdxl".into(),
@@ -298,7 +302,8 @@ mod tests {
             layer_kind: "unet".into(),
             root_sha256: "cc".repeat(32),
             tags: vec!["art".into()],
-        }).unwrap();
+        })
+        .unwrap();
 
         // NXDB-45: route text + long-context -> mamba-ssm first
         let routed = bs.route_executor("text", "long-context summary").unwrap();
@@ -318,25 +323,34 @@ mod tests {
             layer_kind: "gqa".into(),
             root_sha256: "dd".repeat(32),
             tags: vec!["rust".into()],
-        }).unwrap();
+        })
+        .unwrap();
         let s3 = bs.sweep(true).unwrap();
         assert_eq!((s3.visited_roots.len(), s3.skipped_unchanged), (1, 2));
         assert!(s3.visited_roots.contains_key("qwen-text"));
 
         // NXDB-47: linked derive writes only changed delta bytes
-        let lin = bs.derive_linked(
-            "qwen-grown",
-            "depth-grow",
-            vec![LineageSource { id: "qwen-text".into(), weight: 1.0, root_sha256: "dd".repeat(32) }],
-            true,
-            &[("blk.0.w".into(), 100_000)],
-            &[("blk.1.w", &[7u8; 256])],
-        ).unwrap();
+        let lin = bs
+            .derive_linked(
+                "qwen-grown",
+                "depth-grow",
+                vec![LineageSource {
+                    id: "qwen-text".into(),
+                    weight: 1.0,
+                    root_sha256: "dd".repeat(32),
+                }],
+                true,
+                &[("blk.0.w".into(), 100_000)],
+                &[("blk.1.w", &[7u8; 256])],
+            )
+            .unwrap();
         assert_eq!(lin.bytes_written, 256);
         assert_eq!(lin.full_copy_bytes, 100_256);
 
         // NXDB-49: build from existing models/experts by category tags
-        let built = bs.build_from_existing_experts("quick-rust-model", "text", "rust", &[( "head.w", &[9u8; 64] )]).unwrap();
+        let built = bs
+            .build_from_existing_experts("quick-rust-model", "text", "rust", &[("head.w", &[9u8; 64])])
+            .unwrap();
         assert_eq!(built.method, "build-from-existing");
         assert!(!built.sources.is_empty());
 
