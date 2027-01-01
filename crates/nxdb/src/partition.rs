@@ -336,7 +336,7 @@ pub(crate) fn unhex32(s: &str) -> Option<[u8; 32]> {
         return None;
     }
     let mut out = [0u8; 32];
-    for (o, p) in out.iter_mut().zip(b.chunks_exact(2)) {
+    for (o, p) in out.iter_mut().zip(b.as_chunks::<2>().0) {
         *o = (nib(p[0])? << 4) | nib(p[1])?;
     }
     Some(out)
@@ -348,7 +348,7 @@ fn hex_eq(d: &[u8], h: &str) -> bool {
     let h = h.as_bytes();
     h.len() == d.len() * 2
         && d.iter()
-            .zip(h.chunks_exact(2))
+            .zip(h.as_chunks::<2>().0)
             .all(|(&x, p)| p[0] == H[(x >> 4) as usize] && p[1] == H[(x & 15) as usize])
 }
 
@@ -1056,7 +1056,11 @@ impl PartitionReader {
         let mut at = HEADER_BYTES + u64::from_le_bytes(head[16..24].try_into().expect("8 bytes"));
         let mut buf = vec![0u8; 64 << 10];
         let used = self.manifest.segments.iter().map(|s| {
-            let stored = if s.is_compressed() { s.frames.iter().map(|f| f.n).sum() } else { s.length };
+            let stored = if s.is_compressed() {
+                s.frames.iter().map(|f| f.n).sum()
+            } else {
+                s.length
+            };
             (s.offset, s.offset + stored)
         });
         // In order and in bounds: `check_manifest`. The file's end is the end of the last gap.

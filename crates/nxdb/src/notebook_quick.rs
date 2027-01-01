@@ -103,7 +103,14 @@ impl NotebookStore {
         if len > MAX_NOTEBOOK_JSON {
             return Err("notebook partition exceeds size cap".into());
         }
-        write_single_seg(&self.part_path(), "notebook/json", SegmentKind::Meta, "nxdb_kind", "notebook", &bytes)
+        write_single_seg(
+            &self.part_path(),
+            "notebook/json",
+            SegmentKind::Meta,
+            "nxdb_kind",
+            "notebook",
+            &bytes,
+        )
     }
 
     pub fn add_source(&self, id: &str, title: &str, origin: &str, text: &str) -> Result<NotebookSource, String> {

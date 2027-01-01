@@ -77,7 +77,9 @@ pub struct SsmStateStore {
 impl SsmStateStore {
     pub fn open(root: &Path) -> Result<Self, String> {
         fs::create_dir_all(root.join("ssm")).map_err(|e| e.to_string())?;
-        Ok(Self { root: root.to_path_buf() })
+        Ok(Self {
+            root: root.to_path_buf(),
+        })
     }
 
     pub fn save_snapshot(&self, session_id: &str, step: u64, state: &[u8]) -> Result<PathBuf, String> {
@@ -85,7 +87,14 @@ impl SsmStateStore {
             return Err("invalid session_id".into());
         }
         let p = self.root.join("ssm").join(format!("{session_id}_s{step}.nxdbp"));
-        write_single_seg(&p, "ssm/state", SegmentKind::Cache, "ssm_step", &step.to_string(), state)?;
+        write_single_seg(
+            &p,
+            "ssm/state",
+            SegmentKind::Cache,
+            "ssm_step",
+            &step.to_string(),
+            state,
+        )?;
         Ok(p)
     }
 
@@ -138,7 +147,14 @@ pub fn unpack_ternary(packed: &[u8], count: usize) -> Result<Vec<i8>, String> {
 
 pub fn save_ternary_tensor(path: &Path, trits: &[i8]) -> Result<(), String> {
     let packed = pack_ternary(trits)?;
-    write_single_seg(path, "ternary/2bit", SegmentKind::Extent, "trit_count", &trits.len().to_string(), &packed)
+    write_single_seg(
+        path,
+        "ternary/2bit",
+        SegmentKind::Extent,
+        "trit_count",
+        &trits.len().to_string(),
+        &packed,
+    )
 }
 
 pub fn load_ternary_tensor(path: &Path, max_bytes: u64) -> Result<Vec<i8>, String> {
@@ -150,7 +166,9 @@ pub fn load_ternary_tensor(path: &Path, max_bytes: u64) -> Result<Vec<i8>, Strin
         .and_then(|s| s.parse().ok())
         .ok_or("missing trit_count")?;
     let len = r.segment("ternary/2bit").ok_or("missing ternary/2bit")?.length;
-    let bytes = r.read_range("ternary/2bit", 0, len, max_bytes).map_err(|e| e.to_string())?;
+    let bytes = r
+        .read_range("ternary/2bit", 0, len, max_bytes)
+        .map_err(|e| e.to_string())?;
     unpack_ternary(&bytes, count)
 }
 
@@ -178,7 +196,9 @@ impl DiffusionStore {
     pub fn open(root: &Path) -> Result<Self, String> {
         fs::create_dir_all(root.join("adapters")).map_err(|e| e.to_string())?;
         fs::create_dir_all(root.join("latents")).map_err(|e| e.to_string())?;
-        Ok(Self { root: root.to_path_buf() })
+        Ok(Self {
+            root: root.to_path_buf(),
+        })
     }
 
     fn catalog_path(&self) -> PathBuf {
@@ -201,10 +221,17 @@ impl DiffusionStore {
         let p = self.root.join("adapters").join(format!("{id}.nxdbp"));
         write_single_seg(&p, "adapter/weights", SegmentKind::Extent, "adapter_id", id, weights)?;
         let mut cat = self.load_cat()?;
-        let meta = AdapterMeta { id: id.to_string(), tags, sha256 };
+        let meta = AdapterMeta {
+            id: id.to_string(),
+            tags,
+            sha256,
+        };
         cat.adapters.insert(id.to_string(), meta.clone());
-        fs::write(self.catalog_path(), serde_json::to_vec(&cat).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+        fs::write(
+            self.catalog_path(),
+            serde_json::to_vec(&cat).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
         Ok(meta)
     }
 
@@ -242,7 +269,14 @@ impl DiffusionStore {
         Ok(key)
     }
 
-    pub fn get_latent(&self, model: &str, prompt: &str, seed: u64, step: u32, max_len: u64) -> Result<Option<Vec<u8>>, String> {
+    pub fn get_latent(
+        &self,
+        model: &str,
+        prompt: &str,
+        seed: u64,
+        step: u32,
+        max_len: u64,
+    ) -> Result<Option<Vec<u8>>, String> {
         let key = Self::latent_key(model, prompt, seed, step);
         let p = self.root.join("latents").join(format!("{key}.nxdbp"));
         if !p.is_file() {
@@ -263,7 +297,9 @@ pub struct VisionCache {
 impl VisionCache {
     pub fn open(root: &Path) -> Result<Self, String> {
         fs::create_dir_all(root.join("vision_cache")).map_err(|e| e.to_string())?;
-        Ok(Self { root: root.to_path_buf() })
+        Ok(Self {
+            root: root.to_path_buf(),
+        })
     }
 
     fn cache_key(encoder_id: &str, input_bytes: &[u8]) -> String {
@@ -280,7 +316,14 @@ impl VisionCache {
         }
         let key = Self::cache_key(encoder_id, input_bytes);
         let p = self.root.join("vision_cache").join(format!("{key}.nxdbp"));
-        write_single_seg(&p, "vision/tokens", SegmentKind::Cache, "encoder_id", encoder_id, encoded_tokens)?;
+        write_single_seg(
+            &p,
+            "vision/tokens",
+            SegmentKind::Cache,
+            "encoder_id",
+            encoder_id,
+            encoded_tokens,
+        )?;
         Ok(key)
     }
 
@@ -325,21 +368,33 @@ mod tests {
 
         // 3. Diffusion adapter router + latent cache
         let diff = DiffusionStore::open(&d).unwrap();
-        diff.register_adapter("anime-lora", vec!["anime".into(), "cel-shaded".into()], b"lora-1").unwrap();
-        diff.register_adapter("photo-lora", vec!["photorealistic".into(), "portrait".into()], b"lora-2").unwrap();
+        diff.register_adapter("anime-lora", vec!["anime".into(), "cel-shaded".into()], b"lora-1")
+            .unwrap();
+        diff.register_adapter(
+            "photo-lora",
+            vec!["photorealistic".into(), "portrait".into()],
+            b"lora-2",
+        )
+        .unwrap();
         let picks = diff.pick_adapters("draw an anime castle", 2).unwrap();
         assert_eq!(picks.len(), 1);
         assert_eq!(picks[0].id, "anime-lora");
 
         diff.put_latent("sdxl", "anime castle", 7, 15, b"latent-bytes").unwrap();
-        assert_eq!(diff.get_latent("sdxl", "anime castle", 7, 15, 4096).unwrap().as_deref(), Some(&b"latent-bytes"[..]));
+        assert_eq!(
+            diff.get_latent("sdxl", "anime castle", 7, 15, 4096).unwrap().as_deref(),
+            Some(&b"latent-bytes"[..])
+        );
         assert!(diff.get_latent("sdxl", "anime castle", 8, 15, 4096).unwrap().is_none());
 
         // 4. Vision encoder cache
         let vc = VisionCache::open(&d).unwrap();
         assert!(vc.get("qwen2vl", b"png-bytes", 4096).unwrap().is_none());
         vc.put("qwen2vl", b"png-bytes", b"soft-tokens").unwrap();
-        assert_eq!(vc.get("qwen2vl", b"png-bytes", 4096).unwrap().as_deref(), Some(&b"soft-tokens"[..]));
+        assert_eq!(
+            vc.get("qwen2vl", b"png-bytes", 4096).unwrap().as_deref(),
+            Some(&b"soft-tokens"[..])
+        );
 
         let _ = fs::remove_dir_all(&d);
     }
@@ -352,14 +407,23 @@ mod tests {
         let ssm = SsmStateStore::open(&d).unwrap();
         let onnx = OnnxGraphExecutor::open(&d).unwrap();
         let audio = AudioExecutor::open(&d).unwrap();
-        for (i, len) in [0usize, 1, 1 << 20, (1 << 20) + 1, 3_000_001, (9 << 20) + 7].into_iter().enumerate() {
+        for (i, len) in [0usize, 1, 1 << 20, (1 << 20) + 1, 3_000_001, (9 << 20) + 7]
+            .into_iter()
+            .enumerate()
+        {
             let data: Vec<u8> = (0..len).map(|b| (b % 251) as u8).collect();
             ssm.save_snapshot("s", i as u64, &data).unwrap();
             assert!(ssm.load_snapshot("s", i as u64, 16 << 20).unwrap() == data, "{len}");
             onnx.put_initializer(&format!("w{i}"), &data).unwrap();
-            assert!(onnx.get_initializer(&format!("w{i}"), 16 << 20).unwrap() == data, "{len}");
+            assert!(
+                onnx.get_initializer(&format!("w{i}"), 16 << 20).unwrap() == data,
+                "{len}"
+            );
             audio.put_frame("c", i as u64, &data).unwrap();
-            assert!(audio.get_frame("c", i as u64, 16 << 20).unwrap().unwrap() == data, "{len}");
+            assert!(
+                audio.get_frame("c", i as u64, 16 << 20).unwrap().unwrap() == data,
+                "{len}"
+            );
         }
         // 5,000,001 values take 1.25 MB packed.
         let trits: Vec<i8> = (0..5_000_001).map(|i| (i % 3) as i8 - 1).collect();
@@ -380,7 +444,9 @@ mod tests {
         let mut tensors: Vec<(&str, &[u8])> = many.iter().map(|(n, b)| (n.as_str(), *b)).collect();
         tensors.push(("big", &data));
         let b = crate::bundle::BundleStore::open(&d.join("bundle")).unwrap();
-        let r = b.derive_linked("out", "merge", Vec::new(), true, &[], &tensors).unwrap();
+        let r = b
+            .derive_linked("out", "merge", Vec::new(), true, &[], &tensors)
+            .unwrap();
         assert_eq!(r.written_tensors, 1501);
         let caps = crate::self_train::GrowthCaps {
             max_param_growth: 1,
@@ -388,7 +454,10 @@ mod tests {
             wear_budget_bytes: 16 << 20,
         };
         let st = crate::self_train::SelfTrainStore::open(&d.join("train")).unwrap();
-        assert_eq!(st.commit_generation("a", "c", 1, &data, true, caps).unwrap().bytes, 3_000_001);
+        assert_eq!(
+            st.commit_generation("a", "c", 1, &data, true, caps).unwrap().bytes,
+            3_000_001
+        );
         let text = "word ".repeat(300_000);
         let nb = crate::notebook::NotebookStore::open(&d.join("nb")).unwrap();
         nb.add_source("s", "title", "origin", &text).unwrap();
@@ -431,7 +500,10 @@ mod tests {
         // NXDB-16: Audio codec frame store
         let audio = AudioExecutor::open(&d).unwrap();
         audio.put_frame("dac-16k", 0, b"audio-tokens-0").unwrap();
-        assert_eq!(audio.get_frame("dac-16k", 0, 4096).unwrap().as_deref(), Some(&b"audio-tokens-0"[..]));
+        assert_eq!(
+            audio.get_frame("dac-16k", 0, 4096).unwrap().as_deref(),
+            Some(&b"audio-tokens-0"[..])
+        );
 
         // NXDB-17: JEPA latent prediction study
         let mse_latent = JepaLatentStudy::mse(&[0.5, 0.5], &[0.52, 0.48]);
@@ -458,8 +530,14 @@ impl OnnxGraphExecutor {
         let p = self.root.join(format!("{key}.nxdbp"));
         let room = manifest_room(4096, bytes.len() as u64, MIN_CHUNK);
         let mut w = PartitionWriter::create(&p, MIN_CHUNK, room).map_err(|e| e.to_string())?;
-        w.add_segment("onnx/init", SegmentKind::Extent, BTreeMap::new(), &mut &bytes[..], bytes.len() as u64)
-            .map_err(|e| e.to_string())?;
+        w.add_segment(
+            "onnx/init",
+            SegmentKind::Extent,
+            BTreeMap::new(),
+            &mut &bytes[..],
+            bytes.len() as u64,
+        )
+        .map_err(|e| e.to_string())?;
         w.finish().map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -468,7 +546,13 @@ impl OnnxGraphExecutor {
         let p = self.root.join(format!("{key}.nxdbp"));
         let mut r = PartitionReader::open(&p).map_err(|e| e.to_string())?;
         r.verify_all().map_err(|e| e.to_string())?;
-        let len = r.manifest().segments.iter().find(|s| s.name == "onnx/init").map(|s| s.length).ok_or("missing onnx/init")?;
+        let len = r
+            .manifest()
+            .segments
+            .iter()
+            .find(|s| s.name == "onnx/init")
+            .map(|s| s.length)
+            .ok_or("missing onnx/init")?;
         r.read_range("onnx/init", 0, len, max_bytes).map_err(|e| e.to_string())
     }
 }
@@ -514,8 +598,14 @@ impl AudioExecutor {
         let p = self.root.join(format!("{key}.nxdbp"));
         let room = manifest_room(4096, bytes.len() as u64, MIN_CHUNK);
         let mut w = PartitionWriter::create(&p, MIN_CHUNK, room).map_err(|e| e.to_string())?;
-        w.add_segment("audio/frame", SegmentKind::Extent, BTreeMap::new(), &mut &bytes[..], bytes.len() as u64)
-            .map_err(|e| e.to_string())?;
+        w.add_segment(
+            "audio/frame",
+            SegmentKind::Extent,
+            BTreeMap::new(),
+            &mut &bytes[..],
+            bytes.len() as u64,
+        )
+        .map_err(|e| e.to_string())?;
         w.finish().map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -527,8 +617,16 @@ impl AudioExecutor {
         }
         let mut r = PartitionReader::open(&p).map_err(|e| e.to_string())?;
         r.verify_all().map_err(|e| e.to_string())?;
-        let len = r.manifest().segments.iter().find(|s| s.name == "audio/frame").map(|s| s.length).ok_or("missing audio/frame")?;
-        r.read_range("audio/frame", 0, len, max_bytes).map(Some).map_err(|e| e.to_string())
+        let len = r
+            .manifest()
+            .segments
+            .iter()
+            .find(|s| s.name == "audio/frame")
+            .map(|s| s.length)
+            .ok_or("missing audio/frame")?;
+        r.read_range("audio/frame", 0, len, max_bytes)
+            .map(Some)
+            .map_err(|e| e.to_string())
     }
 }
 

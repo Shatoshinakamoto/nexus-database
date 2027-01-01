@@ -443,7 +443,7 @@ impl EmbeddingIndex {
         r.copy_segment("ids", &mut ib).map_err(|e| e.to_string())?;
         let mut vb = Vec::new();
         r.copy_segment("vectors", &mut vb).map_err(|e| e.to_string())?;
-        for c in ib.chunks_exact(64) {
+        for c in ib.as_chunks::<64>().0 {
             let s = std::str::from_utf8(c).map_err(|_| err("bad id"))?;
             if !valid_id(s) {
                 return Err(err("bad id"));
@@ -452,10 +452,7 @@ impl EmbeddingIndex {
         }
         match precision {
             Precision::F32 => {
-                ix.f = vb
-                    .chunks_exact(4)
-                    .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-                    .collect();
+                ix.f = vb.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
                 if ix.f.iter().any(|x| !x.is_finite()) {
                     return Err(err("non-finite vector value"));
                 }

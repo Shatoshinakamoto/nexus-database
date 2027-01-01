@@ -3597,21 +3597,32 @@ fn the_commons_refuses_a_map_with_a_step_that_cannot_be_undone() {
     let root = tmp("map-steps");
     let k = key(43);
     let (a, b) = ("ab".repeat(16), "cd".repeat(16));
-    let state = |id: &str, app: &str| json!({"id": id, "app": app, "source": "tree", "dhash": null, "nodes": 3, "label": null});
+    let state =
+        |id: &str, app: &str| json!({"id": id, "app": app, "source": "tree", "dhash": null, "nodes": 3, "label": null});
     let publish = |states: Value, target: &str, ok: i64| {
         let edge = json!({"from": a, "action": format!("click|{target}"), "to": b, "ok": ok, "fail": 0});
-        let segments = BTreeMap::from([("atlas".to_string(), json!({"states": states, "edges": [edge]}).to_string())]);
+        let segments = BTreeMap::from([(
+            "atlas".to_string(),
+            json!({"states": states, "edges": [edge]}).to_string(),
+        )]);
         let head = head_of(bp::FORMAT_V1, T, &json!(["ed"]), &json!([]), &segments);
         let bytes = serde_json::to_vec(&sign_pack(&k, &head, segments)).unwrap();
         serve_packs::publish(&root, &bytes, OFF).map(|_| ())
     };
     let two = json!([state(&a, "ed"), state(&b, "ed")]);
     assert_eq!(publish(two.clone(), "button:New", 3), Ok(()));
-    for last in ["button:Send", "window:Mail/button:Pay $4.99/month", "menu:File/menuitem:Delete"] {
+    for last in [
+        "button:Send",
+        "window:Mail/button:Pay $4.99/month",
+        "menu:File/menuitem:Delete",
+    ] {
         assert_eq!(publish(two.clone(), last, 3), Err("irreversible_step"), "{last}");
     }
     // An app the head does not name, a step to a screen that is not there, a count below zero.
-    assert_eq!(publish(json!([state(&a, "ed"), state(&b, "calc")]), "button:New", 3), Err("bad_pack"));
+    assert_eq!(
+        publish(json!([state(&a, "ed"), state(&b, "calc")]), "button:New", 3),
+        Err("bad_pack")
+    );
     assert_eq!(publish(json!([state(&a, "ed")]), "button:New", 3), Err("bad_pack"));
     assert_eq!(publish(two, "button:New", -1), Err("bad_pack"));
     assert_eq!(serve_packs::list(&root, None, 10).0.len(), 1);

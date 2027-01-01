@@ -953,13 +953,19 @@ impl Model {
     /// Extracts tokenizer vocabulary records (`tokenizer.ggml.*`) from the schema metadata.
     pub fn vocab(&self) -> ModelVocab {
         let str_kv = |k: &str| -> Option<String> {
-            self.metadata.iter().find(|kv| kv.key == k).and_then(|kv| kv.v.as_str().map(str::to_string))
+            self.metadata
+                .iter()
+                .find(|kv| kv.key == k)
+                .and_then(|kv| kv.v.as_str().map(str::to_string))
         };
-        let u64_kv = |k: &str| -> Option<u64> {
-            self.metadata.iter().find(|kv| kv.key == k).and_then(|kv| kv.v.as_u64())
-        };
+        let u64_kv =
+            |k: &str| -> Option<u64> { self.metadata.iter().find(|kv| kv.key == k).and_then(|kv| kv.v.as_u64()) };
         let bool_kv = |k: &str| -> Option<bool> {
-            self.metadata.iter().find(|kv| kv.key == k).and_then(|kv| kv.v.as_u64()).map(|b| b != 0)
+            self.metadata
+                .iter()
+                .find(|kv| kv.key == k)
+                .and_then(|kv| kv.v.as_u64())
+                .map(|b| b != 0)
         };
         let str_arr = |k: &str| -> Vec<String> {
             self.metadata
@@ -1025,7 +1031,10 @@ impl Model {
                 }
             }
         }
-        ModelTemplate { chat_template, stop_words }
+        ModelTemplate {
+            chat_template,
+            stop_words,
+        }
     }
 
     pub fn verify_rebuild(&self) -> Result<ExportReport, String> {
@@ -1078,11 +1087,7 @@ impl Model {
         Ok((n, sha))
     }
 
-    fn rebuild_unchecked<W: Write>(
-        &self,
-        w: W,
-        other: Option<&TensorSource<'_>>,
-    ) -> Result<(u64, String, W), String> {
+    fn rebuild_unchecked<W: Write>(&self, w: W, other: Option<&TensorSource<'_>>) -> Result<(u64, String, W), String> {
         let mut out = HashOut {
             inner: w,
             h: Sha256::new(),
@@ -1182,7 +1187,11 @@ impl Model {
     ///
     /// # Errors
     /// An unknown table, layer, role, or an index past the end.
-    pub fn selective_cost(&self, rows: &[(String, u64)], experts: &[(u32, String, u64)]) -> Result<SelectiveCost, String> {
+    pub fn selective_cost(
+        &self,
+        rows: &[(String, u64)],
+        experts: &[(u32, String, u64)],
+    ) -> Result<SelectiveCost, String> {
         let mut dense = 0u64;
         let mut model = 0u64;
         for t in &self.schema.tensors {
@@ -1498,7 +1507,12 @@ mod tests {
         import_gguf(&d.join("m.gguf"), &d.join("model")).unwrap();
         let m = Model::open(&d.join("model")).unwrap();
         let e2 = m.read_expert(0, "ffn_gate_exps.weight", 2).unwrap();
-        let t = m.schema.tensors.iter().find(|t| t.name == "blk.0.ffn_gate_exps.weight").unwrap();
+        let t = m
+            .schema
+            .tensors
+            .iter()
+            .find(|t| t.name == "blk.0.ffn_gate_exps.weight")
+            .unwrap();
         assert_eq!(e2.len() as u64, t.bytes / 4);
         // The expert equals that slice of the source GGUF's tensor bytes.
         let src = std::fs::read(d.join("m.gguf")).unwrap();
@@ -1509,7 +1523,10 @@ mod tests {
         assert!(m.read_expert(0, "attn_q.weight", 0).is_err());
 
         let c = m
-            .selective_cost(&[("token_embd.weight".into(), 3)], &[(0, "ffn_gate_exps.weight".into(), 2)])
+            .selective_cost(
+                &[("token_embd.weight".into(), 3)],
+                &[(0, "ffn_gate_exps.weight".into(), 2)],
+            )
             .unwrap();
         assert!(c.needed_bytes < c.model_bytes && c.fraction_read > 0.0 && c.fraction_read < 1.0);
         assert_eq!(c.needed_bytes, c.dense_bytes + c.selected_bytes);
@@ -1519,12 +1536,20 @@ mod tests {
         let mut b = std::fs::read(&p).unwrap();
         let mlen = u64::from_le_bytes(b[16..24].try_into().unwrap()) as usize;
         let man: serde_json::Value = serde_json::from_slice(&b[24..24 + mlen]).unwrap();
-        let seg = man["segments"].as_array().unwrap().iter().find(|s| s["name"] == "ffn_gate_exps.weight/e0001").unwrap();
+        let seg = man["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "ffn_gate_exps.weight/e0001")
+            .unwrap();
         b[seg["offset"].as_u64().unwrap() as usize + 1] ^= 0xFF;
         std::fs::write(&p, b).unwrap();
         let m = Model::open(&d.join("model")).unwrap();
         assert!(m.read_expert(0, "ffn_gate_exps.weight", 1).is_err());
-        assert!(m.read_expert(0, "ffn_gate_exps.weight", 2).is_ok(), "other experts are unaffected");
+        assert!(
+            m.read_expert(0, "ffn_gate_exps.weight", 2).is_ok(),
+            "other experts are unaffected"
+        );
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1585,5 +1610,4 @@ mod tests {
         assert_eq!(tpl.stop_words, vec!["</s>"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 }

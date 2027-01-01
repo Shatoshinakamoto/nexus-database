@@ -1136,7 +1136,10 @@ fn a_replay_report_is_answered_with_the_rules_of_the_board() {
     });
     let c = srv.client("admin");
     let bytes = pack(9, T, "ed", "skills", &tagged_skill("ed", "print-file", "print"));
-    let id = c.publish_pack(&bytes).unwrap()["pack"]["sha256"].as_str().unwrap().to_string();
+    let id = c.publish_pack(&bytes).unwrap()["pack"]["sha256"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let post = |pack: &str, body: &str| -> (u16, String) {
         use std::io::{Read, Write};
         let mut s = std::net::TcpStream::connect(srv.addr).unwrap();

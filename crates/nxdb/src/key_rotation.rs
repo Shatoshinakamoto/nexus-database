@@ -363,7 +363,10 @@ mod tests {
         // Statement from a key nobody trusts: refused, set unchanged.
         let mut only_c = TrustSet::new(vec![[7u8; 32]], vec![]);
         let before = only_c.clone();
-        assert_eq!(only_c.apply(std::slice::from_ref(&r1), 1_000).unwrap_err().0, "untrusted_rotation");
+        assert_eq!(
+            only_c.apply(std::slice::from_ref(&r1), 1_000).unwrap_err().0,
+            "untrusted_rotation"
+        );
         assert_eq!(only_c, before);
         // A swapped successor key breaks both signatures.
         let mut forged = r1.clone();
@@ -371,7 +374,10 @@ mod tests {
         assert_eq!(check_rotation(&forged, 1_000).unwrap_err().0, "bad_rotation_signature");
         // A revoked old key cannot hand over trust.
         let mut rev = TrustSet::new(vec![a], vec![a]);
-        assert_eq!(rev.apply(std::slice::from_ref(&r1), 1_000).unwrap_err().0, "revoked_key");
+        assert_eq!(
+            rev.apply(std::slice::from_ref(&r1), 1_000).unwrap_err().0,
+            "revoked_key"
+        );
         // Future-dated statement refused (signed for a time far after `now`).
         let r3 = rotate(&kd, &d.join("r3.json"), u64::MAX / 2).unwrap();
         assert_eq!(check_rotation(&r3, 1_000).unwrap_err().0, "future_time");

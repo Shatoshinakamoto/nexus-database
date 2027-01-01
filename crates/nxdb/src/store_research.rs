@@ -520,7 +520,7 @@ fn read_hits(dir: &Path, epoch: u64) -> Result<HashMap<String, u64>, String> {
         .read_to_end(&mut b)
         .map_err(|_| "cannot read the research hit log".to_string())?;
     let mut out = HashMap::new();
-    for r in b.chunks_exact(HIT_RECORD) {
+    for r in b.as_chunks::<HIT_RECORD>().0 {
         if u64::from_le_bytes(r[32..].try_into().expect("8 bytes")) == epoch {
             *out.entry(hex(&r[..32])).or_insert(0u64) += 1;
         }
@@ -872,7 +872,8 @@ impl LightRoots {
         // after `roll_forward`, which puts a file into `parts/`.
         let at = || super::tiers::relocate(&self.dir, name).unwrap_or_else(|| self.dir.join("parts").join(name));
         let failed = || {
-            super::tiers::unreadable_hint(&self.dir, name).unwrap_or_else(|| format!("partition {name} failed its check"))
+            super::tiers::unreadable_hint(&self.dir, name)
+                .unwrap_or_else(|| format!("partition {name} failed its check"))
         };
         let mut r = PartitionReader::open(&at()).map_err(|_| failed())?;
         if r.manifest().root != want {
@@ -1638,8 +1639,13 @@ pub(crate) mod tests {
         let dir = small_store("secret");
         let mut st = super::super::EditStore::open(&dir).unwrap();
         let text = "a page about orbit rockets and moons";
-        for link in ["https://e.org/p?id=1&token=HUSH-41", "https://e.org/p;jsessionid=HUSH-41"] {
-            let e = st.research_remember(link, "T", text, "science/space", None).unwrap_err();
+        for link in [
+            "https://e.org/p?id=1&token=HUSH-41",
+            "https://e.org/p;jsessionid=HUSH-41",
+        ] {
+            let e = st
+                .research_remember(link, "T", text, "science/space", None)
+                .unwrap_err();
             assert!(e.starts_with("link carries a secret") && !e.contains("HUSH"), "{e}");
             let e = st
                 .teach_with_source("science/space", text, None, Some(link))
@@ -1696,8 +1702,14 @@ pub(crate) mod tests {
         w.finish().unwrap();
         fresh(research_lookup_dir(&dir, old, false).unwrap());
         // The cache still takes new links, which rewrites it with the old entry in it.
-        st.research_remember("https://e.org/new", "T", "a new page about comets", "science/space", None)
-            .unwrap();
+        st.research_remember(
+            "https://e.org/new",
+            "T",
+            "a new page about comets",
+            "science/space",
+            None,
+        )
+        .unwrap();
         fresh(research_lookup_dir(&dir, old, false).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
     }

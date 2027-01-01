@@ -987,7 +987,10 @@ mod tests {
                         Err(e) => assert!(e.contains("damaged"), "byte {at}: {e}"),
                         Ok(r) => {
                             // Only the words are checked later, when they are used.
-                            assert!((0..r.records.len()).any(|i| r.words_of(i).is_err()), "byte {at} went unnoticed");
+                            assert!(
+                                (0..r.records.len()).any(|i| r.words_of(i).is_err()),
+                                "byte {at} went unnoticed"
+                            );
                         }
                     }
                 }
@@ -1023,7 +1026,14 @@ mod tests {
         let fill = 1024 - (first + RECORD_HEADER + b"{\"b\":\"\"}".len() + 1);
         std::fs::write(&p, &good[..first]).unwrap();
         let mut j = read(&d, &b, true).unwrap();
-        j.append(&d, &b, 7, format!("{{\"b\":\"{}\"}}", "x".repeat(fill)).as_bytes(), b"\x00").unwrap();
+        j.append(
+            &d,
+            &b,
+            7,
+            format!("{{\"b\":\"{}\"}}", "x".repeat(fill)).as_bytes(),
+            b"\x00",
+        )
+        .unwrap();
         assert_eq!(j.len(), 1024);
         j.append(&d, &b, 8, b"{\"c\":3}", b"\x00").unwrap();
         let mut bad = std::fs::read(&p).unwrap();

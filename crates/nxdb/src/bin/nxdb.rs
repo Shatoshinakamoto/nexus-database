@@ -911,7 +911,11 @@ fn escalate_cmd(args: &[String]) -> Result<(), (u8, String)> {
                 let bad = decision::escalated_lines(text);
                 if !bad.is_empty() {
                     let lines: Vec<String> = bad.iter().map(|n| n.to_string()).collect();
-                    let more = if bad.len() >= decision::MAX_ESCALATED_REPORTED { ", and more" } else { "" };
+                    let more = if bad.len() >= decision::MAX_ESCALATED_REPORTED {
+                        ", and more"
+                    } else {
+                        ""
+                    };
                     return Err(rt(format!(
                         "{f}: line(s) {}{more} already carry an `escalation` field, so they are escalation output, \
                          not plain decisions. Fit on the decisions of one model only.",
@@ -1533,7 +1537,13 @@ fn cmd_table(args: &[String]) -> Result<(), (u8, String)> {
                 .enumerate()
                 .filter(|(si, _)| only.is_none_or(|o| o == *si))
             {
-                if !say(&format!("sheet {}\n\n{}\n", s.name, calc::print_sheet(b, &t.calc, si, from..to))).map_err(rt)? {
+                if !say(&format!(
+                    "sheet {}\n\n{}\n",
+                    s.name,
+                    calc::print_sheet(b, &t.calc, si, from..to)
+                ))
+                .map_err(rt)?
+                {
                     break; // nobody reads any more
                 }
                 if s.rows > to {
@@ -1982,7 +1992,8 @@ fn cmd_share(args: &[String]) -> Result<(), (u8, String)> {
     let id = || -> Result<&str, (u8, String)> {
         let id = word(3, "share needs a model id")?;
         let ok = (1..=128).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric() || b"._:-".contains(&c));
-        ok.then_some(id).ok_or_else(|| usage("a model id is 1 to 128 of A-Z a-z 0-9 . _ : -"))
+        ok.then_some(id)
+            .ok_or_else(|| usage("a model id is 1 to 128 of A-Z a-z 0-9 . _ : -"))
     };
     let mut store = nxdb::sharing::SharedStore::open(root).map_err(rt)?;
     match sub {
@@ -2313,8 +2324,14 @@ fn cmd_compose(cmd: &str, args: &[String]) -> Result<(), (u8, String)> {
     {
         // NXDB-6: read-only; question text is untrusted and only used for routing and ranking. NXDB-40a:
         // `explain` takes the same flags and question forms and prints why the question got its context.
-        let dir = args.get(1).ok_or_else(|| usage(&format!("{cmd} needs a store folder")))?;
-        let what = if cmd == "compose-batch" { "a questions file" } else { "a question" };
+        let dir = args
+            .get(1)
+            .ok_or_else(|| usage(&format!("{cmd} needs a store folder")))?;
+        let what = if cmd == "compose-batch" {
+            "a questions file"
+        } else {
+            "a question"
+        };
         let q = args.get(2).ok_or_else(|| usage(&format!("{cmd} needs {what}")))?;
         let mut cfg = compose::ComposeCfg::default();
         let n = |name: &str, dflt: usize| -> Result<usize, (u8, String)> {
@@ -3070,17 +3087,25 @@ fn body_skill_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8, Strin
                 .map_err(|_| usage("the step's index is too large"))?;
             let mut b = Body::open_rw(d).map_err(rt)?;
             let left = b.skill_step_done(run, index).map_err(|e| match &e[..] {
-                "run_moved" => rt("run_moved: this run does not wait at that step any more; nothing was changed. See \
+                "run_moved" => rt(
+                    "run_moved: this run does not wait at that step any more; nothing was changed. See \
                      nxdb body skill runs"
-                    .into()),
-                "screen_shows_it" => rt("screen_shows_it: this step leads to another screen, so the screen tells whether \
+                        .into(),
+                ),
+                "screen_shows_it" => rt(
+                    "screen_shows_it: this step leads to another screen, so the screen tells whether \
                      it was done; nothing was changed. Let the agent read the screen and go on (skill_resume)"
-                    .into()),
-                "unknown_run" => rt("unknown_run: there is no unfinished run with this id. See nxdb body skill runs".into()),
+                        .into(),
+                ),
+                "unknown_run" => {
+                    rt("unknown_run: there is no unfinished run with this id. See nxdb body skill runs".into())
+                }
                 _ => rt(e),
             })?;
             print(&match left {
-                Some(u) => serde_json::json!({ "run": u.run, "skill": u.skill, "done": index, "next": u.index, "of": u.of }),
+                Some(u) => {
+                    serde_json::json!({ "run": u.run, "skill": u.skill, "done": index, "next": u.index, "of": u.of })
+                }
                 None => serde_json::json!({ "run": run, "done": index, "finished": true }),
             })
             .map_err(rt)
@@ -3523,8 +3548,8 @@ fn body_journal_vault_saga_cmd(args: &[String], sub: &str, d: &Path) -> Result<(
                     print(&serde_json::json!({ "forgotten": gone })).map_err(rt)
                 }
                 _ => {
-                    let v = load_or_first_key(&Body::open(d).map_err(rt)?, kd, d)
-                        .map_err(|e| rt(vault_key_error(e)))?;
+                    let v =
+                        load_or_first_key(&Body::open(d).map_err(rt)?, kd, d).map_err(|e| rt(vault_key_error(e)))?;
                     let name = body_pos(args, 4, "a field name")?;
                     let vf = flag(args, "--value-file").ok_or_else(|| usage("vault put needs --value-file FILE"))?;
                     // SECURITY: bounded read of a regular file, no links (CWE-400, CWE-59).
@@ -5722,14 +5747,15 @@ fn store_tiers_cli(args: &[String]) -> Result<(), (u8, String)> {
     };
     // SECURITY: a damaged file in `parts/` that has another copy left is an error of the store, not of the move: the command
     // must not end as if all were well (CWE-754, NIST SI-7).
-    let kept = |rep: &tiers::ApplyReport| match rep.kept_copies.len() {
-        0 => Ok(()),
-        n => Err(rt(format!(
+    let kept =
+        |rep: &tiers::ApplyReport| match rep.kept_copies.len() {
+            0 => Ok(()),
+            n => Err(rt(format!(
             "{} in parts/, so the copy in the warm folder was kept (see \"kept_copies\" above): check both files with \
              `nxdb verify FILE` and put a good one in parts/",
             if n == 1 { "1 partition is damaged".into() } else { format!("{n} partitions are damaged") }
         ))),
-    };
+        };
     match args.get(3).map(String::as_str) {
         Some("init") => {
             let w = flag(args, "--warm").ok_or_else(|| usage("store tiers init needs --warm DIR"))?;

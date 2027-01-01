@@ -781,7 +781,9 @@ pub fn load(db: &Path, g: Option<u64>) -> Result<(Catalog, String), String> {
             if matches!(std::fs::symlink_metadata(&file), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
                 // Correctness: a wrong folder is named as such, not as a missing generation.
                 let now = read_current(db)?.0.generation;
-                return Err(format!("this database has no generation {g} (the current one is {now}; `nxdb db log` lists them)"));
+                return Err(format!(
+                    "this database has no generation {g} (the current one is {now}; `nxdb db log` lists them)"
+                ));
             }
             let (c, r) = read_catalog(&file)?;
             if c.generation != g {

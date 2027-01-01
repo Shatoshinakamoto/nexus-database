@@ -20,7 +20,10 @@ pub struct SteeringPolicy {
 }
 impl Default for SteeringPolicy {
     fn default() -> Self {
-        Self { child_safety: true, mass_casualty_weapons: true }
+        Self {
+            child_safety: true,
+            mass_casualty_weapons: true,
+        }
     }
 }
 use crate::partition::{manifest_room, PartitionWriter, SegmentKind, DEFAULT_CHUNK};
@@ -80,7 +83,9 @@ pub struct SelfTrainStore {
 impl SelfTrainStore {
     pub fn open(root: &Path) -> Result<Self, String> {
         fs::create_dir_all(root.join("adapters")).map_err(|e| e.to_string())?;
-        Ok(Self { root: root.to_path_buf() })
+        Ok(Self {
+            root: root.to_path_buf(),
+        })
     }
 
     fn state_path(&self) -> PathBuf {
@@ -248,16 +253,22 @@ mod tests {
         };
 
         // Guard failure refused
-        assert!(st.commit_generation("g0", "rust", 100, &[1u8; 64], false, caps).is_err());
+        assert!(st
+            .commit_generation("g0", "rust", 100, &[1u8; 64], false, caps)
+            .is_err());
 
         // Valid generation commits
-        let g1 = st.commit_generation("g1", "rust", 600, &[1u8; 300], true, caps).unwrap();
+        let g1 = st
+            .commit_generation("g1", "rust", 600, &[1u8; 300], true, caps)
+            .unwrap();
         assert!(g1.active);
 
         // Exceeds param cap (600 + 500 > 1000) -> refused
         assert!(st.commit_generation("g2", "rust", 500, &[2u8; 64], true, caps).is_err());
         // Exceeds storage cap (300 + 300 > 512) -> refused
-        assert!(st.commit_generation("g3", "rust", 100, &[3u8; 300], true, caps).is_err());
+        assert!(st
+            .commit_generation("g3", "rust", 100, &[3u8; 300], true, caps)
+            .is_err());
 
         // Rollback restores budget
         let rb = st.rollback_last().unwrap();
@@ -266,8 +277,12 @@ mod tests {
 
         // NXDB-9e steering toggles: child_safety locked, switchable topic allowed & audited
         let mut gp = SteeringPolicy::default();
-        assert!(st.apply_steering_toggle(&mut gp, "req-1", "child_safety", false, 100).is_err());
-        let ok = st.apply_steering_toggle(&mut gp, "req-2", "mass_casualty_weapons", false, 101).unwrap();
+        assert!(st
+            .apply_steering_toggle(&mut gp, "req-1", "child_safety", false, 100)
+            .is_err());
+        let ok = st
+            .apply_steering_toggle(&mut gp, "req-2", "mass_casualty_weapons", false, 101)
+            .unwrap();
         assert!(ok.allowed);
         assert!(!gp.mass_casualty_weapons);
 

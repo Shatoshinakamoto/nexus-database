@@ -327,10 +327,7 @@ pub fn plan_moe_experts(
         .iter()
         .map(|e| {
             if !e.hit_rate.is_finite() || e.hit_rate < 0.0 || e.hit_rate > 1.0 {
-                return Err(PlanError(format!(
-                    "expert {} hit_rate must be in [0, 1]",
-                    e.expert_id
-                )));
+                return Err(PlanError(format!("expert {} hit_rate must be in [0, 1]", e.expert_id)));
             }
             Ok(Partition {
                 id: e.expert_id.clone(),
@@ -490,26 +487,35 @@ mod tests {
             tier("nvme", DeviceClass::Nvme, 1000),
         ];
         let experts = vec![
-            MoeExpertHit { expert_id: "e-cold".into(), bytes: 100, hit_rate: 0.05 },
-            MoeExpertHit { expert_id: "e-hot-a".into(), bytes: 100, hit_rate: 0.90 },
-            MoeExpertHit { expert_id: "e-hot-b".into(), bytes: 100, hit_rate: 0.75 },
+            MoeExpertHit {
+                expert_id: "e-cold".into(),
+                bytes: 100,
+                hit_rate: 0.05,
+            },
+            MoeExpertHit {
+                expert_id: "e-hot-a".into(),
+                bytes: 100,
+                hit_rate: 0.90,
+            },
+            MoeExpertHit {
+                expert_id: "e-hot-b".into(),
+                bytes: 100,
+                hit_rate: 0.75,
+            },
         ];
         let p = plan_moe_experts(tiers, &experts, 10.0, 0.5).unwrap();
         assert!(p.unplaced.is_empty());
-        let tier_of = |id: &str| {
-            p.assignments
-                .iter()
-                .find(|a| a.partition == id)
-                .unwrap()
-                .tier
-                .clone()
-        };
+        let tier_of = |id: &str| p.assignments.iter().find(|a| a.partition == id).unwrap().tier.clone();
         assert_eq!(tier_of("e-hot-a"), "ram");
         assert_eq!(tier_of("e-hot-b"), "ram");
         assert_eq!(tier_of("e-cold"), "nvme");
         assert!(plan_moe_experts(
             vec![tier("ram", DeviceClass::Ram, 100)],
-            &[MoeExpertHit { expert_id: "bad".into(), bytes: 10, hit_rate: 1.5 }],
+            &[MoeExpertHit {
+                expert_id: "bad".into(),
+                bytes: 10,
+                hit_rate: 1.5
+            }],
             1.0,
             0.5
         )

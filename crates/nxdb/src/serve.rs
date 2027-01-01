@@ -2521,7 +2521,11 @@ mod tests {
             fs::copy(d.join("sample.nxdbp"), d.join(f)).unwrap();
             let n = f.strip_suffix(".nxdbp").unwrap();
             for name in [n.to_string(), n.to_uppercase()] {
-                assert_eq!((status(&format!("{name}/meta")), status(&format!("{name}/range"))), (404, 404), "{name}");
+                assert_eq!(
+                    (status(&format!("{name}/meta")), status(&format!("{name}/range"))),
+                    (404, 404),
+                    "{name}"
+                );
             }
         }
         assert_eq!((status("sample/meta"), status("sample/range")), (200, 200));

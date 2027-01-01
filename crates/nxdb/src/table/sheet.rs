@@ -13,10 +13,10 @@
 // Dependencies: std only (num.rs, formula.rs).
 // =============================================================================
 
-use std::ops::Neg;
 use super::formula::{self, Expr};
 use super::num::{number_prefix, Decimal, Dim, Num, Unit};
 use std::collections::BTreeMap;
+use std::ops::Neg;
 use std::sync::Arc;
 
 pub const MAX_FILE: usize = 4 << 20;

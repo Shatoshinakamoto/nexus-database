@@ -139,6 +139,8 @@ pub mod explain;
 pub mod families;
 pub mod feasibility;
 pub mod formats;
+/// Honest 4-bucket KV byte accounting, `FLM-05` 1024 MiB RAM floor, and `DRV-13` 16 GiB NVMe floor guard.
+pub mod four_bucket_ram_guard;
 pub mod gguf;
 pub mod growth_caps;
 pub mod guards;

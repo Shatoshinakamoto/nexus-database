@@ -671,7 +671,9 @@ fn open_log(dir: &Path) -> Result<Option<File>, String> {
             return if dir.join("router.nxdbp").is_file() {
                 Ok(None)
             } else {
-                Err(format!("no nxdb store: the folder holds no router.nxdbp and no {LOG_FILE}"))
+                Err(format!(
+                    "no nxdb store: the folder holds no router.nxdbp and no {LOG_FILE}"
+                ))
             };
         }
         Err(_) => return Err("cannot read the edit log".into()),
@@ -753,7 +755,11 @@ pub fn read_log(dir: &Path, last: usize) -> Result<LogReport, String> {
     let f = open_log(dir)?;
     let mut prev = LOG_GENESIS.to_string();
     let mut tail = std::collections::VecDeque::new();
-    for (i, line) in f.into_iter().flat_map(|f| std::io::BufReader::new(f).lines()).enumerate() {
+    for (i, line) in f
+        .into_iter()
+        .flat_map(|f| std::io::BufReader::new(f).lines())
+        .enumerate()
+    {
         let line = line.map_err(|_| "the edit log is not valid UTF-8".to_string())?;
         let ok_entry = (line.len() <= MAX_LOG_LINE)
             .then(|| serde_json::from_str::<LogEntry>(&line).ok())
@@ -857,7 +863,11 @@ pub fn history_at(dir: &Path, at_unix_ms: u64) -> Result<HistoryAt, String> {
     let f = open_log(dir)?;
     let mut entries: Vec<LogEntry> = Vec::new();
     let mut prev = LOG_GENESIS.to_string();
-    for (i, line) in f.into_iter().flat_map(|f| std::io::BufReader::new(f).lines()).enumerate() {
+    for (i, line) in f
+        .into_iter()
+        .flat_map(|f| std::io::BufReader::new(f).lines())
+        .enumerate()
+    {
         let line = line.map_err(|_| "the edit log is not valid UTF-8".to_string())?;
         let ok_entry = (line.len() <= MAX_LOG_LINE)
             .then(|| serde_json::from_str::<LogEntry>(&line).ok())
@@ -1920,7 +1930,9 @@ impl IdIndex {
             return Err(format!("{IDS_FILE} is not valid"));
         }
         let ids: Vec<(u64, u32)> = b
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .map(|c| {
                 (
                     u64::from_le_bytes(c[..8].try_into().expect("8 bytes")),
@@ -3627,7 +3639,8 @@ mod tests {
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                     // The handle is opened again after each compaction, as another program would.
                     let mut st = Store::open(&dir, 64).unwrap();
-                    st.teach("A/X/x1", &format!("windmill number {n} grinds barley"), None).unwrap();
+                    st.teach("A/X/x1", &format!("windmill number {n} grinds barley"), None)
+                        .unwrap();
                     let id = st.teach("B/Z/z1", &format!("ferry number {n}"), None).unwrap().id;
                     st.forget(id).unwrap();
                     if n % 4 == 3 {
@@ -3671,7 +3684,11 @@ mod tests {
         let id = b.teach("A/X/x1", "ferry crosses the fjord", None).unwrap().id;
         assert!(!a.is_current() && a.refresh().unwrap());
         assert_eq!(found(&a, "ferry crosses the fjord"), [id]);
-        assert_eq!(found(&a, "red apple fruit"), [100], "the other texts of the changed file");
+        assert_eq!(
+            found(&a, "red apple fruit"),
+            [100],
+            "the other texts of the changed file"
+        );
         assert!(a.cache_stats().is_some(), "the cache stays on");
         a.teach("B/Z/z2", "camel caravan", None).unwrap();
         compact(&dir, false).unwrap();
@@ -3786,13 +3803,19 @@ mod tests {
         drop(st);
         assert_eq!(state(9), (1, 3, Some(0)));
         compact(&snap, false).unwrap();
-        Store::open(&snap, 64).unwrap().teach("A/X/x1", "a second pear", None).unwrap();
+        Store::open(&snap, 64)
+            .unwrap()
+            .teach("A/X/x1", "a second pear", None)
+            .unwrap();
         assert_eq!(state(9), (3, 3, Some(0)));
         // The log of the edits made here is deleted: they are missing, also when edits go on.
         std::fs::remove_file(snap.join(LOG_FILE)).unwrap();
         assert_eq!(state(9), (0, 5, Some(2)));
         assert_eq!(history_at(&snap, u64::MAX).unwrap().missing_edits, Some(2));
-        Store::open(&snap, 64).unwrap().teach("A/X/x1", "a third pear", None).unwrap();
+        Store::open(&snap, 64)
+            .unwrap()
+            .teach("A/X/x1", "a third pear", None)
+            .unwrap();
         assert_eq!(state(9), (1, 5, Some(3)), "two edits and the compaction");
         let _ = std::fs::remove_dir_all(&snap);
     }
@@ -3837,7 +3860,12 @@ mod tests {
 
     /// The files of a store but for its log, to put an earlier state back under the log as a crash would leave it.
     fn state_files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-        let list = |d: &Path| std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>();
+        let list = |d: &Path| {
+            std::fs::read_dir(d)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .collect::<Vec<_>>()
+        };
         [list(dir), list(&dir.join("parts"))]
             .concat()
             .into_iter()
@@ -3862,7 +3890,10 @@ mod tests {
     fn entries_of_a_crash_do_not_count_and_do_not_hide_a_cut_end() {
         let dir = store("log-crash-end");
         let log = dir.join(LOG_FILE);
-        Store::open(&dir, 64).unwrap().teach("A/X/x1", "first plum", None).unwrap();
+        Store::open(&dir, 64)
+            .unwrap()
+            .teach("A/X/x1", "first plum", None)
+            .unwrap();
         let before = state_files(&dir);
         let mut st = Store::open(&dir, 64).unwrap();
         for i in 0..5 {

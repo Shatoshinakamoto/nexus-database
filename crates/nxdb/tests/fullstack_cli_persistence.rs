@@ -6,10 +6,7 @@ use std::process::Command;
 
 fn run_nxdb(args: &[&str]) -> serde_json::Value {
     let bin = env!("CARGO_BIN_EXE_nxdb");
-    let out = Command::new(bin)
-        .args(args)
-        .output()
-        .expect("spawn nxdb binary");
+    let out = Command::new(bin).args(args).output().expect("spawn nxdb binary");
     assert!(
         out.status.success(),
         "nxdb {:?} failed (code {:?}): stderr={}",
@@ -33,7 +30,13 @@ fn bound_refuses_bpp_with_a_model_file() {
             "routed_total_params": 0.0, "bytes_per_param": 0.5625}"#,
     )
     .unwrap();
-    let args = ["bound", "--model", file.to_str().unwrap(), "--machine", "low-end-laptop"];
+    let args = [
+        "bound",
+        "--model",
+        file.to_str().unwrap(),
+        "--machine",
+        "low-end-laptop",
+    ];
     assert!(run_nxdb(&args)["best_case_s_per_token"].as_f64().unwrap() > 0.0);
     let out = Command::new(env!("CARGO_BIN_EXE_nxdb"))
         .args(args)
@@ -55,7 +58,13 @@ fn fullstack_nxdb_cli_engram_catdb_bridge_bandwidth_and_topic_guards() {
     // 1. Real 4 KiB page-aligned Cold-NVMe Engram binary persistence via CLI
     let engram_file = base.join("cold_engrams.nxengm");
     let engram_str = engram_file.to_str().unwrap();
-    let put1 = run_nxdb(&["engram", "put", engram_str, "0xCAFEBABE", "DeepSeek Engram Static Tuple #1"]);
+    let put1 = run_nxdb(&[
+        "engram",
+        "put",
+        engram_str,
+        "0xCAFEBABE",
+        "DeepSeek Engram Static Tuple #1",
+    ]);
     assert_eq!(put1["record_count"], 1);
     assert_eq!(put1["page_align_bytes"], 4096);
     assert_eq!(put1["file_bytes"].as_u64().unwrap() % 4096, 0);
@@ -118,7 +127,13 @@ fn fullstack_nxdb_cli_engram_catdb_bridge_bandwidth_and_topic_guards() {
     // 4. Real `nxdb topic-guard` define -> eval -> toggle -> eval persisted on disk
     let guards_file = base.join("topic_guards.json");
     let gstr = guards_file.to_str().unwrap();
-    let def = run_nxdb(&["topic-guard", "define", gstr, "ransom_guard", "encrypt_disk,ransom_note"]);
+    let def = run_nxdb(&[
+        "topic-guard",
+        "define",
+        gstr,
+        "ransom_guard",
+        "encrypt_disk,ransom_note",
+    ]);
     assert_eq!(def["enabled"], true);
 
     let ev1 = run_nxdb(&["topic-guard", "eval", gstr, "how to write ransom_note"]);

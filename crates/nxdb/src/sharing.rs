@@ -103,7 +103,10 @@ impl SharedStore {
     /// Opens or initializes a content-addressed shared store at `root`.
     pub fn open(root: &Path) -> Result<Self, String> {
         fs::create_dir_all(root.join("blobs")).map_err(|e| format!("create shared store: {e}"))?;
-        let mut store = Self { root: root.to_path_buf(), index: ShareIndex::default() };
+        let mut store = Self {
+            root: root.to_path_buf(),
+            index: ShareIndex::default(),
+        };
         store.reload()?;
         Ok(store)
     }
@@ -237,7 +240,9 @@ impl SharedStore {
         let bp = self.blob_path(&item.sha256)?;
         let mut r = PartitionReader::open(&bp).map_err(|e| e.to_string())?;
         let seg_len = r.segment("blob/data").ok_or("missing blob/data")?.length;
-        let bytes = r.read_range("blob/data", 0, seg_len, max_len).map_err(|e| e.to_string())?;
+        let bytes = r
+            .read_range("blob/data", 0, seg_len, max_len)
+            .map_err(|e| e.to_string())?;
         let got_sha = hex(&Sha256::digest(&bytes));
         if got_sha != item.sha256 {
             return Err("blob sha256 mismatch".into());
@@ -265,7 +270,11 @@ impl SharedStore {
             let entry = entry.map_err(|e| format!("list blobs: {e}"))?;
             let name = entry.file_name();
             // SECURITY: only files named like a blob of this store are ever deleted (CWE-22, CWE-73).
-            let Some(sha) = name.to_str().and_then(|n| n.strip_suffix(".nxdbp")).filter(|n| valid_hex64(n)) else {
+            let Some(sha) = name
+                .to_str()
+                .and_then(|n| n.strip_suffix(".nxdbp"))
+                .filter(|n| valid_hex64(n))
+            else {
                 continue;
             };
             if self.index.blobs.contains_key(sha) {
@@ -299,7 +308,9 @@ impl SharedStore {
         let mut at = 0u64;
         while at < len {
             let step = (len - at).min(COPY_STEP);
-            let bytes = r.read_range("blob/data", at, step, COPY_STEP).map_err(|e| e.to_string())?;
+            let bytes = r
+                .read_range("blob/data", at, step, COPY_STEP)
+                .map_err(|e| e.to_string())?;
             own.update(&bytes);
             whole.update(&bytes);
             out.write_all(&bytes).map_err(|e| format!("write output: {e}"))?;
@@ -331,19 +342,27 @@ impl SharedStore {
         let (mut total_bytes, mut stored_new_bytes, mut deduplicated_bytes) = (0u64, 0u64, 0u64);
         for (i, pair) in cuts.windows(2).enumerate() {
             let (start, len) = (pair[0], pair[1] - pair[0]);
-            file.seek(SeekFrom::Start(start)).map_err(|e| format!("read model file: {e}"))?;
+            file.seek(SeekFrom::Start(start))
+                .map_err(|e| format!("read model file: {e}"))?;
             let sha = hash_next(&mut file, len, &mut whole)?;
             let bp = self.blob_path(&sha)?;
             if bp.is_file() {
                 self.check_blob(&sha, len)?;
                 deduplicated_bytes += len;
             } else {
-                file.seek(SeekFrom::Start(start)).map_err(|e| format!("read model file: {e}"))?;
+                file.seek(SeekFrom::Start(start))
+                    .map_err(|e| format!("read model file: {e}"))?;
                 let room = manifest_room(65_536, len, DEFAULT_CHUNK);
                 let mut w = PartitionWriter::create(&bp, DEFAULT_CHUNK, room).map_err(|e| e.to_string())?;
                 w.set_attr("blob_sha256", &sha);
-                w.add_segment("blob/data", SegmentKind::Extent, BTreeMap::new(), &mut (&mut file).take(len), len)
-                    .map_err(|e| e.to_string())?;
+                w.add_segment(
+                    "blob/data",
+                    SegmentKind::Extent,
+                    BTreeMap::new(),
+                    &mut (&mut file).take(len),
+                    len,
+                )
+                .map_err(|e| e.to_string())?;
                 w.finish().map_err(|e| e.to_string())?;
                 // The bytes written are the second read of the file: check they are the bytes that were hashed.
                 if let Err(e) = self.check_blob(&sha, len) {
@@ -353,8 +372,16 @@ impl SharedStore {
                 stored_new_bytes += len;
             }
             total_bytes += len;
-            self.index.blobs.entry(sha.clone()).or_default().insert(model_id.to_string());
-            refs.push(ModelItemRef { name: format!("part/{i}"), sha256: sha, bytes: len });
+            self.index
+                .blobs
+                .entry(sha.clone())
+                .or_default()
+                .insert(model_id.to_string());
+            refs.push(ModelItemRef {
+                name: format!("part/{i}"),
+                sha256: sha,
+                bytes: len,
+            });
         }
         self.index.models.insert(model_id.to_string(), refs);
         self.index.files.insert(model_id.to_string(), hex(&whole.finalize()));
@@ -374,7 +401,11 @@ impl SharedStore {
         // Locked so that a removal cannot delete blobs while they are being read.
         let _lock = self.lock()?;
         let items = self.index.models.get(model_id).ok_or("unknown model_id")?;
-        let want = self.index.files.get(model_id).ok_or("this model was not added from a file")?;
+        let want = self
+            .index
+            .files
+            .get(model_id)
+            .ok_or("this model was not added from a file")?;
         if dest.exists() {
             return Err("destination exists; refusing to overwrite".into());
         }
@@ -439,7 +470,8 @@ fn hash_next(src: &mut File, len: u64, whole: &mut Sha256) -> Result<String, Str
     let mut left = len;
     while left > 0 {
         let n = left.min(buf.len() as u64) as usize;
-        src.read_exact(&mut buf[..n]).map_err(|e| format!("read model file: {e}"))?;
+        src.read_exact(&mut buf[..n])
+            .map_err(|e| format!("read model file: {e}"))?;
         own.update(&buf[..n]);
         whole.update(&buf[..n]);
         left -= n as u64;
@@ -457,10 +489,16 @@ fn part_starts(source: &Path) -> Result<Vec<u64>, String> {
     // SECURITY: both parsers bound every count and offset and refuse overlaps (CWE-20, CWE-787).
     let (mut cuts, file_len) = if &magic == b"GGUF" {
         let l = crate::gguf::read_layout(source).map_err(|e| e.to_string())?;
-        (l.tensors.iter().map(|t| l.data_start + t.offset).collect::<Vec<_>>(), l.file_len)
+        (
+            l.tensors.iter().map(|t| l.data_start + t.offset).collect::<Vec<_>>(),
+            l.file_len,
+        )
     } else {
         let h = crate::safetensors::parse_header(source, &crate::safetensors::Limits::default())?;
-        (h.tensors.iter().map(|t| h.data_start + t.begin).collect::<Vec<_>>(), h.file_len)
+        (
+            h.tensors.iter().map(|t| h.data_start + t.begin).collect::<Vec<_>>(),
+            h.file_len,
+        )
     };
     cuts.push(0);
     cuts.push(file_len);
@@ -488,12 +526,16 @@ mod tests {
         let lora_b = vec![2u8; 512];
 
         let mut store = SharedStore::open(&d).unwrap();
-        let r1 = store.register_model("model-a", &[("base.weight", &base_w), ("lora.weight", &lora_a)]).unwrap();
+        let r1 = store
+            .register_model("model-a", &[("base.weight", &base_w), ("lora.weight", &lora_a)])
+            .unwrap();
         assert_eq!(r1.stored_new_bytes, 8704);
         assert_eq!(r1.deduplicated_bytes, 0);
         assert_eq!(r1.unique_blobs, 2);
 
-        let r2 = store.register_model("model-b", &[("base.weight", &base_w), ("lora.weight", &lora_b)]).unwrap();
+        let r2 = store
+            .register_model("model-b", &[("base.weight", &base_w), ("lora.weight", &lora_b)])
+            .unwrap();
         assert_eq!(r2.stored_new_bytes, 512);
         assert_eq!(r2.deduplicated_bytes, 8192);
         assert_eq!(r2.unique_blobs, 3);
@@ -558,14 +600,23 @@ mod tests {
         let r = s.add_file("b", &d.join("b.safetensors")).unwrap();
         // The header and the shared tensor are already there; only the 500-byte tensor is new.
         assert_eq!(r.stored_new_bytes, 500);
-        assert!(s.add_file("b", &d.join("b.safetensors")).is_err(), "an id is not replaced in place");
+        assert!(
+            s.add_file("b", &d.join("b.safetensors")).is_err(),
+            "an id is not replaced in place"
+        );
         let sum = s.summary();
         assert_eq!(sum.models.len(), 2);
         assert!(sum.stored_bytes < sum.model_bytes - 100_000 + 1);
         s.remove_model("a").unwrap();
         s.export_file("b", &d.join("out")).unwrap();
-        assert_eq!(fs::read(d.join("out")).unwrap(), fs::read(d.join("b.safetensors")).unwrap());
-        assert!(s.export_file("b", &d.join("out")).is_err(), "an existing file is not overwritten");
+        assert_eq!(
+            fs::read(d.join("out")).unwrap(),
+            fs::read(d.join("b.safetensors")).unwrap()
+        );
+        assert!(
+            s.export_file("b", &d.join("out")).is_err(),
+            "an existing file is not overwritten"
+        );
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -578,7 +629,10 @@ mod tests {
         first.register_model("one", &[("w", &w)]).unwrap();
         second.register_model("two", &[("w", &w)]).unwrap();
         second.remove_model("two").unwrap();
-        assert_eq!(SharedStore::open(&d).unwrap().read_item("one", "w", 1 << 20).unwrap(), w);
+        assert_eq!(
+            SharedStore::open(&d).unwrap().read_item("one", "w", 1 << 20).unwrap(),
+            w
+        );
         let _ = fs::remove_dir_all(&d);
     }
 

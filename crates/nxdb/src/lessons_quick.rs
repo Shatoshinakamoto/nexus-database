@@ -111,7 +111,14 @@ impl LessonStore {
         if len > MAX_LESSONS_JSON {
             return Err("lessons partition exceeds size cap".into());
         }
-        write_single_seg(&self.part_path(), "lessons/json", SegmentKind::Meta, "nxdb_kind", "lessons", &bytes)
+        write_single_seg(
+            &self.part_path(),
+            "lessons/json",
+            SegmentKind::Meta,
+            "nxdb_kind",
+            "lessons",
+            &bytes,
+        )
     }
 
     /// Stages a raw tool/test failure for later distillation.

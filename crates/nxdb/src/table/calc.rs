@@ -13,13 +13,13 @@
 // Dependencies: std only.
 // =============================================================================
 
-use std::ops::{Div, Mul, Neg};
 use super::formula::{Expr, Op};
 use super::num::{Dim, Exact, Num, Unit};
 use super::sheet::{Book, Rule, Ty, Value};
 use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use std::ops::{Div, Mul, Neg};
 use std::sync::Arc;
 
 /// Most "reads" links between formulas.

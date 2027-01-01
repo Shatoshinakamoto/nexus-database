@@ -639,7 +639,10 @@ pub fn kinship_folders(a: &Path, b: &Path) -> Result<KinshipFolderReport, String
     let (cosine, tensors) = kinship(&ms[0], &ms[1]);
     let checked = check_shapes(&ms, true).and_then(|soft| {
         kinship_all(&ms)?;
-        check_quantised(&ms, &differing_parts(&ms)?.iter().map(String::as_str).collect::<Vec<_>>())?;
+        check_quantised(
+            &ms,
+            &differing_parts(&ms)?.iter().map(String::as_str).collect::<Vec<_>>(),
+        )?;
         Ok(soft)
     });
     let (soft, refused) = match checked {
@@ -1221,7 +1224,12 @@ fn differing_parts(ms: &[Model]) -> Result<Vec<String>, String> {
 
 /// A tensor of the partitions `to_write` that differs between the sources must be blendable (F32, F16 or BF16).
 fn check_quantised(ms: &[Model], to_write: &[&str]) -> Result<(), String> {
-    for t in ms[0].schema.tensors.iter().filter(|t| to_write.contains(&t.part.as_str())) {
+    for t in ms[0]
+        .schema
+        .tensors
+        .iter()
+        .filter(|t| to_write.contains(&t.part.as_str()))
+    {
         if elem_size(t.ggml_type).is_some() {
             continue;
         }
@@ -2407,7 +2415,10 @@ mod tests {
         let deeper: Vec<Layer> = (0..3).map(|l| layer_vals(0, 0.0, l)).collect();
         let c = model(&d, "c", &deeper, &g, T_F32, None);
         let r = kinship_folders(&a, &b).unwrap();
-        assert!(r.compatible && r.refused_because.is_none() && r.soft_metadata_keys.is_empty(), "{r:?}");
+        assert!(
+            r.compatible && r.refused_because.is_none() && r.soft_metadata_keys.is_empty(),
+            "{r:?}"
+        );
         let r = kinship_folders(&a, &c).unwrap();
         assert!(!r.compatible && r.cosine > 0.9 && r.refused_because.is_some(), "{r:?}");
         // The order of the metadata in a file means nothing: such a pair merges without an option, as `kinship` says.

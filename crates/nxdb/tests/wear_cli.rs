@@ -227,7 +227,12 @@ fn store_edits_are_charged_to_the_ledger() {
             .sum();
         // Files that were written and replaced again in the same command make the charge larger, never smaller.
         assert!(now - last >= new, "{} wrote {new} bytes, charged {}", e[0], now - last);
-        assert!(now - last <= 4 * new + 4096, "{} wrote {new} bytes, charged {}", e[0], now - last);
+        assert!(
+            now - last <= 4 * new + 4096,
+            "{} wrote {new} bytes, charged {}",
+            e[0],
+            now - last
+        );
         last = now;
     }
     // A text that is there already writes no partition, so its planned bytes are given back.
@@ -241,7 +246,15 @@ fn store_edits_are_charged_to_the_ledger() {
     std::fs::write(&notes, "no model at all").unwrap();
     let refusals: [&[&str]; 5] = [
         &["store", "forget", &store, "4711"],
-        &["store", "teach", &store, "--leaf", "No/Such\u{1}/topic", "--file", &text],
+        &[
+            "store",
+            "teach",
+            &store,
+            "--leaf",
+            "No/Such\u{1}/topic",
+            "--file",
+            &text,
+        ],
         &["gguf", "import", &notes, &s("model.nxdbp")],
         &["gguf", "export", &notes, &s("model.gguf")],
         &["convert", "export", &notes, &s("model.any")],
@@ -250,7 +263,12 @@ fn store_edits_are_charged_to_the_ledger() {
         let mut a = r.to_vec();
         a.extend_from_slice(&["--wear-ledger", &ledger]);
         let out = nxdb(&a);
-        assert_eq!(out.status.code(), Some(1), "{r:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{r:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         assert_eq!(today_operator(Path::new(&ledger)), last, "{r:?}");
     }
 
@@ -277,7 +295,10 @@ fn store_edits_are_charged_to_the_ledger() {
     assert_eq!(refused.status.code(), Some(1));
     let said = String::from_utf8_lossy(&refused.stderr);
     // The numbers are in a unit that shows them: this budget is far below 0.01 GB.
-    assert!(said.contains("wear budget") && said.contains(" bytes today") && !said.contains("0.00"), "{said}");
+    assert!(
+        said.contains("wear budget") && said.contains(" bytes today") && !said.contains("0.00"),
+        "{said}"
+    );
     assert_eq!((documents(), today_operator(Path::new(&ledger))), (before, last));
     std::fs::remove_dir_all(&d).unwrap();
 }

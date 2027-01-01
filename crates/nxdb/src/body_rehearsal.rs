@@ -285,7 +285,10 @@ pub(crate) fn withdraw_approvals(b: &mut Body) -> Result<usize, String> {
         .scan(KIND_RUN, "", usize::MAX)
         .into_iter()
         .map(|(k, v)| Ok((k, serde_json::from_value::<Stored>(v).map_err(|_| "store".to_string())?)))
-        .filter(|x| x.as_ref().map_or(true, |(_, s): &(String, Stored)| s.approved && !s.committed))
+        .filter(|x| {
+            x.as_ref()
+                .map_or(true, |(_, s): &(String, Stored)| s.approved && !s.committed)
+        })
         .collect::<Result<_, String>>()?;
     for (key, old) in &given {
         let mut new = old.clone();

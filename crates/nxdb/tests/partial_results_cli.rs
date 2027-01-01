@@ -130,7 +130,10 @@ fn a_decision_record_with_impossible_numbers_is_named() {
     std::fs::write(&f, lines.join("\n") + "\n").unwrap();
     let decide = ["escalate", "decide", s(&f), "--model", "m", "--threshold", "0.5"];
     let (v, e) = partly(&[&decide[..], &["--raw"]].concat());
-    assert!(e.contains("1 records have impossible numbers") && e.contains("1 lines could not be read"), "{e}");
+    assert!(
+        e.contains("1 records have impossible numbers") && e.contains("1 lines could not be read"),
+        "{e}"
+    );
     assert_eq!(
         (v["invalid_records"].as_u64(), v["unparsed_lines"].as_u64()),
         (Some(1), Some(1)),
@@ -318,7 +321,11 @@ fn a_roles_import_that_did_not_take_all_says_so() {
     let t = tmp("roles");
     let (roster, st) = (t.0.join("roster"), t.0.join("roles"));
     for (dir, name, text) in [
-        ("engineering", "backend", "designs database schemas and server interfaces"),
+        (
+            "engineering",
+            "backend",
+            "designs database schemas and server interfaces",
+        ),
         ("marketing", "writer", "plans campaigns and writes short videos"),
         ("design", "layout", "draws pages and picks colours"),
     ] {
@@ -341,13 +348,20 @@ fn a_roles_import_that_did_not_take_all_says_so() {
     let (v, e) = partly(&import);
     assert!(t0.elapsed().as_secs() < 9, "waited for every role: {:?}", t0.elapsed());
     assert_eq!(v["teach_skipped"].as_array().unwrap().len(), 3, "{v}");
-    assert!(v["teach_skipped"][2]["code"] == "store_busy" && e.contains("another program"), "{v} {e}");
+    assert!(
+        v["teach_skipped"][2]["code"] == "store_busy" && e.contains("another program"),
+        "{v} {e}"
+    );
     drop(lock);
 
     // A file that is no role is named, the others are taught.
     std::fs::write(roster.join("design").join("broken.md"), [0xff, 0xfe, 0x00]).unwrap();
     let (v, e) = partly(&import);
-    assert_eq!((v["unchanged"].as_u64(), v["errors"].as_array().unwrap().len()), (Some(3), 1), "{v}");
+    assert_eq!(
+        (v["unchanged"].as_u64(), v["errors"].as_array().unwrap().len()),
+        (Some(3), 1),
+        "{v}"
+    );
     assert!(e.contains("not everything was done: 1 files could not be used"), "{e}");
 }
 
@@ -527,21 +541,52 @@ fn tier_apply_and_verify_end_with_an_error_when_they_must() {
 
     // A partition that should come back but could not is tried again by the next apply: its uses still count.
     let arch = t.0.join("arch");
-    ok(&["store", "tiers", s(&st), "move", "--to", "archive", "--all", "--wear-ledger", s(&led)]);
+    ok(&[
+        "store",
+        "tiers",
+        s(&st),
+        "move",
+        "--to",
+        "archive",
+        "--all",
+        "--wear-ledger",
+        s(&led),
+    ]);
     for _ in 0..3 {
         ok(&["store", "query", s(&st), "desert sand"]);
     }
-    let back = |v: &Value| v["moves"].as_array().unwrap().iter().filter(|m| m["to"] == "hot").count();
+    let back = |v: &Value| {
+        v["moves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["to"] == "hot")
+            .count()
+    };
     let wanted = back(&ok(&["store", "tiers", s(&st), "plan"]));
     assert!(wanted > 0);
     std::fs::rename(&arch, &away).unwrap();
     assert_eq!(tiers(&apply).status.code(), Some(1));
     std::fs::rename(&away, &arch).unwrap();
-    assert_eq!(back(&ok(&["store", "tiers", s(&st), "plan"])), wanted, "the uses were forgotten");
+    assert_eq!(
+        back(&ok(&["store", "tiers", s(&st), "plan"])),
+        wanted,
+        "the uses were forgotten"
+    );
     let out = tiers(&apply);
     assert!(out.status.success(), "{}", err_of(&out));
     assert_eq!(back(&ok(&["store", "tiers", s(&st), "plan"])), 0);
-    ok(&["store", "tiers", s(&st), "move", "--to", "warm", "--all", "--wear-ledger", s(&led)]);
+    ok(&[
+        "store",
+        "tiers",
+        s(&st),
+        "move",
+        "--to",
+        "warm",
+        "--all",
+        "--wear-ledger",
+        s(&led),
+    ]);
 
     let moved = files_of(&warm)
         .into_iter()
@@ -569,7 +614,13 @@ fn an_archived_part_is_named_with_the_way_back() {
     let t = tmp("away");
     let st = small_store(&t);
     // A lesson with a summary in the store.
-    let sig = ok(&["lessons", "record-failure", s(&st), "cargo", "error[E0433]: failed to resolve"]);
+    let sig = ok(&[
+        "lessons",
+        "record-failure",
+        s(&st),
+        "cargo",
+        "error[E0433]: failed to resolve",
+    ]);
     let sig = sig["signature"].as_str().unwrap().to_string();
     let fix = ["lessons", "record-fix", s(&st), &sig, "add the crate to Cargo.toml"];
     ok(&[&fix[..], &["--source", "person"]].concat());
@@ -629,19 +680,36 @@ fn a_copy_without_the_parts_of_other_tiers_is_refused() {
     for place in ["warm", "archive"] {
         let head = ["store", "tiers", s(&st), "move", "--part", file, "--to"];
         ok(&[&head[..], &[place, "--wear-ledger", s(&led)]].concat());
-        for args in [&["snapshot", "create", s(&st), s(&snap)][..], &[&export[..], &[s(&t.0.join("x"))]].concat()] {
+        for args in [
+            &["snapshot", "create", s(&st), s(&snap)][..],
+            &[&export[..], &[s(&t.0.join("x"))]].concat(),
+        ] {
             let out = nxdb(args);
             assert_eq!(out.status.code(), Some(1), "{args:?}");
             assert!(err_of(&out).contains("move --to hot"), "{args:?}: {}", err_of(&out));
             // One is not "1 partitions" (point 70).
-            assert!(err_of(&out).contains("1 partition is on the warm or archive tier"), "{}", err_of(&out));
+            assert!(
+                err_of(&out).contains("1 partition is on the warm or archive tier"),
+                "{}",
+                err_of(&out)
+            );
         }
         assert!(!snap.exists() && !t.0.join("x").exists());
         assert!(query(&some).status.success(), "{}", err_of(&query(&some)));
         let e = err_of(&query(&all));
         assert!(e.contains("cannot be checked") && e.contains("move --to hot"), "{e}");
     }
-    ok(&["store", "tiers", s(&st), "move", "--to", "hot", "--all", "--wear-ledger", s(&led)]);
+    ok(&[
+        "store",
+        "tiers",
+        s(&st),
+        "move",
+        "--to",
+        "hot",
+        "--all",
+        "--wear-ledger",
+        s(&led),
+    ]);
     assert!(query(&all).status.success());
     ok(&["snapshot", "create", s(&st), s(&snap)]);
 }
@@ -673,7 +741,15 @@ fn a_missing_store_folder_is_named() {
     let gone = t.0.join("gone");
     for args in [
         vec!["store", "query", s(&gone), "apple"],
-        vec!["store", "teach", s(&gone), "--leaf", "A/X/x", "--file", s(&t.0.join("corpus.jsonl"))],
+        vec![
+            "store",
+            "teach",
+            s(&gone),
+            "--leaf",
+            "A/X/x",
+            "--file",
+            s(&t.0.join("corpus.jsonl")),
+        ],
         vec!["compose", s(&gone), "apple"],
     ] {
         let e = err_of(&nxdb(&args));
@@ -715,10 +791,19 @@ fn a_missing_store_folder_is_named() {
         (vec!["snapshot", "create", g, s(&t.0.join("snap"))], store),
         (vec!["code", "find", g, "main"], folder),
         (vec!["mcp", "--code-root", g], folder),
-        (vec!["mcp", "--body", s(&mind), "--stores", "saga", "--journal-root", g], folder),
-        (vec!["mcp", "--body", s(&mind), "--stores", "saga", "--doctwin-root", g], folder),
+        (
+            vec!["mcp", "--body", s(&mind), "--stores", "saga", "--journal-root", g],
+            folder,
+        ),
+        (
+            vec!["mcp", "--body", s(&mind), "--stores", "saga", "--doctwin-root", g],
+            folder,
+        ),
         (vec!["mcp", "--partitions", g], folder),
-        (vec!["mcp", "--body", s(&mind), "--allow-write", "--pack-inbox", g], folder),
+        (
+            vec!["mcp", "--body", s(&mind), "--allow-write", "--pack-inbox", g],
+            folder,
+        ),
     ] {
         let out = with_input(&args, "");
         let e = err_of(&out);
@@ -741,7 +826,10 @@ fn a_missing_store_folder_is_named() {
     std::fs::create_dir(&empty).unwrap();
     assert_eq!(ok(&["lessons", "query", s(&empty), "cargo"]), Value::Array(Vec::new()));
     let e = err_of(&nxdb(&["tiers", "verify-seals", s(&empty)]));
-    assert!(e.contains("no tiers.json") && e.contains("store tiers <store> verify"), "{e}");
+    assert!(
+        e.contains("no tiers.json") && e.contains("store tiers <store> verify"),
+        "{e}"
+    );
     assert_eq!(std::fs::read_dir(&empty).unwrap().count(), 0);
     // A generation that the database does not have.
     let base = t.0.join("base");
@@ -765,7 +853,15 @@ fn an_old_lesson_text_that_stays_in_the_store_is_said() {
     let v: Value = serde_json::from_slice(&first.stdout).unwrap();
     assert!(v.get("summary_not_updated").is_none(), "{v}");
     let sig = v["signature"].as_str().unwrap().to_string();
-    ok(&["lessons", "record-fix", s(&st), &sig, "add the crate to Cargo.toml", "--source", "person"]);
+    ok(&[
+        "lessons",
+        "record-fix",
+        s(&st),
+        &sig,
+        "add the crate to Cargo.toml",
+        "--source",
+        "person",
+    ]);
     ok(&["lessons", "verify", s(&st), &sig]);
     ok(&["store", "compact", s(&st)]);
     let (_, _, led) = with_tiers(&t, &st);
@@ -780,13 +876,25 @@ fn an_old_lesson_text_that_stays_in_the_store_is_said() {
     assert_eq!((&v["regressed"], &v["occurrences"]), (&true.into(), &2.into()), "{v}");
     assert_eq!(v["summary_not_updated"], "store_part_away", "{v}");
     let e = err_of(&out);
-    assert!(e.contains("the failure is recorded") && e.contains("move --to hot"), "{e}");
+    assert!(
+        e.contains("the failure is recorded") && e.contains("move --to hot"),
+        "{e}"
+    );
     // The way on does not end in a second record of the same failure.
-    assert!(e.contains("do not record it again") && !e.contains("not done") && !e.contains("try again"), "{e}");
+    assert!(
+        e.contains("do not record it again") && !e.contains("not done") && !e.contains("try again"),
+        "{e}"
+    );
     // The lesson itself is right at once: its text goes with its status.
     let now = ok(&["lessons", "lookup", s(&st), "cargo", error]);
     assert_eq!(now["status"], "regressed", "{now}");
-    assert!(now["summary"].as_str().unwrap().contains("status regressed: the error came back"), "{now}");
+    assert!(
+        now["summary"]
+            .as_str()
+            .unwrap()
+            .contains("status regressed: the error came back"),
+        "{now}"
+    );
     to("hot");
     let lessons = || ok(&["store", "passages", s(&st), "--topic", "lessons"]).to_string();
     assert!(!lessons().contains("regressed"), "{}", lessons());
@@ -805,11 +913,24 @@ fn a_late_usage_error_shows_the_help_of_its_command() {
     let router = st.join("router.nxdbp");
     let token = "t".repeat(32);
     let token = token.as_str();
-    let serve = ["serve", s(&st), "--packs", "--addr", "127.0.0.1:0", "--token", token, "--warn-k", "2"];
+    let serve = [
+        "serve",
+        s(&st),
+        "--packs",
+        "--addr",
+        "127.0.0.1:0",
+        "--token",
+        token,
+        "--warn-k",
+        "2",
+    ];
     let cases: [(&[&str], &str); 4] = [
         (&["store", "tiers", s(&st), "apply"], "--wear-ledger"),
         (&["cat", s(&router), "x", "--offset", "1"], "--offset needs --len"),
-        (&["wear", "set", s(&led), s(&t.0), "--endurance-tb", "0.0001"], "--endurance-tb"),
+        (
+            &["wear", "set", s(&led), s(&t.0), "--endurance-tb", "0.0001"],
+            "--endurance-tb",
+        ),
         (&serve, "--warn-k"),
     ];
     for (args, names) in cases {
@@ -817,7 +938,10 @@ fn a_late_usage_error_shows_the_help_of_its_command() {
         let e = err_of(&out);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {e}");
         assert!(e.lines().next().unwrap().contains(names), "{args:?}: {e}");
-        assert!(e.lines().count() < 20 && e.contains(&format!("nxdb {} ", args[0])), "{args:?}: {e}");
+        assert!(
+            e.lines().count() < 20 && e.contains(&format!("nxdb {} ", args[0])),
+            "{args:?}: {e}"
+        );
         assert!(!e.contains(token), "{e}");
     }
     // Point 62: a command that stops before its name is complete, and one that shares its code with others.
@@ -839,7 +963,16 @@ fn a_late_usage_error_shows_the_help_of_its_command() {
     }
     // A server for a folder that does not exist: no new and empty commons is made at a mistyped place.
     let gone = t.0.join("stroe");
-    let args = ["serve", s(&gone), "--packs", "--embodied", "--addr", "127.0.0.1:0", "--token", token];
+    let args = [
+        "serve",
+        s(&gone),
+        "--packs",
+        "--embodied",
+        "--addr",
+        "127.0.0.1:0",
+        "--token",
+        token,
+    ];
     let out = nxdb(&args);
     assert_eq!(out.status.code(), Some(1), "{}", err_of(&out));
     assert!(err_of(&out).contains("there is no folder") && !gone.exists());
@@ -860,7 +993,11 @@ fn the_longest_word_leaves_the_store_usable() {
     }
     // Longer than a taught text may be: refused as a whole, nothing cut.
     std::fs::write(&page, "z".repeat(65_537)).unwrap();
-    assert!(!nxdb(&["store", "teach", s(&st), "--leaf", "A/X/x", "--file", s(&page)]).status.success());
+    assert!(
+        !nxdb(&["store", "teach", s(&st), "--leaf", "A/X/x", "--file", s(&page)])
+            .status
+            .success()
+    );
     let finds = |q: &str| {
         let r = ok(&["store", "query", s(&st), q]);
         r["matches"].as_array().unwrap().len()

@@ -304,7 +304,11 @@ pub fn split_sentences(answer: &str) -> Vec<String> {
 
 /// True when the full stop at the end of `cur` ends no sentence before `next`: "am 22. Dezember", "5 Mio. Euro".
 fn short_form(cur: &str, next: &[char]) -> bool {
-    let last = cur.trim_end_matches('.').rsplit(char::is_whitespace).next().unwrap_or("");
+    let last = cur
+        .trim_end_matches('.')
+        .rsplit(char::is_whitespace)
+        .next()
+        .unwrap_or("");
     let day = (1..=2).contains(&last.len()) && last.bytes().all(|b| b.is_ascii_digit());
     // SECURITY: a month has at most nine letters, so a long word costs ten characters (CWE-400).
     let word: String = next.iter().take(10).take_while(|c| c.is_alphabetic()).collect();
@@ -1280,7 +1284,12 @@ mod tests {
         // A full stop behind a day or a short form ends no sentence.
         assert_eq!(
             split_sentences("Sie endet am 22. Dezember 2026. Es kostet 5 Mio. Euro. Das ist 5. Gut."),
-            vec!["Sie endet am 22. Dezember 2026.", "Es kostet 5 Mio. Euro.", "Das ist 5.", "Gut."]
+            vec![
+                "Sie endet am 22. Dezember 2026.",
+                "Es kostet 5 Mio. Euro.",
+                "Das ist 5.",
+                "Gut."
+            ]
         );
     }
 

@@ -9,7 +9,10 @@ use std::process::{Command, Output};
 
 /// Runs the built `nxdb` program.
 fn nxdb(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_nxdb")).args(args).output().expect("run nxdb")
+    Command::new(env!("CARGO_BIN_EXE_nxdb"))
+        .args(args)
+        .output()
+        .expect("run nxdb")
 }
 
 /// Writes a safetensors file with one shared and one own U8 tensor.
@@ -32,7 +35,10 @@ fn share_add_list_remove_export() {
     model(&d.join("b.safetensors"), 2);
     let (store, a, b, out) = (p("store"), p("a.safetensors"), p("b.safetensors"), p("out.safetensors"));
 
-    assert!(!nxdb(&["share", "list", &store]).status.success(), "a missing store is not an empty one");
+    assert!(
+        !nxdb(&["share", "list", &store]).status.success(),
+        "a missing store is not an empty one"
+    );
     assert!(nxdb(&["share", "add", &store, "a", &a]).status.success());
     let second = nxdb(&["share", "add", &store, "b", &b]);
     let report: serde_json::Value = serde_json::from_slice(&second.stdout).expect("report");
@@ -45,6 +51,9 @@ fn share_add_list_remove_export() {
     assert!(nxdb(&["share", "remove", &store, "a"]).status.success());
     assert!(nxdb(&["share", "export", &store, "b", &out]).status.success());
     assert_eq!(std::fs::read(&out).expect("out"), std::fs::read(&b).expect("b"));
-    assert!(!nxdb(&["share", "export", &store, "b", &out]).status.success(), "no overwrite");
+    assert!(
+        !nxdb(&["share", "export", &store, "b", &out]).status.success(),
+        "no overwrite"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }

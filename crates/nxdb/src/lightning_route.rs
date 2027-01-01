@@ -28,12 +28,7 @@ pub struct BranchEdge {
 
 /// Propagates query energy from `root` along highest-conductance branches, pruning
 /// low-energy paths to activate only `top_k` leaf partitions in one focal pass.
-pub fn lightning_branch_route(
-    root: &str,
-    edges: &[BranchEdge],
-    min_energy: f32,
-    top_k: usize,
-) -> Vec<(String, f32)> {
+pub fn lightning_branch_route(root: &str, edges: &[BranchEdge], min_energy: f32, top_k: usize) -> Vec<(String, f32)> {
     let mut energy: BTreeMap<String, f32> = BTreeMap::new();
     energy.insert(root.to_string(), 1.0);
 
@@ -123,11 +118,31 @@ mod tests {
     #[test]
     fn lightning_router_selects_highest_conductance_leaves() {
         let edges = vec![
-            BranchEdge { from: "root".into(), to: "systems".into(), conductance: 0.9 },
-            BranchEdge { from: "root".into(), to: "cooking".into(), conductance: 0.1 },
-            BranchEdge { from: "systems".into(), to: "part-rust".into(), conductance: 0.95 },
-            BranchEdge { from: "systems".into(), to: "part-sql".into(), conductance: 0.5 },
-            BranchEdge { from: "cooking".into(), to: "part-soup".into(), conductance: 0.9 },
+            BranchEdge {
+                from: "root".into(),
+                to: "systems".into(),
+                conductance: 0.9,
+            },
+            BranchEdge {
+                from: "root".into(),
+                to: "cooking".into(),
+                conductance: 0.1,
+            },
+            BranchEdge {
+                from: "systems".into(),
+                to: "part-rust".into(),
+                conductance: 0.95,
+            },
+            BranchEdge {
+                from: "systems".into(),
+                to: "part-sql".into(),
+                conductance: 0.5,
+            },
+            BranchEdge {
+                from: "cooking".into(),
+                to: "part-soup".into(),
+                conductance: 0.9,
+            },
         ];
         let hits = lightning_branch_route("root", &edges, 0.2, 2);
         assert_eq!(hits.len(), 2);

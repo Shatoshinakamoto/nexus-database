@@ -450,7 +450,9 @@ fn two_servers_never_both_hand_out_the_steps_of_one_run() {
         .iter()
         .map(|n| {
             let tree = json!({"role": "window", "name": n, "children": []});
-            p.observe_tree("mail", &serde_json::from_value(tree).unwrap()).unwrap().id
+            p.observe_tree("mail", &serde_json::from_value(tree).unwrap())
+                .unwrap()
+                .id
         })
         .collect();
     let act = |t: &str| serde_json::from_value(json!({"kind": "click", "target": t})).unwrap();
@@ -490,10 +492,7 @@ fn two_servers_never_both_hand_out_the_steps_of_one_run() {
     assert_eq!(moved, json!({"error": "run_moved"}));
     let done = call(&a, "skill_resume", json!({"run": run, "observed": ids[2]}));
     assert_eq!(done["status"], json!("done"), "{done}");
-    assert_eq!(
-        call(&c, "skill_observe", json!({"run": run, "observed": ids[2]})),
-        gone
-    );
+    assert_eq!(call(&c, "skill_observe", json!({"run": run, "observed": ids[2]})), gone);
     assert_eq!(counts(), (1, 1));
 
     // The one that resumes has the run, also while both stand at the same step.

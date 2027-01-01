@@ -1709,8 +1709,7 @@ fn is_index(head: &[u8]) -> bool {
         return false;
     };
     let end = usize::try_from(u64::from_le_bytes(len)).map_or(head.len(), |n| n.saturating_add(24).min(head.len()));
-    head.starts_with(&crate::partition::MAGIC)
-        && head[24..end].windows(INDEX_MARK.len()).any(|w| w == INDEX_MARK)
+    head.starts_with(&crate::partition::MAGIC) && head[24..end].windows(INDEX_MARK.len()).any(|w| w == INDEX_MARK)
 }
 
 /// Removes `p` if it is there.
