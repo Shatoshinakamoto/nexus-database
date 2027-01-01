@@ -129,6 +129,8 @@ pub mod decision;
 /// FLM-06: opt-in sector-aligned async overlapped direct I/O wave reader with buffered fallback.
 pub mod direct_io;
 pub mod distil;
+/// NXH-PROD-02 & NXH-ENT-06: 40h+ durable fault-injection journal soak & scrubbed hash-chained audit log.
+pub mod durable_fault_audit;
 /// NXDB-38h word-major edit word tables (checkpoint v3 and journal records).
 mod edit_table;
 /// Cold-NVMe O(1) SHA-256 verified Engram hash-table store (Video 26oVpZpUFmg).
