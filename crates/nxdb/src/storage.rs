@@ -699,8 +699,10 @@ pub fn read_batch(reqs: &[BatchReadReq<'_>]) -> Vec<Result<Vec<u8>, String>> {
     }
     let workers = reqs.len().min(MAX_BATCH_WORKERS);
     let next_idx = std::sync::atomic::AtomicUsize::new(0);
-    let mut results: Vec<Option<Result<Vec<u8>, String>>> = vec![None; reqs.len()];
-    let slices: Vec<Vec<(usize, Result<Vec<u8>, String>)>> = std::thread::scope(|s| {
+    type BatchItem = Result<Vec<u8>, String>;
+    type WorkerBatch = Vec<(usize, BatchItem)>;
+    let mut results: Vec<Option<BatchItem>> = vec![None; reqs.len()];
+    let slices: Vec<WorkerBatch> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
                 let next_ref = &next_idx;
