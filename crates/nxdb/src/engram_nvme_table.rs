@@ -26,7 +26,11 @@ use std::path::{Component, Path};
 
 pub const ENGRAM_MAGIC: [u8; 8] = *b"NXENGM01";
 pub const ENGRAM_VERSION: u32 = 1;
+/// HWOPT-18: v2 packs sub-4 KiB records contiguously inside the 4 KiB-aligned payload
+/// region while keeping header, index start, and file tail 4 KiB-aligned.
+pub const ENGRAM_VERSION_PACKED: u32 = 2;
 pub const PAGE_ALIGN_BYTES: usize = 4096;
+const ZERO_PAGE: [u8; PAGE_ALIGN_BYTES] = [0u8; PAGE_ALIGN_BYTES];
 pub const INDEX_ENTRY_BYTES: usize = 56; // key(8) + offset(8) + len(8) + sha256(32)
 pub const MAX_RECORDS: usize = 1_000_000;
 pub const MAX_PAYLOAD_BYTES: usize = 16 << 20;
@@ -170,10 +174,22 @@ impl ColdNvmeEngramStore {
     /// Every payload begins at an exact `4096`-byte boundary (`O_DIRECT` / NVMe block friendly),
     /// followed by a 4 KiB-aligned sorted index, in which a key is found with a binary search on disk.
     pub fn save_to_path(&self, path: &Path) -> Result<EngramStoreInspection, String> {
+        self.save_with_version(path, ENGRAM_VERSION)
+    }
+
+    /// Persist using `NXENGM01` v2 packed slab layout (`HWOPT-18`): eliminates per-record
+    /// 4 KiB rounding waste (~16-20x smaller for 128-256 B records) while keeping Page 0,
+    /// index start, and file end 4 KiB-aligned.
+    pub fn save_to_path_packed(&self, path: &Path) -> Result<EngramStoreInspection, String> {
+        self.save_with_version(path, ENGRAM_VERSION_PACKED)
+    }
+
+    fn save_with_version(&self, path: &Path, version: u32) -> Result<EngramStoreInspection, String> {
         validate_store_path(path)?;
         if self.entries.len() > MAX_RECORDS {
             return Err("too many engram records (CWE-400)".into());
         }
+        let packed = version == ENGRAM_VERSION_PACKED;
 
         let align = PAGE_ALIGN_BYTES as u64;
         let mut cursor = align; // Page 0 reserved for header
@@ -189,13 +205,19 @@ impl ColdNvmeEngramStore {
             }
             let len = rec.payload_bytes.len() as u64;
             layout.push((rec.key_hash, cursor, len, rec.sha256));
-            let next = cursor
-                .checked_add(len.max(1))
-                .ok_or_else(|| "engram layout overflow".to_string())?;
-            cursor = align_up(next, align)?;
+            if packed {
+                cursor = cursor
+                    .checked_add(len)
+                    .ok_or_else(|| "engram layout overflow".to_string())?;
+            } else {
+                let next = cursor
+                    .checked_add(len.max(1))
+                    .ok_or_else(|| "engram layout overflow".to_string())?;
+                cursor = align_up(next, align)?;
+            }
         }
 
-        let index_offset = cursor;
+        let index_offset = if packed { align_up(cursor, align)? } else { cursor };
         let index_len = (layout.len() as u64)
             .checked_mul(INDEX_ENTRY_BYTES as u64)
             .ok_or_else(|| "engram index overflow".to_string())?;
@@ -209,7 +231,7 @@ impl ColdNvmeEngramStore {
 
         let mut meta40 = [0u8; 40];
         meta40[0..8].copy_from_slice(&ENGRAM_MAGIC);
-        meta40[8..12].copy_from_slice(&ENGRAM_VERSION.to_le_bytes());
+        meta40[8..12].copy_from_slice(&version.to_le_bytes());
         meta40[12..16].copy_from_slice(&(PAGE_ALIGN_BYTES as u32).to_le_bytes());
         meta40[16..24].copy_from_slice(&(layout.len() as u64).to_le_bytes());
         meta40[24..32].copy_from_slice(&index_offset.to_le_bytes());
@@ -245,20 +267,32 @@ impl ColdNvmeEngramStore {
             page0[40..72].copy_from_slice(&header_sha);
             f.write_all(&page0).map_err(|_| "failed writing engram header page".to_string())?;
 
-            // Payload pages (each 4 KiB-aligned)
+            // Payload region (per-record 4 KiB-aligned for v1; contiguous slab for v2).
+            let mut end_written = align;
             for (idx, rec) in self.entries.values().enumerate() {
                 let (_, off, len, _) = layout[idx];
-                debug_assert_eq!(off % align, 0);
+                if !packed {
+                    debug_assert_eq!(off % align, 0);
+                }
                 if !rec.payload_bytes.is_empty() {
                     f.write_all(&rec.payload_bytes)
                         .map_err(|_| "failed writing engram payload".to_string())?;
                 }
-                let next = align_up(off + len.max(1), align)?;
-                let pad = (next - (off + len)) as usize;
-                if pad > 0 {
-                    let zeros = vec![0u8; pad];
-                    f.write_all(&zeros).map_err(|_| "failed padding engram page".to_string())?;
+                end_written = off + len;
+                if !packed {
+                    let next = align_up(off + len.max(1), align)?;
+                    let pad = (next - end_written) as usize;
+                    if pad > 0 {
+                        f.write_all(&ZERO_PAGE[..pad])
+                            .map_err(|_| "failed padding engram page".to_string())?;
+                    }
+                    end_written = next;
                 }
+            }
+            if end_written < index_offset {
+                let pad = (index_offset - end_written) as usize;
+                f.write_all(&ZERO_PAGE[..pad])
+                    .map_err(|_| "failed padding engram slab tail".to_string())?;
             }
 
             // Sorted index pages
@@ -274,7 +308,7 @@ impl ColdNvmeEngramStore {
             }
             let tail_pad = (total_bytes - (index_offset + index_len)) as usize;
             if tail_pad > 0 {
-                f.write_all(&vec![0u8; tail_pad])
+                f.write_all(&ZERO_PAGE[..tail_pad])
                     .map_err(|_| "failed padding engram index page".to_string())?;
             }
 
@@ -294,7 +328,7 @@ impl ColdNvmeEngramStore {
 
         Ok(EngramStoreInspection {
             format: "NXENGM01".into(),
-            version: ENGRAM_VERSION,
+            version,
             page_align_bytes: PAGE_ALIGN_BYTES,
             record_count: layout.len() as u64,
             index_offset,
@@ -303,7 +337,7 @@ impl ColdNvmeEngramStore {
         })
     }
 
-    fn read_and_verify_header(f: &mut File, file_len: u64) -> Result<(u64, u64, u64, [u8; 32]), String> {
+    fn read_and_verify_header(f: &mut File, file_len: u64) -> Result<(u32, u64, u64, u64, [u8; 32]), String> {
         if file_len < PAGE_ALIGN_BYTES as u64 || file_len > MAX_FILE_BYTES || !file_len.is_multiple_of(PAGE_ALIGN_BYTES as u64)
         {
             return Err("invalid engram file size or 4 KiB page alignment (CWE-20)".into());
@@ -316,7 +350,7 @@ impl ColdNvmeEngramStore {
         }
         let ver = u32::from_le_bytes(head[8..12].try_into().expect("4b"));
         let align = u32::from_le_bytes(head[12..16].try_into().expect("4b")) as usize;
-        if ver != ENGRAM_VERSION || align != PAGE_ALIGN_BYTES {
+        if (ver != ENGRAM_VERSION && ver != ENGRAM_VERSION_PACKED) || align != PAGE_ALIGN_BYTES {
             return Err("unsupported engram version or page alignment".into());
         }
         let mut meta40 = [0u8; 40];
@@ -343,18 +377,18 @@ impl ColdNvmeEngramStore {
         {
             return Err("engram index bounds invalid".into());
         }
-        Ok((count, index_offset, index_len, want_sha))
+        Ok((ver, count, index_offset, index_len, want_sha))
     }
 
-    /// Inspect header metadata of an on-disk `NXENGM01` store without loading payloads.
+    /// Inspect header metadata of an on-disk `NXENGM01` store (v1 or v2) without loading payloads.
     pub fn inspect_path(path: &Path) -> Result<EngramStoreInspection, String> {
         validate_store_path(path)?;
         let mut f = File::open(path).map_err(|_| "cannot open engram store".to_string())?;
         let file_len = f.metadata().map_err(|_| "cannot stat engram store".to_string())?.len();
-        let (count, index_offset, _index_len, header_sha) = Self::read_and_verify_header(&mut f, file_len)?;
+        let (ver, count, index_offset, _index_len, header_sha) = Self::read_and_verify_header(&mut f, file_len)?;
         Ok(EngramStoreInspection {
             format: "NXENGM01".into(),
-            version: ENGRAM_VERSION,
+            version: ver,
             page_align_bytes: PAGE_ALIGN_BYTES,
             record_count: count,
             index_offset,
@@ -378,9 +412,16 @@ impl ColdNvmeEngramStore {
     /// Reads the record of an index entry and checks it against its digest, which covers the key too.
     ///
     /// Security: place and length are checked before memory is taken (CWE-125, CWE-770).
-    fn checked_record(f: &mut File, index_offset: u64, entry: (u64, u64, u64, [u8; 32])) -> Result<Vec<u8>, String> {
+    fn checked_record(
+        f: &mut File,
+        ver: u32,
+        index_offset: u64,
+        entry: (u64, u64, u64, [u8; 32]),
+    ) -> Result<Vec<u8>, String> {
         let (key, data_off, data_len, want_sha) = entry;
-        if data_off % (PAGE_ALIGN_BYTES as u64) != 0
+        let bad_align = ver == ENGRAM_VERSION && data_off % (PAGE_ALIGN_BYTES as u64) != 0;
+        if bad_align
+            || data_off < PAGE_ALIGN_BYTES as u64
             || data_len as usize > MAX_PAYLOAD_BYTES
             || data_off.saturating_add(data_len) > index_offset
         {
@@ -412,7 +453,7 @@ impl ColdNvmeEngramStore {
         validate_store_path(path)?;
         let mut f = File::open(path).map_err(|_| "cannot open engram store".to_string())?;
         let file_len = f.metadata().map_err(|_| "cannot stat engram store".to_string())?.len();
-        let (count, index_offset, _index_len, _) = Self::read_and_verify_header(&mut f, file_len)?;
+        let (ver, count, index_offset, _index_len, _) = Self::read_and_verify_header(&mut f, file_len)?;
 
         // The entries around the place where the key would be: the last one below it and the last one above it.
         let (mut below, mut above) = (None, None);
@@ -421,13 +462,13 @@ impl ColdNvmeEngramStore {
             let mid = lo + (hi - lo) / 2;
             let entry = Self::index_entry(&mut f, index_offset, mid)?;
             match entry.0.cmp(&target_key) {
-                Ordering::Equal => return Self::checked_record(&mut f, index_offset, entry).map(Some),
+                Ordering::Equal => return Self::checked_record(&mut f, ver, index_offset, entry).map(Some),
                 Ordering::Less => (lo, below) = (mid + 1, Some(entry)),
                 Ordering::Greater => (hi, above) = (mid, Some(entry)),
             }
         }
         for entry in [below, above].into_iter().flatten() {
-            Self::checked_record(&mut f, index_offset, entry)
+            Self::checked_record(&mut f, ver, index_offset, entry)
                 .map_err(|e| format!("the key was not found beside a damaged record, so it may be there: {e}"))?;
         }
         Ok(None)
@@ -446,7 +487,7 @@ impl ColdNvmeEngramStore {
         validate_store_path(path)?;
         let mut f = File::open(path).map_err(|_| "cannot open engram store".to_string())?;
         let file_len = f.metadata().map_err(|_| "cannot stat engram store".to_string())?.len();
-        let (count, index_offset, index_len, _) = Self::read_and_verify_header(&mut f, file_len)?;
+        let (ver, count, index_offset, index_len, _) = Self::read_and_verify_header(&mut f, file_len)?;
 
         let mut idx_bytes = vec![0u8; index_len as usize];
         if index_len > 0 {
@@ -466,7 +507,8 @@ impl ColdNvmeEngramStore {
             let mut want_sha = [0u8; 32];
             want_sha.copy_from_slice(&idx_bytes[base + 24..base + 56]);
 
-            if off % (PAGE_ALIGN_BYTES as u64) != 0
+            let bad_align = ver == ENGRAM_VERSION && off % (PAGE_ALIGN_BYTES as u64) != 0;
+            if bad_align
                 || len as usize > MAX_PAYLOAD_BYTES
                 || off < free
                 || off.saturating_add(len) > index_offset
@@ -628,6 +670,29 @@ mod tests {
 
         std::fs::write(&file, &good).unwrap();
         assert_eq!(ColdNvmeEngramStore::load_from_path(&file).unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn packed_v2_cuts_small_record_bloat_and_roundtrips() {
+        let dir = std::env::temp_dir().join(format!("nxdb_engram_v2_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let v1 = dir.join("v1.nxengm");
+        let v2 = dir.join("v2.nxengm");
+        let mut st = ColdNvmeEngramStore::new();
+        for i in 0..100u64 {
+            st.put_checked(i + 1, vec![(i % 251) as u8; 128]).unwrap();
+        }
+        let info1 = st.save_to_path(&v1).unwrap();
+        let info2 = st.save_to_path_packed(&v2).unwrap();
+        assert_eq!(info1.version, ENGRAM_VERSION);
+        assert_eq!(info2.version, ENGRAM_VERSION_PACKED);
+        // 100 x 128 B: v1 takes > 400 KiB; v2 packs into ~28 KiB (>14x smaller!).
+        assert!(info2.file_bytes * 10 < info1.file_bytes, "v2={} v1={}", info2.file_bytes, info1.file_bytes);
+        assert_eq!(ColdNvmeEngramStore::inspect_path(&v2).unwrap().version, 2);
+        assert_eq!(ColdNvmeEngramStore::lookup_on_disk(&v2, 42).unwrap().unwrap(), vec![41u8; 128]);
+        assert_eq!(ColdNvmeEngramStore::lookup_on_disk(&v2, 999).unwrap(), None);
+        assert_eq!(ColdNvmeEngramStore::load_from_path(&v2).unwrap().len(), 100);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
