@@ -48,6 +48,15 @@ The answer names a *temperature* of about 2.68. That is the number by which the 
 the certainty fits the facts. Above 1 means: this model is too sure of itself. It is stored in `temps.json`, for this
 model and this kind of decision.
 
+Learn from the answers of the small model only. `nexus-runtime decide` can ask a larger model by itself, with
+`--escalate-below`. Then every line has an `escalation` field, some answers are those of the larger model, and the
+number would look better than it is. `fit` refuses a file with such a line and stores nothing. This is what it said about
+the same twenty lines with one such line behind them:
+
+```text title="message, exit code 1"
+nxdb: mixed.jsonl: line(s) 21 already carry an `escalation` field, so they are escalation output, not plain decisions. Fit on the decisions of one model only.
+```
+
 Now two new mails, one with 95 % and one with 99.9 %:
 
 ```sh
@@ -110,6 +119,8 @@ one.
   not remember requests: your own program must give `--attempt 1` for the second answer.
 - `temps.json` is written to a new file first and then renamed (CWE-367). On Linux only you can read it. Temperatures
   outside 0.05 to 20 are refused.
+- `nxdb escalate fit` takes no file from a run that could already ask the larger model, and names up to eight of the lines
+  (CWE-1025).
 :::
 
 :::honest What it does not do
@@ -118,6 +129,8 @@ one.
   answers are more often wrong.
 - A temperature belongs to one model, one kind of decision and one way of asking. Fit it again when any of these change.
 - Twenty practice answers are the minimum and give a rough number. Take a few hundred.
+- `fit` knows such a run only by the `escalation` field. Answers of the larger model in a plain file look like any
+  others, so keep the files of two models apart. `nxdb escalate eval` does not look for the field.
 - It works for choices, scores and yes or no, not for free text.
 :::
 

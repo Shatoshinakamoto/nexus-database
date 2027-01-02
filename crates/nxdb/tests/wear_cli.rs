@@ -227,13 +227,50 @@ fn store_edits_are_charged_to_the_ledger() {
             .sum();
         // Files that were written and replaced again in the same command make the charge larger, never smaller.
         assert!(now - last >= new, "{} wrote {new} bytes, charged {}", e[0], now - last);
-        assert!(now - last <= 4 * new + 4096, "{} wrote {new} bytes, charged {}", e[0], now - last);
+        assert!(
+            now - last <= 4 * new + 4096,
+            "{} wrote {new} bytes, charged {}",
+            e[0],
+            now - last
+        );
         last = now;
     }
     // A text that is there already writes no partition, so its planned bytes are given back.
     let same = json(&run(&teach));
     assert!(same["duplicate_of"].is_u64(), "{same}");
     assert_eq!(today_operator(Path::new(&ledger)), last);
+
+    // Findings of 2026-12-26, 43: a request that is refused for another reason writes nothing, so it must not stay
+    // charged with its planned bytes: repeated, it used up the budget of the day (CWE-400).
+    let notes = s("notes.gguf");
+    std::fs::write(&notes, "no model at all").unwrap();
+    let refusals: [&[&str]; 5] = [
+        &["store", "forget", &store, "4711"],
+        &[
+            "store",
+            "teach",
+            &store,
+            "--leaf",
+            "No/Such\u{1}/topic",
+            "--file",
+            &text,
+        ],
+        &["gguf", "import", &notes, &s("model.nxdbp")],
+        &["gguf", "export", &notes, &s("model.gguf")],
+        &["convert", "export", &notes, &s("model.any")],
+    ];
+    for r in refusals {
+        let mut a = r.to_vec();
+        a.extend_from_slice(&["--wear-ledger", &ledger]);
+        let out = nxdb(&a);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{r:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(today_operator(Path::new(&ledger)), last, "{r:?}");
+    }
 
     // SECURITY: over the budget and enforced, an edit is refused before it writes (NIST SC-5).
     let set = [
@@ -256,7 +293,12 @@ fn store_edits_are_charged_to_the_ledger() {
     enforced.push("--enforce-wear");
     let refused = run(&enforced);
     assert_eq!(refused.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("wear budget"));
+    let said = String::from_utf8_lossy(&refused.stderr);
+    // The numbers are in a unit that shows them: this budget is far below 0.01 GB.
+    assert!(
+        said.contains("wear budget") && said.contains(" bytes today") && !said.contains("0.00"),
+        "{said}"
+    );
     assert_eq!((documents(), today_operator(Path::new(&ledger))), (before, last));
     std::fs::remove_dir_all(&d).unwrap();
 }

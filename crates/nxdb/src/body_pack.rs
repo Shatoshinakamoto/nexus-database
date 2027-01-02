@@ -56,6 +56,7 @@ use sha2::{Digest, Sha256};
 use crate::body::Body;
 use crate::body_atlas::{printable, PeerImport, PeerSegment};
 use crate::body_voice::Consent;
+use crate::named_json;
 
 /// Content format label of version 1 (segments `atlas`, `skills`).
 pub const FORMAT_V1: &str = "nexus-embodb-pack-v1";
@@ -890,16 +891,17 @@ pub fn check_vocal(seg: &VocalSegment, now: i64) -> Result<usize, String> {
 pub fn check_v2(p: &Pack, h: &Head) -> Result<V2Counts, String> {
     let now = now_ms();
     let mut c = V2Counts::default();
+    // SECURITY: named fields only, as the Go reader takes them (NXDB-100, CWE-436).
     if let Some(t) = p.segments.get("recipes") {
-        let seg: RecipesSegment = serde_json::from_str(t).map_err(|_| err("bad_pack"))?;
+        let seg: RecipesSegment = named_json::read(t.as_bytes()).map_err(|_| err("bad_pack"))?;
         c.recipes = check_recipes(&seg, &h.apps)?;
     }
     if let Some(t) = p.segments.get("sounds") {
-        let seg: SoundsSegment = serde_json::from_str(t).map_err(|_| err("bad_pack"))?;
+        let seg: SoundsSegment = named_json::read(t.as_bytes()).map_err(|_| err("bad_pack"))?;
         c.sounds = check_sounds(&seg, now)?;
     }
     if let Some(t) = p.segments.get("vocal") {
-        let seg: VocalSegment = serde_json::from_str(t).map_err(|_| err("bad_pack"))?;
+        let seg: VocalSegment = named_json::read(t.as_bytes()).map_err(|_| err("bad_pack"))?;
         c.vocal = check_vocal(&seg, now)?;
     }
     Ok(c)
@@ -924,7 +926,7 @@ pub fn read_file(path: &Path) -> Result<Pack, String> {
     if text.len() as u64 > MAX_PACK_BYTES {
         return Err(err("too_large"));
     }
-    serde_json::from_str(&text).map_err(|_| err("bad_pack"))
+    named_json::read(text.as_bytes()).map_err(|_| err("bad_pack"))
 }
 
 /// Writes a pack to a new file (never overwrites; 0600 on Unix, owner-only ACL on Windows).
@@ -962,8 +964,40 @@ impl Default for ExportOptions {
     }
 }
 
+/// Whether every screen of `s` belongs to one of `apps`. A screen that the map does not know belongs to none.
+///
+/// Security: the pack then names no screen of an app that the person did not choose (CWE-200).
+fn stays_in(atlas: &crate::body_atlas::Atlas, s: &crate::body_skills::Skill, apps: &[String]) -> bool {
+    let chosen = |id: &str| atlas.app_of(id).is_some_and(|app| apps.iter().any(|a| a == app));
+    let mut steps = s.steps.iter();
+    chosen(&s.start_state) && chosen(&s.goal_state) && steps.all(|x| chosen(&x.expect_from) && chosen(&x.expect_to))
+}
+
+/// Whether [`export`] may share a skill of this machine: it stays in `apps`, and none of its steps sends, pays, publishes,
+/// deletes or touches credentials ([`target_irreversible`]). The map leaves such steps out in the same way, and a commons
+/// server refuses a pack with one (ENW-12, OWASP LLM06).
+fn may_leave(atlas: &crate::body_atlas::Atlas, s: &crate::body_skills::Skill, apps: &[String]) -> bool {
+    !s.steps.iter().any(|x| target_irreversible(&x.action.target)) && stays_in(atlas, s, apps)
+}
+
+/// The skills of this machine for `apps` that [`export`] leaves out, by name: they have a step that sends, pays or deletes,
+/// or touch a screen of an app that is not in `apps`.
+///
+/// # Errors
+/// Load errors.
+pub fn skills_left_out(body: &Body, apps: &[String]) -> Result<Vec<String>, String> {
+    let (lib, atlas) = (body.skills()?, body.atlas()?);
+    // By name, as the library lists them.
+    let mut own = lib.list(None);
+    own.retain(|s| apps.contains(&s.app) && !lib.is_peer(&s.name) && !may_leave(atlas, s, apps));
+    Ok(own.into_iter().map(|s| s.name).collect())
+}
+
 /// Builds and signs a pack (content v1: `atlas`, `skills`) for `apps` from what THIS body learned: peer-only
 /// states, peer edges and peer skills are left out, so nothing is re-published under this machine's key (EMB-15).
+/// A skill that touches a screen of another app, or that sends, pays or deletes, stays here too ([`skills_left_out`]), as
+/// such steps of the map do.
+/// An app named twice counts once.
 /// `pq`: this machine's ML-DSA-65 key; `Some` writes envelope v2 (hybrid), `None` v1.
 ///
 /// # Errors
@@ -975,6 +1009,13 @@ pub fn export(
     key: &Ed25519KeyPair,
     pq: Option<&PqKey>,
 ) -> Result<Pack, String> {
+    let mut once: Vec<String> = Vec::new();
+    for a in apps {
+        if !once.contains(a) {
+            once.push(a.clone());
+        }
+    }
+    let apps = once.as_slice();
     // SECURITY: the head is built only from allow-listed app ids (CWE-20), the rule `verify_head` applies, so this
     // machine never signs a pack that every reader refuses.
     if apps.is_empty() || apps.len() > 64 || apps.iter().any(|a| crate::body_atlas::check_app(a).is_err()) {
@@ -986,12 +1027,13 @@ pub fn export(
         segs.insert("atlas".into(), serde_json::to_string(&seg).map_err(|_| err("io"))?);
     }
     if opt.skills {
-        let lib = body.skills()?;
+        let (lib, atlas) = (body.skills()?, body.atlas()?);
         let mut out = SkillsSegment::default();
         for app in apps {
             for s in lib.list(Some(app)) {
-                // SECURITY: only skills compiled here; a peer's skill is never re-published under this key.
-                if lib.is_peer(&s.name) {
+                // SECURITY: only skills compiled here; a peer's skill is never re-published under this key. And none that
+                // names a screen of an app that was not chosen (CWE-200) or that sends, pays or deletes (ENW-12).
+                if lib.is_peer(&s.name) || !may_leave(atlas, &s, apps) {
                     continue;
                 }
                 out.skills.push(lib.export(&s.name)?);
@@ -1054,10 +1096,38 @@ pub fn verify(p: &Pack, trusted: &[String], own_key: Option<&str>, policy: Polic
 /// list and matching as P2P-AI `embodiedpack.IrreversibleWords` (Go), pinned by the shared vector
 /// `tests/data/enw12-irreversible-vectors.json`. Common harmless menu words are listed only as phrases.
 pub const IRREVERSIBLE_WORDS: &[&str] = &[
-    "send", "pay", "payment", "purchase", "buy", "checkout", "place order", "donate", "transfer", "withdraw",
-    "publish", "post", "tweet", "share", "submit",
-    "delete", "erase", "wipe", "remove", "uninstall", "format disk", "format drive", "empty trash", "empty recycle bin",
-    "password", "passcode", "credentials", "2fa", "mfa", "unsubscribe", "close account", "deactivate",
+    "send",
+    "pay",
+    "payment",
+    "purchase",
+    "buy",
+    "checkout",
+    "place order",
+    "donate",
+    "transfer",
+    "withdraw",
+    "publish",
+    "post",
+    "tweet",
+    "share",
+    "submit",
+    "delete",
+    "erase",
+    "wipe",
+    "remove",
+    "uninstall",
+    "format disk",
+    "format drive",
+    "empty trash",
+    "empty recycle bin",
+    "password",
+    "passcode",
+    "credentials",
+    "2fa",
+    "mfa",
+    "unsubscribe",
+    "close account",
+    "deactivate",
 ];
 
 /// The LAST element of a selector (`role:Name/role:Name`): from the last `/` after which a role begins to the end.
@@ -1099,11 +1169,56 @@ pub fn target_irreversible(target: &str) -> bool {
             Some("") => true,
             // A phrase ("place order"): its other words must follow in the name.
             Some(rest) => rest.strip_prefix(' ').is_some_and(|more| {
-                more.split(' ').enumerate().all(|(n, w)| words.get(at + 1 + n) == Some(&w))
+                more.split(' ')
+                    .enumerate()
+                    .all(|(n, w)| words.get(at + 1 + n) == Some(&w))
             }),
             None => false,
         })
     })
+}
+
+/// What the two checks below read of a skills segment. `null` counts as missing, as in the Go reader.
+#[derive(Deserialize)]
+struct SkillsShape {
+    skills: Option<Vec<Option<SkillRow>>>,
+}
+#[derive(Deserialize)]
+struct SkillRow {
+    skill: Option<SkillShape>,
+}
+#[derive(Deserialize)]
+struct SkillShape {
+    name: Option<String>,
+    /// The app the skill was learned in. A pack's head lists its apps; a skill that names another one is not the
+    /// publisher's to claim, so the pair reader below drops it (CWE-345).
+    app: Option<Value>,
+    intent: Option<Value>,
+    steps: Option<Vec<Option<StepShape>>>,
+}
+#[derive(Deserialize)]
+struct StepShape {
+    action: Option<ActionShape>,
+}
+#[derive(Deserialize)]
+struct ActionShape {
+    target: Option<String>,
+}
+
+/// The skills of a segment text, at most 4,096.
+///
+/// # Errors
+/// `bad_skills_segment`: not the expected shape. A skill or a step written as a bare list is refused too: before
+/// 2026-12-26 such a skill counted as one without steps, so its irreversible steps passed the check below and the
+/// commons stored the pack, though no reader takes such a skill (NXDB-100, CWE-436, CWE-693).
+fn skills_of(segment: &str) -> Result<Vec<SkillShape>, String> {
+    let bad = |_| err("bad_skills_segment");
+    let s: SkillsShape = named_json::read(segment.as_bytes()).map_err(bad)?;
+    let rows = s.skills.unwrap_or_default();
+    if rows.len() > 4096 {
+        return Err(err("bad_skills_segment"));
+    }
+    Ok(rows.into_iter().flatten().filter_map(|r| r.skill).collect())
 }
 
 /// NXDB-69 / CSH-36: the intent tags (ENW-29) of a pack's `skills` segment, sorted and without repeats, so a hub
@@ -1116,28 +1231,64 @@ pub fn target_irreversible(target: &str) -> bool {
 /// `bad_skills_segment` for a malformed segment, more than 4,096 skills, an intent that is not a string or not on
 /// the menu (fail closed, CWE-20: a listing never shows a word the menu does not hold).
 pub fn skill_intents(segment: &str) -> Result<Vec<String>, String> {
-    let bad = || err("bad_skills_segment");
-    let v: Value = serde_json::from_str(segment).map_err(|_| bad())?;
-    let skills = match v.get("skills") {
-        Some(Value::Array(a)) => a.as_slice(),
-        None | Some(Value::Null) => &[],
-        _ => return Err(bad()),
-    };
-    if skills.len() > 4096 {
-        return Err(bad());
-    }
     let mut out = std::collections::BTreeSet::new();
-    for s in skills {
-        match s.get("skill").and_then(|k| k.get("intent")) {
-            None | Some(Value::Null) => {}
+    for s in skills_of(segment)? {
+        match s.intent {
+            None => {}
             Some(Value::String(i)) if crate::body_skills::SKILL_INTENTS.contains(&i.as_str()) => {
-                out.insert(i.clone());
+                out.insert(i);
             }
-            _ => return Err(bad()),
+            _ => return Err(err("bad_skills_segment")),
         }
     }
     Ok(out.into_iter().collect())
 }
+
+/// NXDB-104 (ENW-29): the (app, intent) pairs a pack really answers, sorted and without repeats.
+///
+/// # Parameters
+/// - `segment`: the `skills` segment's JSON text (call this after [`verify`], which checks that the text is the one
+///   the publisher signed).
+/// - `apps`: the apps of the pack's verified head.
+///
+/// # Returns
+/// Pairs `(app, intent)`, each from one skill whose `app` is one of `apps` and whose `intent` is on the menu
+/// [`crate::body_skills::SKILL_INTENTS`], at most [`MAX_PAIRS`]. A skill without an intent, or one that names an app
+/// the head does not list, is left out without an error, as the Go reader's `TaggedSkills` leaves it out: the pack
+/// is still valid, it simply claims less.
+///
+/// # Errors
+/// `bad_skills_segment` for a malformed segment, more than 4,096 skills, or an intent that is not a string
+/// (fail closed, CWE-20: a board never shows a word the menu does not hold).
+///
+/// # Security
+/// The gap board (NXDB-104) says that a pack answers a gap. Only what the publisher signed may say so: the tag sits
+/// inside the skill, inside the segment, inside the signed head's digest, and the app must be one the head lists, so
+/// neither a listing nor a replay report can make a pack claim a skill it does not carry (CWE-345, CWE-290).
+pub fn skill_pairs(segment: &str, apps: &[String]) -> Result<Vec<(String, String)>, String> {
+    let mut out = std::collections::BTreeSet::new();
+    for s in skills_of(segment)? {
+        let intent = match s.intent {
+            None => continue,
+            Some(Value::String(i)) if crate::body_skills::SKILL_INTENTS.contains(&i.as_str()) => i,
+            _ => return Err(err("bad_skills_segment")),
+        };
+        // An app that the head does not list is not this publisher's to speak for.
+        if let Some(Value::String(app)) = s.app {
+            if apps.contains(&app) {
+                out.insert((app, intent));
+                if out.len() >= MAX_PAIRS {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// Most (app, intent) pairs [`skill_pairs`] reports for one pack: 16 apps times the menu is far above what a real
+/// pack carries, and the list is stored in the commons summary, so it is bounded (CWE-400).
+pub const MAX_PAIRS: usize = 512;
 
 /// Names of the skills in a skills segment with a step whose target names an irreversible action (ENW-12). A
 /// segment that is not the expected shape, or has more than 4,096 skills or 512 steps in one skill, is an error
@@ -1148,39 +1299,41 @@ pub fn skill_intents(segment: &str) -> Result<Vec<String>, String> {
 /// credentials (OWASP LLM06). This is a label check: icon-only buttons and other languages are not caught, so
 /// executors still classify each step's reversibility (sagas) and remote hands refuse irreversible steps.
 pub fn irreversible_skills(segment: &str) -> Result<Vec<String>, String> {
-    let bad = || err("bad_skills_segment");
-    let v: Value = serde_json::from_str(segment).map_err(|_| bad())?;
-    let skills = match v.get("skills") {
-        Some(Value::Array(a)) => a.as_slice(),
-        None | Some(Value::Null) => &[],
-        _ => return Err(bad()),
-    };
-    if skills.len() > 4096 {
-        return Err(bad());
-    }
     let mut out = Vec::new();
-    for s in skills {
-        let skill = s.get("skill");
-        let steps = match skill.and_then(|k| k.get("steps")) {
-            Some(Value::Array(a)) => a.as_slice(),
-            None | Some(Value::Null) => &[],
-            _ => return Err(bad()),
-        };
+    for s in skills_of(segment)? {
+        let steps = s.steps.unwrap_or_default();
         if steps.len() > 512 {
-            return Err(bad());
+            return Err(err("bad_skills_segment"));
         }
-        let hit = steps.iter().any(|st| {
-            st.get("action")
-                .and_then(|a| a.get("target"))
-                .and_then(Value::as_str)
-                .is_some_and(target_irreversible)
-        });
-        if hit {
-            let name = skill.and_then(|k| k.get("name")).and_then(Value::as_str).unwrap_or("");
-            out.push(name.to_string());
+        let mut targets = steps
+            .iter()
+            .flatten()
+            .filter_map(|st| st.action.as_ref()?.target.as_deref());
+        if targets.any(target_irreversible) {
+            out.push(s.name.unwrap_or_default());
         }
     }
     Ok(out)
+}
+
+/// How many steps of an atlas segment (the screen map of `apps`) name an irreversible action (ENW-12). The segment is
+/// checked first by the rules of an import, as a body that knows none of its screens would.
+///
+/// # Errors
+/// `bad_pack` (not the expected shape, a screen or step that breaks a rule), `too_large`.
+///
+/// # Security
+/// Plans are made from the map, so a step that sends, pays or deletes must not travel in it either (OWASP LLM06). A
+/// label check, with the limits that [`irreversible_skills`] names.
+pub fn irreversible_map_steps(segment: &str, apps: &[String]) -> Result<usize, String> {
+    // Named fields only, as in an import (NXDB-100, CWE-436).
+    let seg: PeerSegment = named_json::read(segment.as_bytes()).map_err(|_| err("bad_pack"))?;
+    crate::body_atlas::Atlas::new().check_peer(&seg, apps)?;
+    Ok(seg
+        .edges
+        .iter()
+        .filter(|e| crate::body_atlas::action_irreversible(&e.action))
+        .count())
 }
 
 /// Verifies and imports a pack into `body`. Segments absent from `p.segments` are skipped; `only` narrows further.
@@ -1206,12 +1359,12 @@ pub fn import(
     };
     // Parse everything wanted before the first write: a malformed skills segment must not leave a half import.
     let atlas: Option<PeerSegment> = if wanted("atlas") {
-        Some(serde_json::from_str(&p.segments["atlas"]).map_err(|_| err("bad_pack"))?)
+        Some(named_json::read(p.segments["atlas"].as_bytes()).map_err(|_| err("bad_pack"))?)
     } else {
         None
     };
     let skills: Option<SkillsSegment> = if wanted("skills") {
-        let s: SkillsSegment = serde_json::from_str(&p.segments["skills"]).map_err(|_| err("bad_pack"))?;
+        let s: SkillsSegment = named_json::read(p.segments["skills"].as_bytes()).map_err(|_| err("bad_pack"))?;
         if s.skills.len() > MAX_PACK_SKILLS {
             return Err(err("too_large"));
         }
@@ -1244,8 +1397,13 @@ pub fn import(
             // SECURITY: ENW-12 - a skill with a step that pays, sends, publishes, deletes or touches credentials is
             // never imported from a pack (it would be replayed without the person).
             let one = serde_json::json!({ "skills": [v] }).to_string();
-            if !irreversible_skills(&one).map(|b| b.is_empty()).unwrap_or(false) {
-                rep.skills_skipped.push((name, err("irreversible_step")));
+            let refused = match irreversible_skills(&one) {
+                Ok(names) if names.is_empty() => None,
+                Ok(_) => Some("irreversible_step"),
+                Err(_) => Some("bad_export"),
+            };
+            if let Some(code) = refused {
+                rep.skills_skipped.push((name, err(code)));
                 continue;
             }
             match body.skill_import(v, true) {
@@ -1264,7 +1422,8 @@ mod cross_language_vectors {
 
     #[test]
     fn signed_head_text_matches_shared_cross_language_vectors() {
-        let doc: Value = serde_json::from_str(include_str!("../tests/data/embodied-pack-cross-language-vectors.json")).unwrap();
+        let doc: Value =
+            serde_json::from_str(include_str!("../tests/data/embodied-pack-cross-language-vectors.json")).unwrap();
         for case in doc["head_cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
             let text = case["head"].as_str().unwrap();

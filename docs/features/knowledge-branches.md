@@ -85,6 +85,7 @@ the lock file clean on 2026-12-20 (`cargo audit --deny warnings`).
 | `commit … does not match its hash` | the file was changed; restore it from a copy (`verify` lists the first bad one) |
 | `branch … changed while this command ran` | run the command again |
 | `partition … failed its check` on snapshot | run `nxdb verify <store>/parts/<file>` on the file that is named, and restore it from a copy |
+| `partition … is in archive …` or `… is on the warm drive …` on snapshot or apply | nothing is damaged: bring the partition back with the command in the message (`nxdb store tiers STORE move --to hot`), then run it again |
 | `nothing changed` | the commit would not change the catalog |
 | `N conflicting keys; nothing merged` | `conflicts` lists them. Keep one side with `--strategy ours` or `theirs`. To keep both of two new documents with the same number: forget one in its store, teach it again with another `--id`, take a new snapshot of that store, merge again |
 | `two catalog keys use id N` or `would hold the same text twice` on apply | a catalog merged before 2026-12-26 or written by hand; remove one of the two keys with `nxdb branch commit REPO BRANCH --delete KEY`. Keys like `notes#5` made by hand with `commit --put` count as document 5 of topic `notes` |

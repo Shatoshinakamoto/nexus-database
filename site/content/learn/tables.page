@@ -1,0 +1,177 @@
+---
+title: Tables with formulas and units
+description: Keep a plain-text sheet with its results in one checked file, put formulas over a CSV or Parquet file, see where a value came from, and give a model numbers that keep their units.
+group: Finding and choosing text
+order: 55
+status: tested
+status_note: New since 26 December 2026 and not in a published release yet. Every command on this page was run on Linux with a program built from main; Windows and macOS were not tried for this page.
+ref: docs/features/tables.md, docs/files/nxdb-table-format.md, docs/commands/nxdb-tables-bench.md
+---
+# Tables with formulas and units
+
+:::plain The idea
+You write a list of measurements on paper and work out the averages beside it. Later you find the paper and ask: seconds or minutes? And how did I get this number? A table in `nxdb` keeps the unit with each number and the way to each result, and it notices when somebody adds seconds to bytes.
+:::
+
+A **sheet** is a text file that ends in `.nxs`. It looks like a Markdown table, with a type for each column and formulas below. The [sheet guide of NEXUS Engine](https://nexus-engine-docs-sigma.vercel.app/learn/sheets.html) explains how to write one. `nxdb` has its own reader for the same format.
+
+| You want to | Command |
+|---|---|
+| See a sheet with its results | `nxdb table show` |
+| Find mistakes in it | `nxdb table check` |
+| Ask for one number | `nxdb table eval` |
+| Keep sheet and results in one checked file | `nxdb import --nxs` |
+| Get the sheet back | `nxdb export --nxs` |
+| Know where a value comes from | `nxdb explain --table` |
+| Put formulas over a CSV or Parquet file | `nxdb view new` |
+| Teach a table to a store | `nxdb store import` |
+
+All of it works when you type the command. Nothing has to be switched on.
+
+## Your first table
+
+Save this as `runs.nxs`. The numbers are made up:
+
+```text title="runs.nxs"
+const Target = 20tok/s
+
+sheet Runs
+
+Seconds : Number s
+Tokens  : Number tok
+Rate    : Number tok/s
+
+| Machine | Tokens | Seconds | Rate | Fast | Total |
+| ------- | ------ | ------- | ---- | ---- | ----- |
+| laptop  | 256    | 16      | *    | *    | *     |
+| desktop | 256    | 10      | *    | *    | *     |
+| server  | 256    | 4       | *    | *    | *     |
+
+Rate  := Tokens / Seconds
+Fast  := Rate >= Target
+Total := prev(Total, 0s) + Seconds
+```
+
+A `*` stands for a cell that `nxdb` works out. `prev` reads the row above, so `Total` is a running total.
+
+```sh
+nxdb table show runs.nxs
+```
+
+```text title="answer"
+sheet Runs
+
+| Machine | Tokens  | Seconds | Rate       | Fast  | Total |
+| ------- | ------- | ------- | ---------- | ----- | ----- |
+| laptop  | 256 tok | 16 s    | 16 tok/s   | false | 16 s  |
+| desktop | 256 tok | 10 s    | 25.6 tok/s | true  | 26 s  |
+| server  | 256 tok | 4 s     | 64 tok/s   | true  | 30 s  |
+```
+
+Numbers are kept as exact fractions, so `0.1 + 0.2` is `0.3`. A result that no longer fits is rounded, and the answers count it as `rounded`.
+
+## Keep it, and ask it
+
+```sh
+nxdb import runs.nxs runs.nxdbp --nxs
+nxdb table eval runs.nxdbp "Runs.Rate.max()"
+nxdb table check runs.nxdbp
+nxdb export runs.nxdbp back.nxs --nxs
+```
+
+The second line answers `64 tok/s`. The third works out all nine stored results again and compares them. The last one gives you the same sheet back, byte for byte. The import says so before: `"byte_identical": true`. If your rows were not lined up, it says `false`, and the exported sheet has the same values in tidy columns.
+
+A new file never replaces an old one. Choose a new name each time.
+
+## Where does this number come from?
+
+```sh
+nxdb explain runs.nxdbp "Runs.Total[2]" --table
+```
+
+Rows count from 0, so this is the third row. The answer, shortened:
+
+```json
+{"cell": "Runs.Total[2]", "value": "30 s", "formula": "prev(Total, 0s) + Seconds",
+ "from": [{"cell": "Runs.Total[1]", "value": "26 s"},
+          {"cell": "Runs.Seconds[2]", "value": "4 s"}]}
+```
+
+## Mistakes are named with their place
+
+We changed the first formula to `Tokens + Seconds` and ran `nxdb table check` on the sheet:
+
+```text title="answer, shortened"
+"at": "Runs.Rate[0]", "error": "cannot add tok and s: they measure Tokens and Time"
+nxdb: 3 errors, 0 differences between the view and its rows
+```
+
+All mistakes come at once, and the exit code is 1, so a script notices.
+
+## Formulas over a CSV or Parquet file
+
+With many rows you do not want to copy them into a sheet. A **view** is a small sheet whose rows stay in their own file. Take this file:
+
+```text title="ops.csv"
+Host,Latency (ms),Size (MB)
+laptop,21.3,4
+server,3.5,120
+```
+
+```sh
+nxdb view new ops.csv ops.nxs --sheet Ops
+nxdb view check ops.nxs
+```
+
+`nxdb` takes the units from the names in the first line. Open `ops.nxs` in an editor to add columns and formulas. The first time a view is opened, `nxdb` packs the rows into a copy beside it, `ops.nxs.cache.nxdbp`. Later it reads the copy, until the view or the rows change. You can delete the copy at any time.
+
+When we added a column `Extra` to the CSV file, `view check` said: "the row file has `Extra`, the view does not".
+
+## Give a table to a model
+
+```sh
+nxdb store import mystore runs.nxs --leaf bench/runs/may
+nxdb compose mystore "What is the rate of the desktop?" --budget 200 --render
+```
+
+The [store](../tutorials/quickstart-store.html) must exist already. Each row becomes one sentence:
+
+```text
+Runs row 1: Machine = desktop; Tokens = 256 tok; Seconds = 10 s; Rate = 25.6 tok/s; Fast = true; Total = 26 s.
+```
+
+Why not simply the Markdown table? A long table is cut into parts, and most parts lose the first line with the units. In [one recorded comparison](doc:docs/features/tables.md), a small model answered 40 questions about made-up values. Number, uncertainty and unit were right 37 times with sentences and 7 times with a Markdown table.
+
+## How fast is it?
+
+Measured once on a rented Linux computer with 4 cores:
+
+| What | Time |
+|---|---|
+| Answer from a stored table with 100,000 rows | 0.047 s, against 0.274 s from the sheet |
+| First open of a view on a CSV file with 1,000,000 rows | 0.403 s |
+| The next open, from the copy | 0.121 s |
+
+These are the best of five runs, while other programs used the computer too.
+
+## How it is kept safe
+
+- **A cell is never a program.** Text such as `=cmd()` in a CSV file stays text (CWE-1236). The formulas have no way to files, the network or programs.
+- **A view reads only its own folder.** Its row file must lie beside it or below. Links are followed first, and the place is checked again (CWE-22, CWE-59).
+- **Hostile files are stopped.** There are limits for size, rows, columns and depth, and every length in a Parquet file is checked before memory is taken (CWE-400, CWE-789).
+- **Damage is found.** Every part of a table file has a hash. Somebody who may write the file could still make a valid one with wrong results. `nxdb table check` finds those, and a [signature](integrity-and-signatures.html) shows who made a file.
+
+:::honest What this does not do
+- Parquet files must be flat, and not compressed or compressed with Snappy or Zstandard. Nested columns, gzip, Brotli and LZ4 are refused by name.
+- A view notices a changed row file by its size and time. A change that keeps both is found only with `nxdb view check --verify`, which reads the whole file.
+- The copy of a view keeps the rows a second time on your disk. `--no-cache` does without it.
+- An uncertainty such as `21.3(4)` goes through formulas in a simple way that takes all inputs as independent.
+- Text with a full stop and a space inside a cell can split the sentence of a row in an answer.
+- There is no window for tables in `nxdb`. The [IDE has a grid](https://nexus-p2p-ide-docs.vercel.app/docs/sheets-and-checkers.html) for the same files.
+:::
+
+## Go on
+
+- [Code of the tables](repo:crates/nxdb/src/table/mod.rs) and [the tests with the commands](repo:crates/nxdb/tests/table_cli.rs)
+- [How a table file is built](doc:docs/files/nxdb-table-format.md)
+- [Build a store from your notes](../tutorials/quickstart-store.html)

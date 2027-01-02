@@ -2,11 +2,11 @@
  * File: site/assets/lab/specs/nxdb-catdb-bridge.js
  * Purpose: Visual Lab spec for the catdb export (`nxdb catdb-bridge`). It follows crates/nxdb/src/catdb_bridge.rs:
  *          `bridge_nxdb_store_dir` reads a store's checked partitions and stops over a document cap,
- *          `build_catdb_bridge` cuts each text to the excerpt cap, `save_atomic` writes the file,
- *          `load_from_path` refuses a file over 64 MiB or with a wrong digest, and `verify_against_store`
- *          compares every entry with the store.
+ *          `build_catdb_bridge` cuts each text to the excerpt cap, `save_atomic` writes the file unless it is over
+ *          64 MiB, `load_from_path` refuses a file with a wrong digest, and `verify_against_store` compares every
+ *          entry with the store.
  * Inputs:  slider values (documents, text length per document, longest excerpt) cleaned by ../studio-model.js, and
- *          the case (file untouched, or an excerpt edited, checked against the store or not).
+ *          the case (file untouched, an excerpt edited, or an excerpt edited and the digest made new).
  * Outputs: plain numbers and text for the two lab views. No page access, no network, no imports.
  * Security: pure arithmetic on bounded numbers (CWE-20 handled by the caller); text only (CWE-79).
  * Source of every constant: `MAX_BRIDGE_DOCS` (100,000), `MAX_BRIDGE_JSON_BYTES` (64 << 20 bytes = 64 MiB) and the
@@ -17,8 +17,9 @@
  * Assumptions: documents are numbered 0, 1, 2, ... as `nxdb store build` numbers them, all are in one category
  *          named "general" (the name `sanitize_leaf_to_category` falls back to), the store folder is called
  *          "my-store", and the text is plain English letters, one byte each, with nothing JSON has to escape.
- *          The one-byte part matters: `build_catdb_bridge` compares the length of a text in bytes with the cap, but
- *          then keeps that many characters (`chars().take(cap)`), so an excerpt in another script can be longer.
+ *          `cut` ends an excerpt between two characters, so one in another script can be a few bytes shorter.
+ *          The digest is that of the format `catdb-dbrt-bridge-v2`, which covers the excerpts. Files in the older
+ *          format `v1`, whose digest left them out, are still read; they are not part of this lab.
  */
 
 /** `MAX_BRIDGE_DOCS` in catdb_bridge.rs. */
@@ -56,7 +57,7 @@ export default {
     { path: 'crates/nxdb/src/catdb_bridge.rs', symbols: ['MAX_BRIDGE_DOCS', 'MAX_BRIDGE_JSON_BYTES', 'bridge_nxdb_store_dir', 'build_catdb_bridge', 'compute_manifest_digest', 'load_from_path', 'verify_against_store', 'CatDbBridgeEntry'] },
     { path: 'crates/nxdb/src/bin/nxdb.rs', symbols: ['cmd_catdb_bridge'] },
   ],
-  formula: 'refused over 100,000 documents;  excerpt = min(text, longest excerpt, 64 to 65,536 bytes);  file = documents × (198 + excerpt) + digits of the document numbers + 204 bytes;  opening it is refused over 64 MiB',
+  formula: 'refused over 100,000 documents;  excerpt = min(text, longest excerpt, 64 to 65,536 bytes);  file = documents × (198 + excerpt) + digits of the document numbers + 204 bytes;  not written over 64 MiB',
   archetype: 'pipeline',
   nodes: ['Store partitions', 'Excerpts', 'Export file', 'Query'],
   controls: [
@@ -67,12 +68,12 @@ export default {
   modes: [
     { id: 'clean', label: 'File as it was exported' },
     { id: 'edited', label: 'An excerpt was changed' },
-    { id: 'edited-store', label: 'Changed, --store given' },
+    { id: 'forged', label: 'Changed, with a new digest' },
   ],
 
   /**
    * @param {{docs:number, text:number, snippet:number}} p Clean slider values.
-   * @param {string} mode 'clean', 'edited' or 'edited-store'.
+   * @param {string} mode 'clean', 'edited' or 'forged' (excerpt changed and digest made new).
    */
   model(p, mode) {
     // bridge_nxdb_store_dir: document number 100,001 stops the export, and no file is written.
@@ -82,25 +83,26 @@ export default {
     const kept = Math.min(p.text, cap);
     const cut = p.text > cap;
     const bytes = tooMany ? 0 : FILE_BYTES + digitsUpTo(p.docs) + p.docs * (ENTRY_BYTES + kept);
-    // load_from_path: over the cap the file is refused before it is parsed.
+    // build_catdb_bridge and save_atomic: over the cap that every reader has, no file is written.
     const tooLarge = bytes > MAX_BRIDGE_JSON_BYTES;
-    const opens = !tooMany && !tooLarge;
-    const edited = mode !== 'clean';
+    const written = !tooMany && !tooLarge;
+    // load_from_path: the digest covers every field. Only somebody who works it out again gets past it.
+    const opens = written && mode !== 'edited';
+    const forged = mode === 'forged';
 
-    const openState = !opens ? 'bad' : (edited ? 'warn' : 'ok');
-    const queryState = !opens || mode === 'edited-store' ? 'bad' : (edited ? 'warn' : 'ok');
+    const openState = !opens ? 'bad' : (forged ? 'warn' : 'ok');
+    const queryState = openState;
 
     let openText;
-    if (tooMany) openText = 'There is no file to open.';
-    else if (tooLarge) openText = `The file is ${mib(bytes)}. A file over 64 MiB is refused before it is read in full. Use a smaller --max-snippet and export again.`;
-    else if (edited) openText = 'The size is fine and the file\'s own digest (a fingerprint) still matches. That digest covers names, categories and partition hashes, but not the excerpt text, so the changed excerpt is not noticed here.';
-    else openText = 'The size is under 64 MiB and the file\'s own digest (a fingerprint over names, categories and partition hashes) matches.';
+    if (!written) openText = 'There is no file to open.';
+    else if (mode === 'edited') openText = 'The file\'s own digest (a fingerprint) covers names, categories, partition hashes and excerpts. One excerpt was changed, so the digest no longer matches and the file is refused.';
+    else if (forged) openText = 'Whoever changed the excerpt also worked out a new digest. The digest has no key, so anybody can do that. It matches, and the change is not noticed here.';
+    else openText = 'The file\'s own digest (a fingerprint over names, categories, partition hashes and excerpts) matches.';
 
     let queryText;
     if (!opens) queryText = 'Nothing can be asked, because no file was opened.';
     else if (mode === 'clean') queryText = 'A query keeps the entries whose category starts with --prefix and whose excerpt holds --keyword. Text that was cut off cannot be found.';
-    else if (mode === 'edited') queryText = 'Without --store the changed excerpt is shown like any other. The file alone cannot prove what the store really says.';
-    else queryText = 'With --store every entry is compared with the store. An excerpt has to be the start of the real document. The changed one is not, so the command stops and shows no result.';
+    else queryText = 'Without --store the changed excerpt is shown like any other. With --store DIR every entry is compared with the store. An excerpt has to be the start of the real document. The changed one is not, so the command stops.';
 
     const meter = {
       title: 'File size and the limit',
@@ -127,7 +129,7 @@ export default {
           title: 'Cut each text to an excerpt',
           text: tooMany
             ? 'The export stopped before this step.'
-            : cut ? `Each text has ${num(p.text)} bytes and only the first ${num(cap)} characters are kept. The rest stays in the store. This lab uses plain English text, where one character is one byte.`
+            : cut ? `Each text has ${num(p.text)} bytes and only the first ${num(cap)} are kept. The rest stays in the store. An excerpt never ends inside a character.`
             : `Each text has ${num(p.text)} bytes, which is not over the longest excerpt of ${num(cap)}. All of it is kept.`,
           node: 1,
           state: tooMany ? 'bad' : (cut ? 'warn' : 'ok'),
@@ -137,10 +139,12 @@ export default {
           title: 'Write the export file',
           text: tooMany
             ? 'No file is written.'
-            : `Each entry holds the document's name, its category, the excerpt and the hash of the partition it came from. ${tooLarge ? 'The export does not check the 64 MiB limit, so it writes a file that cannot be opened later.' : 'The file appears under its name only when it is complete.'} The size here is for one category named general.`,
+            : (tooLarge
+              ? `The file would have ${mib(bytes)}. No reader opens one over 64 MiB, so the export stops and writes nothing. Use a smaller --max-snippet. The size here is for one category named general.`
+              : 'Each entry holds the document\'s name, its category, the excerpt and the hash of the partition it came from. The file appears under its name only when it is complete. The size here is for one category named general.'),
           node: 2,
-          state: tooMany ? 'bad' : (tooLarge ? 'warn' : 'ok'),
-          kv: [['Entries', tooMany ? 'none' : num(p.docs)], ['Per entry', `${num(ENTRY_BYTES + kept)} bytes and its number`], ['File', tooMany ? 'not written' : mib(bytes)]],
+          state: written ? 'ok' : 'bad',
+          kv: [['Entries', tooMany ? 'none' : num(p.docs)], ['Per entry', `${num(ENTRY_BYTES + kept)} bytes and its number`], ['File', written ? mib(bytes) : 'not written', written ? 'good' : 'bad']],
           meter,
         },
         {
@@ -148,15 +152,16 @@ export default {
           text: openText,
           node: 3,
           state: openState,
-          kv: [['Size limit', '64.00 MiB'], ['Size check', tooMany ? 'no file' : (tooLarge ? 'refused' : 'passed'), opens ? 'good' : 'bad'], ['Digest check', opens ? 'passed' : 'not reached', opens ? (edited ? 'warn' : 'good') : 'bad']],
-          meter,
+          kv: [['File', written ? mib(bytes) : 'none', written ? 'good' : 'bad'], ['Digest check', written ? (opens ? 'passed' : 'refused') : 'not reached', opens ? (forged ? 'warn' : 'good') : 'bad']],
         },
         {
           title: 'Answer a query',
           text: queryText,
           node: 3,
           state: queryState,
-          kv: [['Compared with the store', mode === 'edited-store' && opens ? 'yes' : 'no'], ['Result', queryState === 'ok' ? 'shown' : (queryState === 'warn' ? 'shown, with a false excerpt' : 'refused'), queryState === 'ok' ? 'good' : queryState]],
+          kv: opens
+            ? [['Without --store', forged ? 'shown, with a false excerpt' : 'shown', forged ? 'warn' : 'good'], ['With --store DIR', forged ? 'refused' : 'shown', 'good']]
+            : [['Result', 'none', 'bad']],
         },
       ],
     };
@@ -166,15 +171,15 @@ export default {
   // 10,000 documents of 2,000 bytes: numbers 0 to 9,999 have 10 + 2 x 90 + 3 x 900 + 4 x 9,000 = 38,890 digits.
   //   10,000 x (198 + 2,000) = 21,980,000. Plus 38,890 and 204 = 22,019,094 bytes = 20.9990 MiB. Under 64 MiB.
   // 20,000 documents of 8,000 bytes, excerpt 4,096: digits 38,890 + 5 x 10,000 = 88,890.
-  //   20,000 x (198 + 4,096) = 85,880,000. Plus 88,890 and 204 = 85,969,094 bytes = 81.9865 MiB: written, then
-  //   refused when it is opened.
+  //   20,000 x (198 + 4,096) = 85,880,000. Plus 88,890 and 204 = 85,969,094 bytes = 81.9865 MiB: not written.
   // The same with an excerpt of 1,024: 20,000 x 1,222 = 24,440,000. Plus 89,094 = 24,529,094 bytes = 23.3928 MiB.
   // 101,000 documents: over 100,000, so no file.
+  // An edited excerpt fails the digest. With a new digest the file opens, and only --store finds the change: warn.
   checks: [
     { params: { docs: 10000, text: 2000, snippet: 4096 }, mode: 'clean', metric: 20.999, states: ['ok', 'ok', 'ok', 'ok', 'ok'] },
-    { params: { docs: 10000, text: 2000, snippet: 4096 }, mode: 'edited', metric: 20.999, states: ['ok', 'ok', 'ok', 'warn', 'warn'] },
-    { params: { docs: 10000, text: 2000, snippet: 4096 }, mode: 'edited-store', metric: 20.999, states: ['ok', 'ok', 'ok', 'warn', 'bad'] },
-    { params: { docs: 20000, text: 8000, snippet: 4096 }, mode: 'clean', metric: 81.9865, states: ['ok', 'warn', 'warn', 'bad', 'bad'] },
+    { params: { docs: 10000, text: 2000, snippet: 4096 }, mode: 'edited', metric: 20.999, states: ['ok', 'ok', 'ok', 'bad', 'bad'] },
+    { params: { docs: 10000, text: 2000, snippet: 4096 }, mode: 'forged', metric: 20.999, states: ['ok', 'ok', 'ok', 'warn', 'warn'] },
+    { params: { docs: 20000, text: 8000, snippet: 4096 }, mode: 'clean', metric: 81.9865, states: ['ok', 'warn', 'bad', 'bad', 'bad'] },
     { params: { docs: 20000, text: 8000, snippet: 1024 }, mode: 'clean', metric: 23.3928, states: ['ok', 'warn', 'ok', 'ok', 'ok'] },
     { params: { docs: 101000, text: 2000, snippet: 4096 }, mode: 'clean', metric: 0, states: ['bad', 'bad', 'bad', 'bad', 'bad'] },
   ],

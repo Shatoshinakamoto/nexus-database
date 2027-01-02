@@ -74,7 +74,10 @@ pub fn load_devices_json(path: &Path) -> Result<Vec<TierDevice>, String> {
         return Err("devices JSON must contain 1..=1024 entries (CWE-20)".into());
     }
     for d in &devs {
-        if !d.capacity_gb.is_finite() || d.capacity_gb <= 0.0 || !d.bandwidth_gb_s.is_finite() || d.bandwidth_gb_s <= 0.0
+        if !d.capacity_gb.is_finite()
+            || d.capacity_gb <= 0.0
+            || !d.bandwidth_gb_s.is_finite()
+            || d.bandwidth_gb_s <= 0.0
         {
             return Err("device capacity_gb and bandwidth_gb_s must be finite positive numbers (CWE-20)".into());
         }
@@ -119,7 +122,10 @@ fn split_text(ranked: &[TierDevice], required_gb: f64) -> String {
         parts.push(format!("{take:.2} GB on '{}'", d.id));
         left -= take;
     }
-    format!("No single tier holds {required_gb:.2} GB. Split it, fastest first: {}.", parts.join(", "))
+    format!(
+        "No single tier holds {required_gb:.2} GB. Split it, fastest first: {}.",
+        parts.join(", ")
+    )
 }
 
 /// Build a full bandwidth-first placement plan report for CLI / MCP callers.
@@ -168,7 +174,10 @@ mod tests {
         big.push_str(&" ".repeat((1 << 20) + 16));
         std::fs::write(&path, big.as_bytes()).unwrap();
         let err = load_devices_json(&path).unwrap_err();
-        assert!(err.contains("1 MiB cap"), "oversized devices JSON must be refused, got: {err}");
+        assert!(
+            err.contains("1 MiB cap"),
+            "oversized devices JSON must be refused, got: {err}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -182,7 +191,10 @@ mod tests {
         };
         let text = |devices: &[TierDevice], gb: f64| plan_bandwidth_tiers(devices, gb).unwrap().recommendation;
         let one = text(&[dev("stick", 8.0, 0.1)], 500.0);
-        assert!(one.contains("do not fit") && one.contains("8.00 GB") && one.contains("492.00 GB"), "{one}");
+        assert!(
+            one.contains("do not fit") && one.contains("8.00 GB") && one.contains("492.00 GB"),
+            "{one}"
+        );
         assert!(!one.contains("GPU"), "{one}");
         let four = [
             dev("disk", 1000.0, 7.0),
@@ -192,17 +204,26 @@ mod tests {
         ];
         let split = text(&four, 1100.0);
         let at = |id: &str| split.find(id).unwrap_or_else(|| panic!("{id} is missing: {split}"));
-        assert!(at("'card'") < at("'ram'") && at("'ram'") < at("'box'") && at("'box'") < at("'disk'"), "{split}");
+        assert!(
+            at("'card'") < at("'ram'") && at("'ram'") < at("'box'") && at("'box'") < at("'disk'"),
+            "{split}"
+        );
         assert!(split.contains("976.00 GB on 'disk'"), "{split}");
         let short = text(&four, 1200.0);
         assert!(short.contains("do not fit") && short.contains("76.00 GB"), "{short}");
         // Decimal capacities that add up exactly are not called too small by 0.00 GB.
         let exact = text(&[dev("card", 23.9, 400.0), dev("ram", 7.9, 50.0)], 31.8);
-        assert!(exact.contains("Split it") && exact.contains("7.90 GB on 'ram'"), "{exact}");
+        assert!(
+            exact.contains("Split it") && exact.contains("7.90 GB on 'ram'"),
+            "{exact}"
+        );
         // And no further device is given a rest of 0.00 GB.
         let three = [dev("card", 23.9, 400.0), dev("ram", 7.9, 50.0), dev("disk", 20.0, 3.0)];
         let exact = text(&three, 31.8);
-        assert!(exact.contains("7.90 GB on 'ram'.") && !exact.contains("disk"), "{exact}");
+        assert!(
+            exact.contains("7.90 GB on 'ram'.") && !exact.contains("disk"),
+            "{exact}"
+        );
     }
 
     #[test]

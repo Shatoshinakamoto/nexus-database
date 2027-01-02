@@ -15,8 +15,8 @@
 //          (UNTRUSTED). The library never acts on the computer; it hands out steps and checks results.
 // Outputs: skills, next steps, run outcomes, exports.
 // Security controls:
-//   - Privacy (CWE-359): text an agent types comes in as run arguments, lives only in the in-memory run (body.rs)
-//     and is never journaled; skills store `{param}` slots instead.
+//   - Privacy (CWE-359): text an agent types comes in as run arguments, lives only in the in-memory run
+//     (body_runs.rs) and is never journaled; skills store `{param}` slots instead.
 //   - Only proven routes become skills, and every step is checked against the expected screen before the next
 //     one is handed out.
 //   - Input validation on write and on every replay (CWE-20): name and parameter names 1..64 of
@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::body_atlas::{sha256_hex, Action, Atlas, Route};
+use crate::body_atlas::{sha256_hex, Action, Atlas, Route, TypingDetour};
 
 /// Kind tag of an exported skill (JSON); the same as nexus-embodb's, so exports move both ways.
 pub const EXPORT_KIND: &str = "nexus-embodb-skill-v1";
@@ -159,6 +159,66 @@ pub struct Skill {
     pub intent: Option<String>,
 }
 
+/// What a compile does with text that was typed on a screen of the route without changing the screen. Whether such a
+/// step belongs to the skill cannot be read from the atlas, and a skill that presses "Send" without the address is worse
+/// than none, so nothing is decided silently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Typing {
+    /// Refuse with `typing_left_out`: the person decides.
+    #[default]
+    Ask,
+    /// Put it into the skill, on its screen, in the order in which it was first recorded (a step that a pack brought
+    /// first keeps the place it got there); each gets a parameter. Text that opened another screen, from which steps led
+    /// back (a list of suggestions), cannot be put in: it is named in [`Compiled::left_out`].
+    Include,
+    /// Leave it out and name it in [`Compiled::left_out`].
+    Skip,
+}
+
+impl Typing {
+    /// The choice named `word`: `include` or `skip`; none = [`Typing::Ask`].
+    ///
+    /// # Errors
+    /// `bad_typing` for any other word (CWE-20).
+    pub fn parse(word: Option<&str>) -> Result<Self, String> {
+        match word {
+            None => Ok(Typing::Ask),
+            Some("include") => Ok(Typing::Include),
+            Some("skip") => Ok(Typing::Skip),
+            Some(_) => Err("bad_typing".into()),
+        }
+    }
+}
+
+/// A step that worked on a screen of the route and is not in the skill: one that left the screen as it was, or typed text
+/// that opened a screen beside the route.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LeftOut {
+    pub state: String,
+    pub action: Action,
+    /// The screen that the text opened, for example a list of suggestions; absent when the screen stayed as it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+}
+
+/// A skill that was just compiled, and what it does not do.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Compiled {
+    #[serde(flatten)]
+    pub skill: Skill,
+    /// The first [`MAX_STEPS`] steps that were left out, typed text first; absent when there were none. Text that was typed
+    /// on the last screen is among them: it comes after the skill.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<LeftOut>,
+    /// How many more there are than `left_out` has room for; absent when it names them all.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub left_out_more: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 /// What the agent must do next in a run.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct NextStep {
@@ -170,6 +230,10 @@ pub struct NextStep {
     pub text: Option<String>,
     /// Screen the agent should see after the action.
     pub expect: String,
+    /// The run was cut at this action, and the screen does not tell whether it was carried out (it looks the same
+    /// before and after): check for its effect before doing it again. Only in the answer of `Body::skill_resume`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub maybe_done: bool,
 }
 
 /// Outcome of reporting the screen after a step.
@@ -187,15 +251,44 @@ pub enum RunStatus {
         observed: String,
         replan: Option<Route>,
     },
+    /// Only from `Body::skill_resume`: the run was cut at an action that cannot be undone, and nobody knows whether it
+    /// was carried out. A person looks and, if needed, does it; the run then goes on from the screen after it.
+    AskPerson(NextStep),
 }
 
 /// An open run (memory only: it holds the typed text).
 #[derive(Debug)]
 pub(crate) struct Run {
-    pub(crate) name: String,
     pub(crate) skill: Skill,
+    /// SHA-256 of the skill's content, as in its export.
+    pub(crate) digest: String,
     pub(crate) index: usize,
     pub(crate) args: BTreeMap<String, String>,
+    /// Time in the journaled position that this copy of the run stands at.
+    pub(crate) stamp: u64,
+}
+
+/// One step of a route: `(from, action, to)`.
+pub(crate) type WayStep = (String, Action, String);
+
+/// A skill that is worked out and not stored yet, with what it leaves out ([`Compiled`]).
+pub(crate) struct Layout {
+    pub(crate) skill: SkillRec,
+    pub(crate) left_out: Vec<LeftOut>,
+    pub(crate) left_out_more: usize,
+}
+
+/// What this machine did with success on screen `from` beside a route's own steps there (`own`): the steps that left the
+/// screen as it was, with their counts ([`Atlas::local_loops`]), and the texts that opened another screen for a moment
+/// ([`Atlas::local_typing_detours`]). An action of the route, or one that stayed on the screen at another time, is not named
+/// twice.
+#[allow(clippy::type_complexity)]
+fn beside(atlas: &Atlas, from: &str, own: &[&Action]) -> (Vec<(Action, u64, u64)>, Vec<TypingDetour>) {
+    let mut loops = atlas.local_loops(from);
+    loops.retain(|(a, ..)| !own.contains(&a));
+    let mut detours = atlas.local_typing_detours(from);
+    detours.retain(|d| !own.contains(&&d.action) && !loops.iter().any(|(l, ..)| *l == d.action));
+    (loops, detours)
 }
 
 /// Skill and parameter names: 1..64 of `A-Z a-z 0-9 . _ -`.
@@ -391,6 +484,11 @@ impl Skills {
     /// The new skill of a compile: the most reliable route `from` -> `goal` with every edge at least
     /// `min_successes` (1..=1000) and reliability >= 0.5; `type` steps get parameters `text_1`, `text_2`, ...
     ///
+    /// Also answers the steps that worked on the route's screens, changed none of them and are not in the skill, and typed
+    /// text that opened a screen beside the route from which steps led back. Text on the goal screen is named, but not asked
+    /// for: the skill ends there. `typing` says what happens to typed text among them; text with a way back of more than one
+    /// step is only named. A step with the same action as the route's own one on that screen is that step, not another one.
+    ///
     /// # Security
     /// Only successes this machine measured itself count as proof ([`Atlas::local_edge_counts`]). An edge known
     /// only from a peer pack answers `not_proven` until it has been walked here, so a compiled skill, which is
@@ -398,7 +496,7 @@ impl Skills {
     ///
     /// # Errors
     /// `bad_name`, `bad_min`, `skill_exists`, `too_many_skills`, `no_route`, `already_there`, `too_long`,
-    /// `not_proven`, `unknown_state`.
+    /// `not_proven` (also for typed text to be included), `unknown_state`, `typing_left_out` ([`Typing::Ask`]).
     pub(crate) fn compile(
         &self,
         atlas: &Atlas,
@@ -406,32 +504,113 @@ impl Skills {
         from: &str,
         goal: &str,
         min_successes: u64,
-    ) -> Result<SkillRec, String> {
+        typing: Typing,
+    ) -> Result<Layout, String> {
         check_name(name)?;
         if !(1..=1000).contains(&min_successes) {
             return Err("bad_min".into());
         }
+        self.check_new(name)?;
+        let route = atlas.plan(from, goal, 0.5)?.ok_or("no_route")?;
+        let way: Vec<WayStep> = route.steps.into_iter().map(|s| (s.from, s.action, s.to)).collect();
+        Self::lay_out(atlas, &way, min_successes, typing, false)
+    }
+
+    /// Whether a new skill `name` has a place here.
+    ///
+    /// # Errors
+    /// `bad_name`, `skill_exists`, `too_many_skills`.
+    pub(crate) fn check_new(&self, name: &str) -> Result<(), String> {
+        check_name(name)?;
         if self.skills.contains_key(name) {
             return Err("skill_exists".into());
         }
         if self.skills.len() >= MAX_SKILLS {
             return Err("too_many_skills".into());
         }
-        let route = atlas.plan(from, goal, 0.5)?.ok_or("no_route")?;
-        if route.steps.is_empty() {
-            return Err("already_there".into());
+        Ok(())
+    }
+
+    /// Works out the skill over exactly the steps of `way`, with the typed text beside it treated as `typing` says. Nothing
+    /// is stored.
+    ///
+    /// * `shown`: the person has just shown these very steps (a demonstration), so they need no earlier proof. Text that is
+    ///   put in from beside the way needs `min_successes` in any case.
+    ///
+    /// # Errors
+    /// `already_there`, `typing_left_out`, `not_proven`, `too_long`, `unknown_state`.
+    pub(crate) fn lay_out(
+        atlas: &Atlas,
+        way: &[WayStep],
+        min_successes: u64,
+        typing: Typing,
+        shown: bool,
+    ) -> Result<Layout, String> {
+        let (start, goal) = match (way.first(), way.last()) {
+            (Some((from, ..)), Some((_, _, goal))) if from != goal => (from, goal),
+            _ => return Err("already_there".into()),
+        };
+        let app = atlas.app_of(start).ok_or("unknown_state")?.to_string();
+        // The way with the typed text that belongs before its steps: (from, action, to, needs a proof).
+        let (mut all, mut typed, mut other) = (Vec::new(), Vec::new(), Vec::new());
+        let mut looked_at: Vec<&str> = Vec::new();
+        for (from, action, to) in way {
+            // A demonstration may come to a screen twice: what was done beside it is asked about and named once.
+            if !looked_at.contains(&from.as_str()) {
+                looked_at.push(from);
+                let own: Vec<&Action> = way.iter().filter(|w| w.0 == *from).map(|w| &w.1).collect();
+                let (loops, detours) = beside(atlas, from, &own);
+                // SECURITY: a skill that would go on without the text is never made without a word (OWASP LLM06). Text with
+                // a longer way back than one step does not count here: a search that opened its results, from which the agent
+                // came back later, looks the same, and nearly every screen has such a field. It is named instead.
+                let asked = detours.iter().any(|d| d.straight_back) || loops.iter().any(|(a, ..)| a.kind == "type");
+                if typing == Typing::Ask && asked {
+                    return Err("typing_left_out".into());
+                }
+                typed.extend(detours.into_iter().map(|d| LeftOut {
+                    state: from.clone(),
+                    action: d.action,
+                    to: Some(d.to),
+                }));
+                for (action, ok, fail) in loops {
+                    let is_text = action.kind == "type";
+                    match (is_text, typing) {
+                        // The rule of the route itself: reliability of at least 0.5.
+                        (true, Typing::Include) if ok < fail => return Err("not_proven".into()),
+                        (true, Typing::Include) => all.push((from, action, from, true)),
+                        _ => {
+                            let list = if is_text { &mut typed } else { &mut other };
+                            list.push(LeftOut {
+                                state: from.clone(),
+                                action,
+                                to: None,
+                            });
+                        }
+                    }
+                }
+            }
+            all.push((from, action.clone(), to, !shown));
         }
-        if route.steps.len() > MAX_STEPS {
+        // Text on the last screen comes after the skill, so it is no question; but the skill does not type it.
+        if !looked_at.contains(&goal.as_str()) {
+            let loops = atlas.local_loops(goal).into_iter();
+            typed.extend(loops.filter(|(a, ..)| a.kind == "type").map(|(action, ..)| LeftOut {
+                state: goal.clone(),
+                action,
+                to: None,
+            }));
+        }
+        if all.len() > MAX_STEPS {
             return Err("too_long".into());
         }
         let (mut steps, mut params) = (Vec::new(), Vec::new());
-        for s in &route.steps {
+        for (from, action, to, prove) in all {
             // Chunk only what has been seen to work repeatedly.
             // SECURITY: seen HERE: a peer's counts are not proof (EMB-15).
-            if atlas.local_edge_counts(&s.from, &s.action, &s.to)?.0 < min_successes {
+            if prove && atlas.local_edge_counts(from, &action, to)?.0 < min_successes {
                 return Err("not_proven".into());
             }
-            let param = if s.action.kind == "type" {
+            let param = if action.kind == "type" {
                 if params.len() >= MAX_PARAMS {
                     return Err("too_long".into());
                 }
@@ -442,16 +621,20 @@ impl Skills {
                 None
             };
             steps.push(SkillStep {
-                expect_from: s.from.clone(),
-                action: s.action.clone(),
-                expect_to: s.to.clone(),
+                expect_from: from.clone(),
+                action,
+                expect_to: to.clone(),
                 param,
             });
         }
-        Ok(SkillRec {
-            app: atlas.app_of(from).ok_or("unknown_state")?.to_string(),
-            start_state: from.to_string(),
-            goal_state: goal.to_string(),
+        // Typed text first: it is what a person must hear about when the list is cut (CWE-223).
+        typed.append(&mut other);
+        let left_out_more = typed.len().saturating_sub(MAX_STEPS);
+        typed.truncate(MAX_STEPS);
+        let skill = SkillRec {
+            app,
+            start_state: start.clone(),
+            goal_state: goal.clone(),
             steps,
             params,
             ok: 0,
@@ -460,12 +643,19 @@ impl Skills {
             updated_ms: 0,
             peer: false,
             intent: None,
+        };
+        Ok(Layout {
+            skill,
+            left_out: typed,
+            left_out_more,
         })
     }
 
     /// Proposes skills: proven multi-step routes between labelled states of `app`. Returns
     /// `(from_label, to_label, steps)`; nothing is stored. "Proven" is the rule of [`Self::compile`]: successes
-    /// this machine measured itself, so nothing is proposed that a compile would refuse.
+    /// this machine measured itself, so nothing is proposed that a compile would refuse as `not_proven`. When text was
+    /// typed on one of the screens without changing it, the compile still asks what to do with it ([`Typing`]); `steps`
+    /// does not count it.
     pub fn suggest(
         &self,
         atlas: &Atlas,
@@ -621,6 +811,7 @@ pub(crate) fn step_of(id: &str, run: &Run) -> NextStep {
         action: s.action.clone(),
         text: s.param.as_ref().and_then(|p| run.args.get(p).cloned()),
         expect: s.expect_to.clone(),
+        maybe_done: false,
     }
 }
 
@@ -637,7 +828,8 @@ mod tests {
     }
     #[test]
     fn skill_body_shape_matches_shared_cross_language_vectors() {
-        let doc: Value = serde_json::from_str(include_str!("../tests/data/embodied-pack-cross-language-vectors.json")).unwrap();
+        let doc: Value =
+            serde_json::from_str(include_str!("../tests/data/embodied-pack-cross-language-vectors.json")).unwrap();
         for case in doc["skill_body_cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
             let raw = case["body"].as_str().unwrap();
@@ -646,6 +838,4 @@ mod tests {
             assert_eq!(parse_skill_body(&body).is_ok(), expected, "{name}");
         }
     }
-
-
 }

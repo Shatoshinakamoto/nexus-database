@@ -42,7 +42,9 @@ Cacheable flags are the operator's duty: never flag a tool with side effects.
 
 ## 7. Troubleshooting
 `tool name not allowed`: use 1..64 of A-Z a-z 0-9 _ . -. `duplicate tool name`: a name must be unique in a catalog.
-Everything offered: the request matched no tool well (lower scores than 2.5); name the object or use `Recall`.
+Everything offered: the request matched no tool well (lower scores than 2.5). Name the thing that the tool works on ("invoice",
+"calendar"). `Recall` is the default already, so choosing it changes nothing. If all tools are offered, the answer is still
+right; it only costs more tokens.
 
 ## 8. Test evidence
 - Synthetic catalog of 120 tools: [research/nxdb43-tool-routing.md](../research/nxdb43-tool-routing.md).

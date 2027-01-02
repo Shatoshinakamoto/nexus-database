@@ -389,7 +389,8 @@ Unknown `k` values and unknown fields are refused.
 v1 below is still read (decoded whole) and rewritten as v2 by the next `index`; v2 follows it.
 
 Where `nxdb code ... --index FILE` points (any path the owner picks; not inside the body). The index is derived data:
-deleting it only means the next `nxdb code index` rebuilds it.
+deleting it only means the next `nxdb code index` rebuilds it. A file that is there already is replaced only when it is empty
+or its partition manifest names a `code_format` of this program.
 
 | Path | What | Written |
 |---|---|---|

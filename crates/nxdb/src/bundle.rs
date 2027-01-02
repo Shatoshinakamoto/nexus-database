@@ -10,7 +10,7 @@
 //   - NIST SI-7: sweep receipts and lineage records verify partition Merkle roots.
 // =============================================================================
 
-use crate::partition::{hex, PartitionWriter, SegmentKind, MAX_MANIFEST_BYTES};
+use crate::partition::{hex, manifest_room, PartitionWriter, SegmentKind, DEFAULT_CHUNK};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -80,7 +80,9 @@ pub struct BundleStore {
 impl BundleStore {
     pub fn open(root: &Path) -> Result<Self, String> {
         fs::create_dir_all(root).map_err(|e| e.to_string())?;
-        Ok(Self { root: root.to_path_buf() })
+        Ok(Self {
+            root: root.to_path_buf(),
+        })
     }
 
     fn state_path(&self) -> PathBuf {
@@ -194,9 +196,11 @@ impl BundleStore {
         let mut output_root = "0".repeat(64);
         if !new_or_changed_tensors.is_empty() {
             let total_new: u64 = new_or_changed_tensors.iter().map(|(_, b)| b.len() as u64).sum();
-            let cb = (1u64 << 20).max(total_new);
-            let mut w = PartitionWriter::create_replacing(&p, cb, 65_536u64.min(MAX_MANIFEST_BYTES))
-                .map_err(|e| e.to_string())?;
+            // The usual chunks, and room for the hash of each: one chunk "as large as the data" is
+            // refused for most sizes. Every tensor starts a chunk of its own and has a name.
+            let n = new_or_changed_tensors.len() as u64;
+            let room = manifest_room(65_536 + n * 1024, total_new + n * DEFAULT_CHUNK, DEFAULT_CHUNK);
+            let mut w = PartitionWriter::create_replacing(&p, DEFAULT_CHUNK, room).map_err(|e| e.to_string())?;
             w.set_attr("lineage_method", method);
             for (name, data) in new_or_changed_tensors {
                 let len = data.len() as u64;
@@ -278,7 +282,8 @@ mod tests {
             layer_kind: "gqa".into(),
             root_sha256: "aa".repeat(32),
             tags: vec!["rust".into()],
-        }).unwrap();
+        })
+        .unwrap();
         bs.register_part(BundlePart {
             id: "mamba-ssm".into(),
             family: "mamba2".into(),
@@ -287,7 +292,8 @@ mod tests {
             layer_kind: "recurrent".into(),
             root_sha256: "bb".repeat(32),
             tags: vec!["long-context".into()],
-        }).unwrap();
+        })
+        .unwrap();
         bs.register_part(BundlePart {
             id: "sdxl-unet".into(),
             family: "sdxl".into(),
@@ -296,7 +302,8 @@ mod tests {
             layer_kind: "unet".into(),
             root_sha256: "cc".repeat(32),
             tags: vec!["art".into()],
-        }).unwrap();
+        })
+        .unwrap();
 
         // NXDB-45: route text + long-context -> mamba-ssm first
         let routed = bs.route_executor("text", "long-context summary").unwrap();
@@ -316,25 +323,34 @@ mod tests {
             layer_kind: "gqa".into(),
             root_sha256: "dd".repeat(32),
             tags: vec!["rust".into()],
-        }).unwrap();
+        })
+        .unwrap();
         let s3 = bs.sweep(true).unwrap();
         assert_eq!((s3.visited_roots.len(), s3.skipped_unchanged), (1, 2));
         assert!(s3.visited_roots.contains_key("qwen-text"));
 
         // NXDB-47: linked derive writes only changed delta bytes
-        let lin = bs.derive_linked(
-            "qwen-grown",
-            "depth-grow",
-            vec![LineageSource { id: "qwen-text".into(), weight: 1.0, root_sha256: "dd".repeat(32) }],
-            true,
-            &[("blk.0.w".into(), 100_000)],
-            &[("blk.1.w", &[7u8; 256])],
-        ).unwrap();
+        let lin = bs
+            .derive_linked(
+                "qwen-grown",
+                "depth-grow",
+                vec![LineageSource {
+                    id: "qwen-text".into(),
+                    weight: 1.0,
+                    root_sha256: "dd".repeat(32),
+                }],
+                true,
+                &[("blk.0.w".into(), 100_000)],
+                &[("blk.1.w", &[7u8; 256])],
+            )
+            .unwrap();
         assert_eq!(lin.bytes_written, 256);
         assert_eq!(lin.full_copy_bytes, 100_256);
 
         // NXDB-49: build from existing models/experts by category tags
-        let built = bs.build_from_existing_experts("quick-rust-model", "text", "rust", &[( "head.w", &[9u8; 64] )]).unwrap();
+        let built = bs
+            .build_from_existing_experts("quick-rust-model", "text", "rust", &[("head.w", &[9u8; 64])])
+            .unwrap();
         assert_eq!(built.method, "build-from-existing");
         assert!(!built.sources.is_empty());
 

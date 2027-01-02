@@ -82,7 +82,7 @@ few rows from the drive. The router then chooses the same files without loading 
 | Sketches and topics | On in every store | Nothing to do. `--sketch-bits` at `nxdb store build` sets their size |
 | Memory limit for sketches | 1,024 MiB | `--sketch-ram-mb N`. Over the limit and without the extra file, only topics and rare words are left |
 | Sliced sketches | Off until you make the file | `nxdb store slice <store>`, then used by itself |
-| Trying other word forms | Off | `--variants 8` at `nxdb store query`; English endings only, for example "importer" and "import" |
+| Trying other word forms | Off | `--variants 8` at `nxdb store query`. English endings only, in both directions: "importer" finds "import", and "loading" finds "loader". `--variants 16` also reaches rarer forms. A question of more than eight words gets none |
 
 ```gen consts names=DEFAULT_SKETCH_BITS file=crates/nxdb/src/router.rs
 ```

@@ -13,6 +13,167 @@
 - **Verification:** a test holds the old file for 200 ms and then checks the new content; the library and integration tests and
   clippy, on the owner's Windows PC.
 
+## 2026-12-26 — Shared model blobs: one writer, safe removal, checked reuse (NXDB-62)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-367, CWE-662 (no locking), CWE-345, CWE-400
+- **Severity:** no CVSS. No program called the library before this change, so no user data was at risk.
+- **Affected:** `crates/nxdb/src/sharing.rs`
+- **What changed:** an OS advisory lock and a re-read of the index around every change; the index is synced and saved
+  before blobs are deleted; an id is not replaced in place; a blob is re-hashed before it is shared; files are
+  streamed; the index has a size limit.
+- **Why it is secure now:** concurrent writers cannot lose each other's references, a crash cannot leave a model
+  pointing at a deleted blob, and a damaged blob is refused instead of being relied on (NIST SI-7).
+- **Verification:** `sharing::tests` (a second handle keeps the first one's models; a damaged blob is neither shared
+  nor exported), `tests/share_cli.rs`, clippy with `-D warnings`.
+
+## 2026-12-26 — A mirrored vote is checked by the replica, not trusted from the primary (NXDB-105)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-345 (insufficient verification of data authenticity), CWE-347 (improper
+  verification of a cryptographic signature), CWE-294 (authentication bypass by capture-replay), CWE-400 / CWE-835
+  (uncontrolled resource use, infinite loop), CWE-74 (injection into a query string)
+- **Severity:** no CVSS. Before this change a replica held no votes at all, so nothing was wrongly trusted; the risk
+  addressed is the one a naive fix would have created, namely a replica taking a primary's word for a score.
+- **Affected:** `crates/nxdb/src/serve_votes.rs`, `serve_packs.rs`, `serve.rs`, `docs/features/network-server.md`,
+  `docs/commands/nxdb.md`
+- **What changed:** a stored vote keeps its counts and its Ed25519 signature; a read-only export hands votes out as
+  the voter signed them; `replica pull-packs` mirrors them and puts each one through `serve_votes::record`, the path
+  a node's vote takes.
+- **Why it is secure now:** the replica verifies the signature itself (CWE-345, CWE-347) and applies the same
+  replay rule (newer replaces, equal or older refused — CWE-294), the same time window, the same
+  publisher-cannot-vote rule and the same caps, so a primary can neither invent a vote nor inflate a count. An
+  entry whose signature was not kept is never handed on, which fails closed rather than asking a replica to trust
+  it. The walk is bounded by the primary's cursor, 64 pages and a strictly forward cursor (CWE-400, CWE-835), and
+  the cursor is allow-listed before it goes into a query string (CWE-74). Votes stay counts only: no question text,
+  token or path is in an entry, and a voter key is public in a vote by design (NIST IA-3, SC-13, AU-10).
+- **Verification:** `cargo test --offline --locked -p nxdb --tests --examples` (836 passed, 0 failed, 3 ignored),
+  including `a_replica_mirrors_the_signed_votes_and_checks_them_itself` (the exported signature verifies away from
+  the server with the voter's key alone; the mirrored tally equals the primary's; a second pull keeps nothing; a
+  changed count is refused) and `the_export_leaves_out_an_entry_that_kept_no_signature`;
+  `cargo clippy --offline --locked -p nxdb --all-targets -- -D warnings` clean; `gitleaks detect` clean.
+
+## 2026-12-26 — Skills hold what was shown, and skills that send stay here
+- **Type:** patch
+- **CVE / CWE / advisory:** none; CWE-223, OWASP LLM06, NIST SP 800-53 AC-6
+- **Severity:** not scored; not listed in KEV (own code, no CVE)
+- **Affected:** `crates/nxdb/src/` `body_skills.rs`, `body_demo.rs`, `body.rs`, `body_pack.rs`, `mcp_body.rs`, `lessons.rs`, `bin/nxdb.rs`
+- **What changed:** a pack no longer holds own skills that send, pay or delete. A skill made from a demonstration is made of the steps
+  that were shown and not of another way between the same screens. Typed text on the last screen is named, and a list that is cut
+  names typed text first and counts the rest. A merge of lessons keeps the evidence of a fix that is not proven.
+- **Why it is secure now:** a step that cannot be taken back is never offered to other people's agents, also not to older programs
+  without a check of their own (OWASP LLM06, AC-6). A person hears about every text that a skill does not type (CWE-223).
+- **Residual risk:** the check reads English words in the name of a control. It does not know icon-only buttons, key shortcuts, or
+  a text that is named inside a button.
+- **Dependencies:** none added or changed.
+- **Verification:** each new test failed on the code before; then the commands of the repository's CI, run locally: `cargo test --locked -p nxdb --tests --examples` 916 passed, 0 failed, 3 ignored; `cargo clippy --locked -p nxdb --all-targets -- -D warnings` clean; `cargo audit --deny warnings` and gitleaks 8.30.1 without a finding.
+
+## 2026-12-26 — Sheets, CSV and Parquet files are read as untrusted input (OMS-D1 to D6)
+- **Type:** hardening (controls of a new feature)
+- **CVE / CWE / advisory:** none. CWE-20, CWE-22, CWE-59 (row file of a view), CWE-94 (formulas), CWE-190 (arithmetic), CWE-400, CWE-409 and CWE-674 (size, unpacking, depth), CWE-117 and CWE-150 (messages), CWE-354 (table files)
+- **Severity:** not scored; not listed in KEV (own code, no CVE)
+- **Affected:** `crates/nxdb/src/table/` (new), `crates/nxdb/src/bin/nxdb.rs`, `crates/nxdb/src/cli_options.rs`
+- **What changed:** nxdb reads three new kinds of files from other people: `.nxs` sheets, CSV files and Parquet files.
+- **Why it is secure now:** a formula is a closed expression language with its own parser; it can't call a program, open a file or use the network. Every size, depth and number of digits has a limit before work starts, and arithmetic that would overflow becomes a rounded number or an error. A view names its row file with a relative path inside its own folder. The Parquet reader is safe Rust, checks every length against the file and stops unpacking at a limit; what it does not know (nested columns, other codecs) is refused by name. Table files are nxdb partitions, so their checksums are checked before use. Details: [features/tables.md](features/tables.md), section 3 (NIST SI-10, SC-5, SSDF PW.5).
+- **Dependencies:** none added or changed.
+- **Verification:** on 2026-12-26 with Rust 1.97.0, the commands of the repository's CI run locally: `cargo test --locked -p nxdb --tests --examples` 833 passed, 0 failed, 3 ignored; `cargo clippy --locked -p nxdb --all-targets -- -D warnings` clean; `cargo audit --deny warnings` (0.23.0) and `gitleaks` 8.30.1 (history and files) without a finding.
+
+## 2026-12-26 — The secret scan blocks on the tested commit and warns about other branches
+- **Type:** patch
+- **CVE / CWE / advisory:** none; CWE-798, CWE-540
+- **Severity:** none; no real credential was found. The finding was a made-up token in a test
+- **Affected:** `.github/workflows/ci.yml`, job `secrets`
+- **What changed:** the scan read every branch, so a finding on one unfinished branch failed every pull request. The blocking scan
+  now reads the tested commit with its whole history, and the files. A second scan reads all other branches and warns.
+- **Why it is secure now:** nothing can reach `main` without the blocking scan (NIST SP 800-53 SI-4, IA-5(7)), and a credential on
+  another branch is still reported. Residual: a warning does not stop anyone, so read it.
+- **Verification:** gitleaks 8.30.1 in the cloud. The old command found 1 value, the made-up token, on the branch of another
+  change, and none in this one. That value is in `.gitleaksignore` by now; both new scans end without a finding.
+
+## 2026-12-26 — Damage that was silent is refused, and names, keys and approvals stay with their body
+- **Type:** patch and hardening
+- **CVE / CWE / advisory:** no CVE requested. CWE-354 and CWE-345 (journal records, bridge digest), CWE-359 (names from other
+  machines), CWE-862 (an approval copied with a body), CWE-190 (a length that wraps), CWE-770 (overlapping records),
+  CWE-345 with NIST SC-12 (vault key of another body), CWE-212 and CWE-459 (a forgotten text in an older copy), CWE-73 (a
+  file of the user overwritten), CWE-354 (bytes that no hash covers), CWE-400 (a budget used up by refused requests),
+  CWE-754 (a part left out without a word), CWE-362 (two programs with one skill run)
+- **Severity:** not scored; not listed in KEV (own code, no CVE)
+- **Affected:** `crates/nxdb/src/` `store_journal.rs`, `words.rs`, `families.rs`, `knowledge.rs`, `body.rs`, `body_atlas.rs`,
+  `body_fork.rs`, `body_vault.rs`, `body_pack.rs`, `body_skills.rs`, `body_runs.rs`, `mcp_body.rs`, `lessons.rs`, `serve_packs.rs`,
+  `serve_intents.rs`, `serve.rs`, `snapshot.rs`, `snapshot_server.rs`, `catdb_bridge.rs`,
+  `engram_nvme_table.rs`, `lineage.rs`, `store_tiers.rs`, `body_code.rs`, `partition.rs`, `wear.rs`, `adaptive_io_and_guards.rs`,
+  `store_import.rs`, `bin/nxdb.rs`, `Cargo.toml`. In the pre-releases v0.1.0-alpha.1 to alpha.5: the edit journal, the longest word, the
+  fractions, the bridge file, the blocks over 1 MiB, the code index over a file of the user, the bytes outside the segments, the
+  wear ledger, the guard without a word and the compiled skills that leave out typed text (alpha.5 also has the engram table). Vault, packs, fork, labels, snapshots, store tiers and runs that survive a restart were
+  never in a release
+- **What changed:**
+  - A journal record whose mark or length was changed is damage, not the end of the file. Only the traces of an interrupted
+    append (the file ends early, or a 512-byte sector was never written) count as one.
+  - A label counts as this machine's own only when the checkpoint or the journal says so. Unknown origin counts as another
+    machine's.
+  - A copy of a body takes no unused approval with it: one yes of the person stands for one action.
+  - The vault key must open one of the body's fields before it is used.
+  - The commons refuses a pack whose screen map holds a step that cannot be undone, as it did for skills.
+  - The longest word has a length of its own in the word index. A wrong path no longer becomes a new, empty server folder.
+  - The digest of a bridge file covers every field with its length. Overlapping records of an engram table are refused, so a
+    small file cannot ask for much memory.
+  - A store that was moved keeps its record of the copies on the warm drive until it owns that folder. Files there that no
+    record names are listed, and are removed or replaced only on the person's word (`apply --remove-unlisted`): after an older
+    backup was put back they can be the only copy of newer data. A file counts as an outdated copy only when its Merkle root is the
+    noted one. Every removal of a warm copy first checks the current file. Archives of another state of the store are listed, named by a
+    forget, and never replaced.
+  - The position of a skill run in the journal, with its time, is read again under the body's lock before a step is handed out, so two
+    servers cannot go on with one run side by side, also when both stand at the same step. A server that takes a run over with
+    `skill_resume` gets the step that the run waits at once more, but never one that sends, pays or deletes: a person is asked.
+  - Only a person ends a step that sends, pays or deletes and that the screen does not show (`body skill step-done`, a command and no tool
+    for agents). It names the step by its number, so the same command given twice does not pass over the next one.
+  - A skill that would leave out typed text is not compiled until the person decides. A lesson whose text in the store cannot be
+    corrected, and a key that may hide behind a damaged record of an engram table, are said, not passed over.
+  - A pack names no screen of an app that the person did not choose: neither a step nor a skill that goes there is in it (CWE-200). A
+    pack holds both ends of every step, a snapshot is not made of a store with parts elsewhere, and a list of checksums is
+    not taken for the log of a code index.
+  - Damage in the old history of a body stops neither its use nor the command that removes that history; a name whose origin
+    lies behind the damage is not shared.
+  - A code index is written only over a free path, an empty file or an earlier code index.
+  - A check of a whole partition also covers the bytes outside its segments: they must be zero.
+  - A command that ends with an error is charged to the wear budget with what it had written, not with what it had planned.
+  - A topic guard that is on needs a word. Refused packs of a replica, and files that `compose --render` could not read, are
+    reported.
+- **Why it is secure now:** a changed byte of a committed record is either refused or named when it is used (NIST SI-7); a test
+  changes every byte of a journal in three ways. Names, keys and approvals fail closed (NIST AC-3, AC-6, SC-12; OWASP LLM06).
+  Waiting for a busy server is bound by the clock, and reading its errors has a fixed limit (CWE-400, CWE-835).
+- **Accepted risk:** a label check reads English words only. The P2P-AI gateway's commons checks the skills of a pack, not its map;
+  readers leave such steps out. Labels from before the last `body trim` of an older nxdb have no origin any more and are not
+  shared. The digests of bridge files and engram tables have no key: they find damage, not a person who changes both.
+  A pack stored before this version stays in the commons. The hash chain of `edits-log.jsonl` has no key: a person who can
+  write to the store folder can write the log anew, and only a copy kept elsewhere shows it (NIST AU-9 (2)); the pages
+  now say so. Zeros added to a partition file are not reported. A program that is killed stays charged with its
+  planned bytes.
+- **Dependencies:** no new package. `serde_json` 1.0.157 is built with its own feature `float_roundtrip`. `cargo audit --deny warnings`
+  on 2026-12-26 lists no advisory for the 89 packages of the lock file (1,691 advisories loaded). KEV and NVD were not asked.
+- **Verification:** locally on 2026-12-26 with the commands of `ci.yml` and Rust 1.97.0: `cargo clippy --locked -p nxdb --all-targets
+  -- -D warnings` clean; `cargo test --locked -p nxdb --tests --examples` 875 passed, 0 failed, 3 ignored (measurements) in 43
+  programs; gitleaks over the files and the history clean. Nearly every repair has a test of its own that failed before, among them
+  `two_servers_never_both_hand_out_the_steps_of_one_run`, `a_damaged_index_key_is_never_answered_as_not_found` and
+  `old_damage_does_not_stop_a_body_of_an_older_nxdb`. Not run on Windows yet
+## 2026-12-26 — A pack cannot claim it closed a gap it has no signed skill for
+- **Type:** hardening (a new surface, built with its checks)
+- **CVE / CWE / advisory:** none. CWE-345 (insufficient verification of data authenticity), CWE-290 (spoofing), CWE-294 (replay), CWE-359 (privacy), CWE-770 (allocation without limits).
+- **Severity:** not scored; no CVE. The board is advice about where to look, never a permission: a node still imports only from publishers its owner listed and checks every replayed step against the live screen.
+- **Affected:** new `crates/nxdb/src/serve_intents.rs`, `crates/nxdb/src/body_pack.rs` (`skill_pairs`), `crates/nxdb/src/serve_packs.rs` (`PackSummary::pairs`), `crates/nxdb/src/serve.rs` (two routes), `crates/nxdb/src/serve_embodied.rs`.
+- **What changed:** the gap board of NXDB-104 was built with the gateway's rules and this server's signatures: a replay report is Ed25519-signed over a domain-separated message holding pack, app, version, intent, counts and time; it can only name a pair that the publisher signed inside the skill, inside the segment, inside the head's digest, for an app the head lists; the publisher's own key is refused; one entry is kept per key, pack, app, version and intent, a newer report replaces the older one and an equal or older one is refused; a voter at its limit of 32 entries gives up its own oldest, never another voter's; a gap row needs k distinct reporters and an answer k distinct testers before the board calls it closed; and k keys reporting failure, not outnumbered, open the gap again.
+- **Why it is secure now:** every claim on the board is traceable to a signature the publisher or the tester made, and no count can be inflated by resending or by one key with many version labels (NIST IA-7, SI-10, SC-13; OWASP ASVS V5.1, V2.9). Counts only are shown, never a key (NIST AU-9 privacy, plan rule ENW-R3).
+- **Residual risk:** k keys held by one person can close a gap with a bad skill (Sybil); the people who asked then report it as failing and it opens again. Whoever holds a server token can make keys, so k is a cost, not a proof. Nothing is paid for a closed gap: crediting a publisher would need the project owner's decision and a record of the moment of closing, because the board is recomputed from the reports that are alive now.
+- **Verification:** `cargo clippy --locked -p nxdb --all-targets -- -D warnings` clean; `cargo test --locked -p nxdb --test embodied_network` 10 passed, with the new `the_gap_board_names_the_pack_that_closed_a_gap` over real sockets (publisher refused, unknown pair refused, open below k, closed at k with the moment named, one key one voice, three failures reopening it, another app version not counting, both filters refused).
+
+## 2026-12-26 — Fitting the escalation policy on its own output is refused
+- **Type:** hardening (an unusual input that nothing checked)
+- **CVE / CWE / advisory:** none. CWE-1025 (comparison with the wrong thing), CWE-754 (unusual condition not checked).
+- **Severity:** not scored; no CVE. It needs no attacker: the plain mistake of passing the output of `nexus-runtime decide --escalate-below` to `escalate fit` was enough, and the result was a stored temperature that quietly looked better than it is.
+- **Affected:** `crates/nxdb/src/decision.rs`, `crates/nxdb/src/bin/nxdb.rs` (`nxdb escalate fit`); any `nxdb-temperatures-v1` file fitted from escalation output.
+- **What changed:** `decision::escalated_lines` reads each line of a decision file and reports the 1-based numbers of records that carry a top-level `escalation` field (at most `MAX_ESCALATED_REPORTED` = 8, only the top level, never more records than `parse_jsonl` itself reads). `escalate fit` calls it for every file before it fits, and ends with exit code 1, the file and the lines named, and the temperatures file untouched.
+- **Why it is secure now:** the command fails closed on input it cannot use, instead of using it (NIST SI-10 input validation, SA-11 developer testing; OWASP ASVS V5.1). The temperature a later decision trusts is now fitted on one model's own decisions only.
+- **Residual risk:** a record that came from the escalated model but carries no `escalation` field cannot be told apart; `escalate decide --attempt 1` exists for that case and is the caller's to pass. The field is read at the top level only, which is where `nexus-runtime decide --escalate-below` writes it.
+- **Verification:** `cargo test -p nxdb --lib -- decision` 4 passed (new `escalation_output_is_found_by_line`: blank lines keep their place, a non-object line cannot carry the field, a nested `escalation` does not count, the cap holds) and `cargo test -p nxdb --test partial_results_cli` 10 passed (new `escalate_fit_refuses_a_file_that_was_already_escalated`: exit 1, the line named, no temperatures file written, and the same records without the field fit).
+
 ## 2026-12-26 — Checks that see a cut log, exit codes that fail closed, and approvals beside a running agent
 - **Type:** patch and hardening
 - **CVE / CWE / advisory:** no CVE requested. CWE-778 and CWE-345 (a cut or deleted log passed its check), CWE-754 (a failed check or job ended with exit 0, impossible decision records were decided), CWE-354 (a damaged copy counted as good), CWE-362 and CWE-667 (the lock of a body), CWE-248 and CWE-191 (crashes), CWE-459 (half files), CWE-200 and CWE-178 (a store's own files on the partition routes)
@@ -52,6 +213,37 @@
 - **Accepted risk:** a program that replaces a store file by one of the same size and puts the old time back is not noticed; what is read is still checked against its hashes. Votes for made-up app versions can still move the score of a pack; the page calls scores advice. In a citation only values are compared exactly, not the words around them: "at most 5 bar" can get the source of "at least 5 bar", "nine bar" that of "8 bar", and "16 cores and 8 threads" that of "8 cores and 16 threads", when enough other words match.
 - **Dependencies:** none added or changed. `cargo audit --deny warnings` on 2026-12-26: 89 crates, no advisory.
 - **Verification:** `cargo test --locked -p nxdb --tests --examples` on 2026-12-26 (Linux, Rust 1.97.0): 42 test programs, 799 passed, 0 failed, 3 ignored. `cargo clippy --locked -p nxdb --all-targets -- -D warnings` and `gitleaks` over the history and the files: nothing found. Each fault was first shown on the version before the fix. The citation check was also measured on 251 sentences that we made for this purpose: a wrong value got no source in 122 of 130 cases (29 before), a true sentence got its source in 103 of 121 (85 before). Not run on Windows yet.
+
+## 2026-12-26 — A signed record written as a bare list counted here and not elsewhere (NXDB-100)
+- **Type:** patch and hardening
+- **CVE / CWE / advisory:** no CVE requested. CWE-436 (the readers of one format disagree), CWE-693 (a check was
+  skipped because the data did not look the way the check expected)
+- **Severity:** not scored; not listed in KEV (own code, no CVE). The signature itself was never weaker: every record
+  still had to be signed by a key the reader trusts. What a publisher could do is make one reader see a skill with
+  steps and another see none, so a step that cannot be undone passed the check that is meant to hold it back. Reaching
+  a machine needs a pack from a publisher it trusts, or the commons' upload route
+- **Affected:** `crates/nxdb/src/` `named_json.rs` (new), `body_pack.rs`, `body_directory.rs`, `serve_packs.rs`,
+  `serve_embodied.rs`, `serve_votes.rs`, `serve_witness.rs`, `serve_consensus.rs`. Never in a release: the
+  pre-releases up to v0.1.0-alpha.5 have no packs and none of these server routes
+- **What changed:** `serde` reads a struct from a bare JSON list in field order as well as from named fields. The Go
+  and JavaScript readers of the same formats refuse a list, so one signed text could be read here and refused there.
+  Every record from another computer now goes through `named_json::read`, which refuses a list wherever a type asks
+  for named fields, at every depth. A pack's skills are read into typed shapes before the check for steps that cannot
+  be undone, and a skill that does not fit is skipped as `bad_export` instead of counting as a skill without steps.
+- **Why it is secure now:** one text has one meaning for every reader of the format (NIST SI-10, CISA Secure by
+  Design: parse once, strictly). A check that depends on the shape of the data cannot be stepped around by writing the
+  same data another way (NIST SI-7).
+- **Accepted risk:** an enum that serde buffers before it chooses a branch (`#[serde(tag = ...)]`) hides the structs
+  inside it, so the server's event route reads the inner record a second time through the strict reader instead of
+  refusing it in one pass. A pack stored by an older build is still served; its readers refuse it. nexus-engine's
+  `nexus-embodb` reads the same pack format with serde and has to be checked for the same hole (NXDB-101).
+- **Dependencies:** none added or changed.
+- **Verification:** on 2026-12-26 with Rust 1.97.0: `cargo test --locked -p nxdb --tests --examples` 831 passed, 0
+  failed, 3 ignored (the ignored three are measurements); `cargo clippy --locked -p nxdb --all-targets -- -D warnings`
+  clean; `gitleaks` no leak. `tests/fuzz_network_records.rs` signs a list form of every record and checks that each
+  reader refuses it (16 tests). Proof that the hole was real: a server built from the commit before this change
+  (loopback, `--packs --embodied`) stored all four list-form packs, including one with a "Send" step; the build with
+  the change refuses all four.
 
 ## 2026-12-22 — Seven faults in how records from other computers are read, found by fuzzing (NXDB-92)
 - **Type:** patch and hardening
@@ -207,6 +399,7 @@
   forged rows, the cap, no control name in a report) and
   `tests/mcp_body_stores.rs::gap_tools_count_and_report_and_keep_the_gates`;
   `cargo clippy --locked -p nxdb --all-targets -- -D warnings` clean. Not a formal compliance assessment.
+
 ## 2026-12-22 — Public site: one validated list of sister sites, a public allow-list for repository links, fewer deployments
 - **Type:** hardening and patch
 - **CVE / CWE / advisory:** none. CWE-200 (links to non-public repositories), CWE-601 and CWE-918 (hosts on a fixed allow-list; the live check follows no redirect), CWE-183 (allow-list instead of deny-list), CWE-20 (strict manifest validation), CWE-79 (values escaped on output), CWE-400 (deployment allowance, request caps).
@@ -216,6 +409,7 @@
 - **Why it is secure now:** repository links are denied by default (NIST AC-3); the manifest is the single checked input for cross-site links (NIST SI-10); unfinished work branches no longer get a public preview copy and cannot use up the deployment allowance that a security fix would need (NIST SC-5). No control was removed: the Content-Security-Policy and the other headers are unchanged.
 - **Accepted risk:** the three shared files are copies in four repositories and can drift; the command page gives the checksum comparison. Whether a deployment skipped by `ignoreCommand` counts toward Vercel's daily limit is not documented; the branch rule does not depend on it.
 - **Verification:** `node site/tools/build.mjs` (296 pages), `node site/tools/check.mjs` (no problems), `node site/tools/check-ecosystem.mjs --site database` (0 problems); labs opened in headless Chromium at 1366 and 390 pixels wide. The live header check is recorded here once the next deployment is up.
+
 ## 2026-12-22 — Accessibility counts are structure-only and bounded (NXDB-58.W7 / ENW-30)
 - **Type:** hardening (new optional field)
 - **CVE / CWE / advisory:** none. CWE-20 (counts checked against the tree they describe), CWE-359 / CWE-200 (no
@@ -828,6 +1022,7 @@
   EdDSA), data minimisation (CWE-359), resource limits (NIST SC-5).
 - **Verification:** `cargo test -p nxdb --offline --test body_voice` 8/8, `--test mcp_body_stores` 3/3, lib tests
   pass, clippy `-D warnings` clean; stores bench seeds 59-61 equal to nexus-embodb. No new dependency.
+
 ## 2026-12-19 — serve.rs streams the /meta partition hash to bound memory
 - **Type:** patch (hardening)
 - **CVE / CWE / advisory:** none; CWE-400 (uncontrolled resource consumption), CWE-190 (integer overflow); NIST SC-5
@@ -900,6 +1095,7 @@
 - **Verification:** `cargo test -p nxdb --offline --lib` 435 pass; `cargo test --test mcp_body_stores` 3/3;
   `cargo clippy -p nxdb --lib --tests --bin nxdb -D warnings` clean; stores bench seeds 59-61 every answer and
   refusal equal to nexus-embodb. No new dependency.
+
 ## 2026-12-19 — Size caps enforced on read, not on a prior stat (TOCTOU) in three file loaders
 - **Type:** patch (hardening)
 - **CVE / CWE / advisory:** CWE-367 (TOCTOU), CWE-400 (resource exhaustion); NIST SI-10

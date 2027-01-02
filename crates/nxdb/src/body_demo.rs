@@ -12,7 +12,7 @@
 //          edges and its skill can never drift apart across files. The steps JSON (up to 200 steps) is kept bytes
 //          (`body_saga::keep`: inline when small, else a content-addressed, SHA-256-checked file).
 // Inputs:  consent flag (from the person's UI, never a model), demo / app ids, steps and typed text (UNTRUSTED).
-// Outputs: [`DemoSession`], the replay argument map, compiled [`Skill`]s.
+// Outputs: [`DemoSession`], the replay argument map, compiled skills ([`Compiled`]).
 // Store layout (records kinds):
 //   - `demo_trace` key `<demo id>` -> [`DemoRec`] (app, kept steps JSON, compiled skill name, created time)
 // Security controls:
@@ -24,7 +24,7 @@
 //   - Input validation and caps (CWE-20, CWE-400, CWE-770): ids 1..64 of `[A-Za-z0-9._:-]`; states 32 hex; steps
 //     1..=200, connected, no self-loops; typed text <= 4,096 printable bytes; <= 5,000 demos.
 //   - Fail closed (CWE-703): damaged records and kept bytes are errors (`store`, `damaged_saga_file`).
-// Dependencies: serde, serde_json (pinned); crate::body, crate::body_atlas (`Action`), crate::body_skills (`Skill`),
+// Dependencies: serde, serde_json (pinned); crate::body, crate::body_atlas (`Action`), crate::body_skills (`Typing`),
 //          crate::body_vault (`Vault::leak_scan`), crate::body_saga (kept bytes), crate::body_records,
 //          crate::body_receipts (`printable`, `now_ms`).
 // =============================================================================
@@ -38,7 +38,7 @@ use crate::body_atlas::Action;
 use crate::body_receipts::{now_ms, printable};
 use crate::body_records::{get_as, to_value, RecSet, RecordsView};
 use crate::body_saga::{keep, kept_bytes, Kept};
-use crate::body_skills::Skill;
+use crate::body_skills::{Compiled, Typing, WayStep};
 use crate::body_vault::Vault;
 
 /// Demo records (listed in `body_saga::SAGA_FILE_KINDS`: the steps are kept bytes).
@@ -224,27 +224,29 @@ fn load(body: &Body, id: &str) -> Result<Option<(DemoRec, Vec<SanitizedStep>)>, 
     Ok(Some((rec, steps)))
 }
 
-/// Records a demo's steps as proven atlas transitions and compiles skill `skill_name` from its first to its last
-/// state (one success needed, as embodb). The states must already be in the body's atlas.
+/// Records a demo's steps as proven atlas transitions and makes skill `skill_name` of exactly these steps, also when the
+/// atlas knows a shorter way. The states must already be in the body's atlas. `typing` says what happens to
+/// text that was typed on those screens at another time and that the demo does not hold ([`Typing`]); the answer names what
+/// the skill leaves out.
 ///
 /// # Errors
 /// `bad_demo`, `unknown_demo`, `store`, atlas errors (`unknown_state`, `cross_app`, `bad_action`), skill errors
-/// (`bad_name`, `skill_exists`, `no_route`, ...), journal errors.
-pub fn compile_to_skill(body: &mut Body, demo_id: &str, skill_name: &str) -> Result<Skill, String> {
+/// (`bad_name`, `skill_exists`, `typing_left_out` with [`Typing::Ask`], `too_long`, `already_there`), journal errors. All
+/// but the last come before anything is recorded, so a compile that is tried again does not count the demo twice.
+pub fn compile_to_skill(body: &mut Body, demo_id: &str, skill_name: &str, typing: Typing) -> Result<Compiled, String> {
     check_id(demo_id, "bad_demo")?;
     let (mut rec, steps) = load(body, demo_id)?.ok_or("unknown_demo")?;
     if steps.is_empty() {
         return Err("bad_demo".into());
     }
-    for s in &steps {
-        body.record(&s.from_state, &s.action, &s.to_state, true)?;
-    }
-    let start = steps[0].from_state.clone();
-    let goal = steps[steps.len() - 1].to_state.clone();
-    let skill = body.skill_compile(skill_name, &start, &goal, 1)?;
+    let way: Vec<WayStep> = steps
+        .into_iter()
+        .map(|s| (s.from_state, s.action, s.to_state))
+        .collect();
+    let made = body.skill_compile_shown(skill_name, &way, typing)?;
     rec.compiled_skill = Some(skill_name.to_string());
     body.stores_write(vec![RecSet::put(KIND_DEMO, demo_id, to_value(&rec)?)])?;
-    Ok(skill)
+    Ok(made)
 }
 
 /// Reads back a recorded demonstration.
@@ -344,9 +346,26 @@ mod tests {
             record_demo(&mut b, "d2", "shop", true, &bad, None).unwrap_err(),
             "disconnected_steps"
         );
-        let sk = compile_to_skill(&mut b, "d1", "checkout").unwrap();
-        assert_eq!(sk.name, "checkout");
-        assert_eq!(compile_to_skill(&mut b, "nope", "x").unwrap_err(), "unknown_demo");
+        // Text that was typed on one of the screens before, and that the demo does not hold: asked for, and the refused
+        // compile counted nothing.
+        let note = Action {
+            kind: "type".into(),
+            target: "edit:Note".into(),
+        };
+        b.record(&ids[1], &note, &ids[1], true).unwrap();
+        let seq = b.status().unwrap().seq;
+        let refused = compile_to_skill(&mut b, "d1", "checkout", Typing::Ask);
+        assert_eq!(refused.unwrap_err(), "typing_left_out");
+        assert_eq!(b.status().unwrap().seq, seq);
+        let sk = compile_to_skill(&mut b, "d1", "checkout", Typing::Skip).unwrap();
+        assert_eq!((&sk.skill.name[..], sk.skill.steps.len()), ("checkout", 2));
+        assert_eq!(sk.left_out[0].action, note);
+        let seq = b.status().unwrap().seq;
+        let again = compile_to_skill(&mut b, "d1", "checkout", Typing::Skip);
+        assert_eq!(again.unwrap_err(), "skill_exists");
+        assert_eq!(b.status().unwrap().seq, seq);
+        let nope = compile_to_skill(&mut b, "nope", "x", Typing::Ask);
+        assert_eq!(nope.unwrap_err(), "unknown_demo");
         drop(b);
         for e in std::fs::read_dir(&t.0).unwrap().flatten() {
             if e.path().is_file() {

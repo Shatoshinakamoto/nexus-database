@@ -170,8 +170,9 @@ impl Store {
     /// UNXDB-1: the store's whole catalog as `"<topic>#<id>"` -> lowercase hex SHA-256 of the document text, for
     /// `nxdb branch snapshot`.
     ///
-    /// Errors: a partition that fails its check (fail closed: a snapshot with documents silently missing would read
-    /// as deletes when merged), or more than `max_docs` documents.
+    /// Errors: a partition that fails its check, or that is in an archive or on a warm drive that is not connected; the
+    /// message then names the command that brings it back (fail closed: a snapshot with documents silently missing would
+    /// read as deletes when merged). More than `max_docs` documents.
     ///
     /// Security: only partitions whose Merkle root is the committed one are read (NIST SI-7); bounded by `max_docs`
     /// (CWE-400).
@@ -181,7 +182,7 @@ impl Store {
         for (l, parts) in self.index.by_leaf.iter().enumerate() {
             for p in parts {
                 let Some((docs, _, _)) = self.read_docs(*p) else {
-                    return Err(format!("partition {} failed its check", self.index.partitions[*p].name));
+                    return Err(self.unread(*p));
                 };
                 for (id, text, _) in docs {
                     if out.len() >= max_docs {
@@ -201,7 +202,7 @@ impl Store {
     /// Texts of this store whose SHA-256 (lowercase hex) is in `want`, keyed by digest (branch apply: the content
     /// of a catalog entry is found by its digest, so a text can come from any store that holds it).
     ///
-    /// Errors: a partition that fails its check, or more than `max_docs` documents scanned.
+    /// Errors: a partition that cannot be read (as for [`Store::doc_digests`]), or more than `max_docs` documents scanned.
     ///
     /// Security: only verified partitions are read (NIST SI-7); every returned text was hashed here, so it matches
     /// its key by construction (CWE-345); bounded by `max_docs` (CWE-400).
@@ -218,7 +219,7 @@ impl Store {
         let mut seen = 0usize;
         for p in 0..self.index.partitions.len() {
             let Some((docs, _, _)) = self.read_docs(p) else {
-                return Err(format!("partition {} failed its check", self.index.partitions[p].name));
+                return Err(self.unread(p));
             };
             for (_, text, _) in docs {
                 seen += 1;

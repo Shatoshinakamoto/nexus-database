@@ -1,7 +1,13 @@
-# Line endings that must not change on a Windows checkout.
-# The manifest of the project memory holds a SHA-256 per file (NIST SI-7).
-docs/project-memory/** text eol=lf
-# Shell scripts run in WSL and Linux, where CRLF breaks them.
-*.sh text eol=lf
-# Tests read some source files as text (crates/nxdb/tests/help_text.rs), so they need the same bytes everywhere.
-*.rs text eol=lf
+# .gitattributes: how git writes the files of this repository to disk.
+# Page: docs/configuration/gitattributes.md
+
+# Text has line feeds on every system. Git for Windows otherwise writes carriage returns too, and tests that compile a
+# source file, a sheet or an expected answer into the program then compare other bytes than those in the repository.
+# SECURITY: the digest of a source file is the same on every computer (NIST SP 800-53 SI-7, SLSA).
+* text=auto eol=lf
+
+# Never changed: files whose bytes are checked or decoded.
+*.parquet binary
+*.nxdbp binary
+*.png binary
+*.ico binary

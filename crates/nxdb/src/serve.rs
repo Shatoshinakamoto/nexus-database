@@ -68,6 +68,8 @@ pub const DEFAULT_MAX_CONNS: usize = 64;
 /// Hard ceiling for `max_conns` (operator flag), so a typo cannot ask for unbounded threads (CWE-400).
 pub const MAX_CONNS_CEILING: usize = 4096;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Hard cap on requests served over one HTTP/1.1 keep-alive connection (`HWOPT-10`, `CWE-400`).
+const MAX_KEEPALIVE_REQS: usize = 128;
 /// ALPN protocol both sides offer: the API is HTTP/1.1 inside TLS 1.3.
 const ALPN_HTTP11: &[u8] = b"http/1.1";
 
@@ -336,7 +338,7 @@ fn log_busy(sh: &Shared, end: bool) {
     }
 }
 
-fn write_resp(out: &mut dyn Write, r: &Resp) {
+fn write_resp(out: &mut dyn Write, r: &Resp, keep_alive: bool) {
     let reason = match r.status {
         200 => "OK",
         400 => "Bad Request",
@@ -349,8 +351,9 @@ fn write_resp(out: &mut dyn Write, r: &Resp) {
         503 => "Service Unavailable",
         _ => "Internal Server Error",
     };
+    let conn = if keep_alive { "keep-alive" } else { "close" };
     let hdr = format!(
-        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {conn}\r\n\r\n",
         r.status,
         r.ctype,
         r.body.len()
@@ -401,6 +404,7 @@ struct Req {
     query: String,
     auth: Option<String>,
     body: Vec<u8>,
+    keep_alive: bool,
 }
 
 /// Method, path and query of a request line, or None when it is not one.
@@ -470,12 +474,15 @@ fn read_request<R: BufRead>(
     };
     let mut auth = None;
     let mut content_len: Option<usize> = None;
+    let mut keep_alive = false;
     for h in &head_lines[1..] {
         let Some((k, v)) = h.split_once(':') else {
             return Err(Resp::err(400, "malformed header"));
         };
         if k.eq_ignore_ascii_case("authorization") {
             auth = Some(v.trim().to_string());
+        } else if k.eq_ignore_ascii_case("connection") {
+            keep_alive = v.trim().eq_ignore_ascii_case("keep-alive");
         } else if k.eq_ignore_ascii_case("content-length") {
             // SECURITY: a repeated or unparsable length is refused (request smuggling, CWE-444).
             if content_len.is_some() {
@@ -513,6 +520,7 @@ fn read_request<R: BufRead>(
         query: query.to_string(),
         auth,
         body,
+        keep_alive,
     }))
 }
 
@@ -563,22 +571,27 @@ impl Write for Heard {
     }
 }
 
-/// Handles one connection: one request, one response, then close.
-fn serve_one<S: Peer>(rd: &mut BufReader<S>, sh: &Shared) {
+/// Handles one HTTP/1.1 request on a connection; returns `true` when the socket
+/// may be reused for the next bounded keep-alive request (`HWOPT-10`).
+fn serve_one<S: Peer>(rd: &mut BufReader<S>, sh: &Shared, allow_keep_alive: bool) -> bool {
     let mut seen = None;
     let read = read_request(rd, &sh.cfg, &mut seen);
     let peer = rd.get_ref();
-    let (mut resp, who) = match read {
-        Ok(Some(req)) => route(&req, sh),
+    let (mut resp, who, req_keep_alive) = match read {
+        Ok(Some(req)) => {
+            let ka = req.keep_alive;
+            let (r, w) = route(&req, sh);
+            (r, w, ka)
+        }
         // SECURITY: a TLS handshake that was begun and then broken off or left open is a refused request, not a port
         // check (CWE-778).
         Ok(None) if peer.handshaking() && peer.began_handshake() => {
-            (Resp::err(400, "unreadable header"), Some(("none".into(), None)))
+            (Resp::err(400, "unreadable header"), Some(("none".into(), None)), false)
         }
-        Ok(None) => return,
+        Ok(None) => return false,
         // SECURITY: a request refused while it was being read is logged too: broken and oversized requests are what an
         // attack looks like (CWE-778, NIST AU-2).
-        Err(resp) => (resp, Some(("none".into(), None))),
+        Err(resp) => (resp, Some(("none".into(), None)), false),
     };
     if let Some((role, tenant)) = who {
         let (method, path) = seen.unwrap_or_else(|| ("-".into(), "-".into()));
@@ -599,11 +612,14 @@ fn serve_one<S: Peer>(rd: &mut BufReader<S>, sh: &Shared) {
             resp = Resp::err(503, "audit_unavailable");
         }
     }
+    let keep = allow_keep_alive && req_keep_alive && resp.status < 400;
     // SECURITY: without a finished handshake nobody could read the answer, and the attempt to send it would wait for
     // the client and hold a connection place meanwhile (CWE-400).
     if !rd.get_ref().handshaking() {
-        write_resp(rd.get_mut(), &resp);
+        write_resp(rd.get_mut(), &resp, keep);
+        return keep;
     }
+    false
 }
 
 /// Who to audit a request as: (role, tenant index).
@@ -647,6 +663,7 @@ fn route(req: &Req, sh: &Shared) -> (Resp, Option<AuditWho>) {
         && (req.path == "/v1/packs"
             || req.path.starts_with("/v1/packs/")
             || req.path == "/v1/pack-warnings"
+            || req.path == "/v1/pack-votes-export"
             || req.path == "/v1/pack-consensus")
     {
         packs_route(req, sh, policy)
@@ -683,6 +700,7 @@ fn tenant_route(req: &Req, sh: &Shared, i: usize, role: Role, ts: u64) -> (Resp,
         Some(r) => r,
         None if req.path.starts_with("/v1/packs")
             || req.path == "/v1/pack-warnings"
+            || req.path == "/v1/pack-votes-export"
             || req.path == "/v1/pack-consensus"
             || embodied_path(&req.path)
             || req.path == "/v1/receipt-heads"
@@ -762,13 +780,13 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
     use crate::serve_votes as sv;
     let (cfg, role) = (&sh.cfg, policy.role);
     let status = |code: &str| match code {
-        "bad_pack" | "irreversible_step" | "pq_required" | "bad_id" | "bad_vote" | "bad_app" => 400,
+        "bad_pack" | "irreversible_step" | "pq_required" | "bad_id" | "bad_vote" | "bad_app" | "bad_report" => 400,
         // Content rules of a v2 pack at upload (serve_packs::publish): the caller's pack is at fault.
         "recipe_has_values_or_bad_step" | "needs_consent" | "consent_not_share" => 400,
         "consent_expired" | "bad_consent" => 400,
         "own_pack" => 403,
         "not_found" => 404,
-        "stale_vote" | "limit_reached" => 409,
+        "stale_vote" | "stale_report" | "no_such_pair" | "limit_reached" => 409,
         "too_large" => 413,
         "commons_full" | "index_full" => 503,
         _ => 500,
@@ -805,6 +823,21 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
                 Err(code) => Resp::err(status(code), code),
             }
         }
+        // NXDB-105: the signed votes themselves, so a replica can mirror them and check each one with the voter's
+        // key. Read only, and it hands out nothing a vote did not already carry.
+        ("GET", "/v1/pack-votes-export") => {
+            let after = parse_query_param(&req.query, "after");
+            let limit = parse_query_param(&req.query, "limit")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(sv::MAX_EXPORT);
+            match sv::export(&cfg.root, after, limit) {
+                Ok((votes, next)) => Resp::json(
+                    200,
+                    &serde_json::json!({ "votes": votes, "next": next, "max": sv::MAX_EXPORT }),
+                ),
+                Err(code) => Resp::err(status(code), code),
+            }
+        }
         // NXDB-58.W3: skills / recipes at least k publishers have.
         ("GET", "/v1/pack-consensus") => {
             use crate::serve_consensus::Kind;
@@ -824,6 +857,31 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
             let mut ix = sh.consensus.lock().unwrap_or_else(|e| e.into_inner());
             match ix.consensus(&cfg.root, kind, app, name, k) {
                 Ok(e) => Resp::json(200, &serde_json::json!({ "consensus": e, "min_publishers": k })),
+                Err(code) => Resp::err(status(code), code),
+            }
+        }
+        // NXDB-104: a replay report that names one app and one intent of the pack, signed by the node's key. The
+        // pack's own score (/votes) is not touched: a key that wants to rate the whole pack sends that instead.
+        (m, p) if p.ends_with("/replays") => {
+            let id = &p["/v1/packs/".len().min(p.len())..p.len() - "/replays".len()];
+            if !sp::valid_id(id) {
+                return Resp::err(400, "bad_id");
+            }
+            let now = now_ms();
+            let r = match m {
+                "GET" => crate::serve_intents::pack_rows(&cfg.root, id, min_publishers(cfg), now as i64),
+                "POST" => {
+                    // The same budget as a vote: both are replay reports from one node (CWE-770).
+                    if !hourly_budget(sh, "vote", policy, now) {
+                        return Resp::err(429, "vote budget exceeded");
+                    }
+                    crate::serve_intents::record(&cfg.root, id, &req.body, min_publishers(cfg), now as i64)
+                        .map(|a| serde_json::to_value(a).unwrap_or_default())
+                }
+                _ => return Resp::err(404, "not found"),
+            };
+            match r {
+                Ok(v) => Resp::json(200, &v),
                 Err(code) => Resp::err(status(code), code),
             }
         }
@@ -860,7 +918,7 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
     }
 }
 
-/// Takes one signed write (`what`: vote, advert) from the token's hourly budget; false when it is used up.
+/// Takes one signed write (`what`: vote, advert, gap) from the token's hourly budget; false when it is used up.
 ///
 /// SECURITY: per token and kind (CWE-770), keyed by the token's digest (CWE-316).
 fn hourly_budget(sh: &Shared, what: &str, policy: &TokenPolicy, now: u64) -> bool {
@@ -879,7 +937,7 @@ fn hourly_budget(sh: &Shared, what: &str, policy: &TokenPolicy, now: u64) -> boo
     true
 }
 
-/// How many distinct voters / publishers a warning or consensus needs.
+/// How many distinct voters, publishers or reporters a warning, consensus or gap row needs (`--warn-k`).
 fn min_publishers(cfg: &ServeConfig) -> usize {
     use crate::serve_votes as sv;
     match cfg.warn_k {
@@ -890,10 +948,15 @@ fn min_publishers(cfg: &ServeConfig) -> usize {
 
 /// True for the routes of `--embodied`.
 fn embodied_path(p: &str) -> bool {
-    p == "/v1/bodies" || p == "/v1/reputation" || p.starts_with("/v1/reputation/") || p == "/v1/embodied/gaps"
+    p == "/v1/bodies"
+        || p == "/v1/reputation"
+        || p.starts_with("/v1/reputation/")
+        || p == "/v1/embodied/gaps"
+        // NXDB-104: the board reads the gap rows of this server, so it belongs to the same switch.
+        || p == "/v1/embodied/gaps/board"
 }
 
-/// NXDB-58.W2 / W13: the body directory and the reputation book (serve_embodied.rs).
+/// NXDB-58.W2 / W13, NXDB-68: the body directory, the reputation book and the gap board (serve_embodied.rs).
 fn embodied_route(req: &Req, sh: &Shared, e: &crate::serve_embodied::Embodied, policy: &TokenPolicy) -> Resp {
     let cfg = &sh.cfg;
     let now = now_ms();
@@ -925,8 +988,29 @@ fn embodied_route(req: &Req, sh: &Shared, e: &crate::serve_embodied::Embodied, p
         ("POST", "/v1/reputation") if policy.role != Role::Admin => return Resp::err(403, "forbidden"),
         ("POST", "/v1/reputation") => e.event(&cfg.root, cfg.receipt_log_key.as_deref(), &req.body, now as i64),
         ("GET", p) if p.starts_with("/v1/reputation/") => e.reputation(&p["/v1/reputation/".len()..]),
-        ("GET", "/v1/embodied/gaps") => e.list_gaps(crate::serve_embodied::MIN_GAP_REPORTERS),
-        ("POST", "/v1/embodied/gaps") => e.report_gap(&req.body, now as i64),
+        ("GET", "/v1/embodied/gaps") => {
+            let p = |k: &str| parse_query_param(&req.query, k).filter(|v| !v.is_empty());
+            e.gaps(p("kind"), p("app"), min_publishers(cfg), now as i64)
+        }
+        // NXDB-104: which asked skills a published pack has answered. Reading only; the reports come in on
+        // `POST /v1/packs/{id}/replays` below.
+        ("GET", "/v1/embodied/gaps/board") => {
+            let p = |k: &str| parse_query_param(&req.query, k).filter(|v| !v.is_empty());
+            e.gap_board(
+                &cfg.root,
+                p("app"),
+                p("intent"),
+                p("status"),
+                min_publishers(cfg),
+                now as i64,
+            )
+        }
+        ("POST", "/v1/embodied/gaps") => {
+            if !hourly_budget(sh, "gap", policy, now) {
+                return Resp::err(429, "gap report budget exceeded");
+            }
+            e.report_gap(&cfg.root, rk, &req.body, min_publishers(cfg), now as i64)
+        }
         _ => return Resp::err(404, "not found"),
     };
     Resp::json(status, &v)
@@ -1241,6 +1325,8 @@ pub fn tls_server_config(cert_pem: &Path, key_pem: &Path) -> Result<Arc<rustls::
         .with_single_cert(certs, key)
         .map_err(|e| format!("tls certificate or key rejected: {e}"))?;
     cfg.alpn_protocols = vec![ALPN_HTTP11.to_vec()];
+    // HWOPT-10: stateless TLS 1.3 session tickets eliminate full handshakes on reconnect.
+    cfg.ticketer = rustls::crypto::ring::Ticketer::new().map_err(|e| format!("tls ticketer: {e}"))?;
     Ok(Arc::new(cfg))
 }
 
@@ -1263,6 +1349,7 @@ pub fn tls_client_config(ca_pem: &Path) -> Result<Arc<rustls::ClientConfig>, Str
         .with_root_certificates(roots)
         .with_no_client_auth();
     cfg.alpn_protocols = vec![ALPN_HTTP11.to_vec()];
+    cfg.resumption = rustls::client::Resumption::in_memory_sessions(32);
     Ok(Arc::new(cfg))
 }
 
@@ -1308,6 +1395,14 @@ pub fn check_token(addr: &SocketAddr, name: &str, token: &str) -> Result<Option<
 /// Security: a wrong or damaged folder is noticed by the person who starts the server, not by its clients (CWE-636,
 /// NIST SI-7). The text names no file contents.
 pub fn check_root(root: &Path, other: bool) -> Result<Option<String>, String> {
+    // SECURITY: a mistyped path, or a drive that is not connected, must not become a new and empty pack commons or
+    // reputation book, because `--packs` and `--embodied` make the folders they need (CWE-636).
+    if !root.is_dir() {
+        return Err(format!(
+            "there is no folder {}: check the path, or make the folder first",
+            root.display()
+        ));
+    }
     if crate::store::state_stamp(root).is_some() {
         // The open does not read the word table of the router file, and without it every question gets 503: check the
         // whole file. Partition files are not read here: the answers name one that cannot be read.
@@ -1364,7 +1459,11 @@ fn handle_tcp(stream: TcpStream, sh: &Shared) {
                 return;
             };
             let mut rd = BufReader::new(rustls::StreamOwned::new(conn, Heard { stream, any: false }));
-            serve_one(&mut rd, sh);
+            for i in 0..MAX_KEEPALIVE_REQS {
+                if !serve_one(&mut rd, sh, i + 1 < MAX_KEEPALIVE_REQS) {
+                    break;
+                }
+            }
             // Close cleanly (close_notify) so the client can tell a complete response from a cut one. Without a finished
             // handshake there was no response, and closing would wait for the client once more.
             let mut s = rd.into_inner();
@@ -1375,7 +1474,26 @@ fn handle_tcp(stream: TcpStream, sh: &Shared) {
         }
         None => {
             let mut rd = BufReader::new(stream);
-            serve_one(&mut rd, sh);
+            for i in 0..MAX_KEEPALIVE_REQS {
+                if !serve_one(&mut rd, sh, i + 1 < MAX_KEEPALIVE_REQS) {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Writes the use counts of the open stores that have waited for a minute ([`Store::write_uses_when_due`]), so that a
+/// server which is stopped or killed loses the uses of at most the last minute, also when no more questions come.
+fn write_uses(sh: &Shared) {
+    if !sh.cfg.count_uses {
+        return;
+    }
+    for slot in &sh.stores {
+        // A store that is being opened is left for the next turn. The slot is free again before anything is written.
+        let st = slot.try_lock().ok().and_then(|c| c.store.clone());
+        if let Some(st) = st {
+            st.write_uses_when_due();
         }
     }
 }
@@ -1429,6 +1547,7 @@ pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>
             while !ended.load(Ordering::Acquire) {
                 std::thread::park_timeout(Duration::from_secs(1));
                 log_busy(&sh, false);
+                write_uses(&sh);
             }
         })
     };
@@ -1445,7 +1564,7 @@ pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>
                     sh.active.fetch_sub(1, Ordering::AcqRel);
                     if sh.cfg.tls.is_none() {
                         let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
-                        write_resp(&mut stream, &Resp::err(503, "server busy"));
+                        write_resp(&mut stream, &Resp::err(503, "server busy"), false);
                     }
                     // SECURITY: a full server is a sign of an attack or of a limit set too low (CWE-778).
                     sh.busy.lock().unwrap_or_else(|e| e.into_inner()).note();
@@ -1690,6 +1809,108 @@ impl NxdbClient {
         Ok(j)
     }
 
+    /// `POST /v1/packs/{id}/replays` (NXDB-104): a replay report that names one app and one intent of the pack,
+    /// signed with this node's key. The pack's own score is not touched; `vote` does that.
+    ///
+    /// # Errors
+    /// An invalid pack id, a transport error, or a status other than 200 (`bad_report`, `no_such_pair`, `own_pack`,
+    /// `stale_report`, `limit_reached`, `not_found`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn replay_intent(
+        &self,
+        key: &ring::signature::Ed25519KeyPair,
+        id: &str,
+        app: &str,
+        app_version: &str,
+        intent: &str,
+        ok: u32,
+        fail: u32,
+    ) -> Result<serde_json::Value, String> {
+        if !crate::serve_packs::valid_id(id) {
+            return Err("invalid pack id".into());
+        }
+        let r = crate::serve_intents::sign(key, id, app, app_version, intent, ok, fail, now_ms() as i64);
+        let body = serde_json::to_vec(&r).map_err(|e| e.to_string())?;
+        let (st, resp) = self.request("POST", &format!("/v1/packs/{id}/replays"), Some(&body))?;
+        let j: serde_json::Value = serde_json::from_slice(&resp).map_err(|_| "malformed response".to_string())?;
+        if st != 200 {
+            return Err(format!("replay status {st}: {}", j["error"].as_str().unwrap_or("?")));
+        }
+        Ok(j)
+    }
+
+    /// `GET /v1/embodied/gaps/board[?app=&intent=&status=]` (NXDB-104): the asked "cannot do yet" rows with the packs
+    /// that answered them.
+    ///
+    /// # Errors
+    /// A filter that is not allowed, a transport error, or a status other than 200.
+    pub fn gap_board(
+        &self,
+        app: Option<&str>,
+        intent: Option<&str>,
+        status: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        // SECURITY: the filters are checked here as well as on the server, so a typo is an error of this call and
+        // nothing unchecked reaches the query string (CWE-20).
+        if app.is_some_and(|a| !crate::serve_votes::valid_app(a))
+            || intent.is_some_and(|i| !crate::body_skills::SKILL_INTENTS.contains(&i))
+            || status.is_some_and(|s| s != "open" && s != "closed")
+        {
+            return Err("bad_filter".into());
+        }
+        let target = format!(
+            "/v1/embodied/gaps/board?app={}&intent={}&status={}",
+            app.unwrap_or(""),
+            intent.unwrap_or(""),
+            status.unwrap_or("")
+        );
+        self.json("gap board", &target, None)
+    }
+
+    /// `GET /v1/pack-votes-export[?after=&limit=]`: the primary's signed votes, for a replica to mirror (NXDB-105).
+    ///
+    /// * `after` — the cursor from the previous page, or `None` for the first page.
+    /// * `limit` — votes wanted in this answer; the server clamps it to [`crate::serve_votes::MAX_EXPORT`].
+    ///
+    /// Returns the votes as the primary sent them and the cursor to ask from next.
+    ///
+    /// # Errors
+    /// The server's error code, or a transport error.
+    ///
+    /// Security: the caller re-verifies every vote with the voter's own key before storing it; this method does not
+    /// trust the primary, it only fetches (CWE-345).
+    pub fn export_votes(
+        &self,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<(Vec<crate::serve_votes::Vote>, Option<String>), String> {
+        // SECURITY: the cursor goes into a query string, so only the characters a cursor can hold are sent
+        // (hex key, pack id and a version string; CWE-74, CWE-20).
+        if after
+            .is_some_and(|a| a.len() > 256 || !a.bytes().all(|b| b.is_ascii_alphanumeric() || b"|.:_-+".contains(&b)))
+        {
+            return Err("bad_cursor".into());
+        }
+        let mut path = format!(
+            "/v1/pack-votes-export?limit={}",
+            limit.min(crate::serve_votes::MAX_EXPORT)
+        );
+        if let Some(a) = after {
+            path.push_str("&after=");
+            path.push_str(a);
+        }
+        let resp = self.json("export votes", &path, None)?;
+        // SECURITY: named fields only, and a page longer than the server's own cap is refused rather than stored
+        // (CWE-400, CWE-436).
+        let votes: Vec<crate::serve_votes::Vote> =
+            serde_json::from_value(resp["votes"].clone()).map_err(|_| "bad answer".to_string())?;
+        if votes.len() > crate::serve_votes::MAX_EXPORT {
+            return Err("primary sent too many votes".into());
+        }
+        let next = resp["next"].as_str().map(str::to_string);
+        Ok((votes, next))
+    }
+
     /// `GET /v1/pack-warnings[?app=]`: app-update early warnings (at least k distinct voters).
     pub fn pack_warnings(&self, app: Option<&str>) -> Result<serde_json::Value, String> {
         let target = match app {
@@ -1731,6 +1952,37 @@ impl NxdbClient {
             None => String::new(),
         };
         self.json("consensus", &format!("/v1/pack-consensus?kind={kind}{app}"), None)
+    }
+
+    /// `POST /v1/embodied/gaps`: one gap report of this machine, signed with its key (NXDB-68). `report` is a body of
+    /// `body_gaps::reports`.
+    pub fn report_gap(
+        &self,
+        key: &ring::signature::Ed25519KeyPair,
+        report: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let s = crate::serve_gaps::sign(key, report, now_ms() as i64)?;
+        self.json(
+            "gap report",
+            "/v1/embodied/gaps",
+            Some(serde_json::to_vec(&s).map_err(|e| e.to_string())?),
+        )
+    }
+
+    /// `GET /v1/embodied/gaps[?kind=&app=]`: what agents cannot do yet and how accessible apps are, from k machines on
+    /// (NXDB-68).
+    pub fn gaps(&self, kind: Option<&str>, app: Option<&str>) -> Result<serde_json::Value, String> {
+        if kind.is_some_and(|k| k != "cannot_do" && k != "a11y")
+            || app.is_some_and(|a| !crate::serve_votes::valid_app(a))
+        {
+            return Err("bad_filter".into());
+        }
+        let target = format!(
+            "/v1/embodied/gaps?kind={}&app={}",
+            kind.unwrap_or(""),
+            app.unwrap_or("")
+        );
+        self.json("gaps", &target, None)
     }
 
     /// `POST /v1/bodies`: this machine's signed advert or withdrawal (NXDB-58.W2).
@@ -2219,7 +2471,8 @@ mod tests {
         let d = tmp("root");
         let no = |r: Result<Option<String>, String>| r.unwrap_err();
         assert!(no(check_root(&d, false)).contains("is not a store"));
-        assert!(no(check_root(&d.join("missing"), false)).contains("is not a store"));
+        assert!(no(check_root(&d.join("missing"), false)).contains("there is no folder"));
+        assert!(no(check_root(&d.join("missing"), true)).contains("there is no folder"));
         // Other uses without a store: a warning.
         assert!(check_root(&d, true).unwrap().unwrap().contains("503"));
         sample_partition(&d);
@@ -2268,7 +2521,11 @@ mod tests {
             fs::copy(d.join("sample.nxdbp"), d.join(f)).unwrap();
             let n = f.strip_suffix(".nxdbp").unwrap();
             for name in [n.to_string(), n.to_uppercase()] {
-                assert_eq!((status(&format!("{name}/meta")), status(&format!("{name}/range"))), (404, 404), "{name}");
+                assert_eq!(
+                    (status(&format!("{name}/meta")), status(&format!("{name}/range"))),
+                    (404, 404),
+                    "{name}"
+                );
             }
         }
         assert_eq!((status("sample/meta"), status("sample/range")), (200, 200));

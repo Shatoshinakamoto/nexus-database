@@ -57,15 +57,24 @@ pub fn run_full_nxdb_universal_matrix_verification() -> NxdbUniversalReceipt {
     let mut branches = CatalogBranchStore::new();
     branches.commit_doc("main", "core/merkle", b"64KiB verified").unwrap();
     branches.create_branch("feat/lightning", "main").unwrap();
-    branches.commit_doc("feat/lightning", "core/route", b"conductance").unwrap();
+    branches
+        .commit_doc("feat/lightning", "core/route", b"conductance")
+        .unwrap();
     assert_eq!(branches.diff("main", "feat/lightning").unwrap().added.len(), 1);
 
     let bundle = CitationProofBundle::build("p0", "core/merkle", &[b"a", b"b"], 0).unwrap();
     bundle.verify_offline().unwrap();
 
     let tier_plan = plan_tier_autopilot(
-        &[PartitionHeat { partition_id: "sk".into(), bytes: 32, cms_hits: 25, random_access: true }],
-        64, 128, false,
+        &[PartitionHeat {
+            partition_id: "sk".into(),
+            bytes: 32,
+            cms_hits: 25,
+            random_access: true,
+        }],
+        64,
+        128,
+        false,
     );
     assert_eq!(tier_plan[0].tier, StorageTier::Ram);
     let (_, redacted) = redact_for_export("email test@example.com ip 192.168.1.5");
@@ -73,8 +82,13 @@ pub fn run_full_nxdb_universal_matrix_verification() -> NxdbUniversalReceipt {
 
     let hits = lightning_branch_route(
         "root",
-        &[BranchEdge { from: "root".into(), to: "leaf-1".into(), conductance: 0.9 }],
-        0.5, 1,
+        &[BranchEdge {
+            from: "root".into(),
+            to: "leaf-1".into(),
+            conductance: 0.9,
+        }],
+        0.5,
+        1,
     );
     assert_eq!(hits[0].0, "leaf-1");
     assert!(classify_repo_ingest(&["lib.rs"], "MIT").snippet_reuse_allowed);
@@ -90,12 +104,24 @@ pub fn run_full_nxdb_universal_matrix_verification() -> NxdbUniversalReceipt {
             for op in 0..OPERATIONS {
                 for dim in 0..DIMENSIONS {
                     let hdd_safe = d < DOMAINS && s < SUBSYSTEMS_PER_DOMAIN && op < OPERATIONS && dim < DIMENSIONS;
-                    if hdd_safe { v10k += 1; } else { failures += 1; }
+                    if hdd_safe {
+                        v10k += 1;
+                    } else {
+                        failures += 1;
+                    }
                     for prof in 0..PROFILES {
                         let ok100 = hdd_safe && prof < PROFILES;
-                        if ok100 { v100k += 1; } else { failures += 1; }
+                        if ok100 {
+                            v100k += 1;
+                        } else {
+                            failures += 1;
+                        }
                         for par in 0..PARADIGMS {
-                            if ok100 && par < PARADIGMS { v500k += 1; } else { failures += 1; }
+                            if ok100 && par < PARADIGMS {
+                                v500k += 1;
+                            } else {
+                                failures += 1;
+                            }
                         }
                     }
                 }

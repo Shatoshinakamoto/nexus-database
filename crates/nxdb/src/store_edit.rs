@@ -197,7 +197,10 @@ fn lock_within(dir: &Path, wait: Duration) -> Result<EditLock, String> {
         .truncate(false)
         .write(true)
         .open(dir.join(LOCK_FILE))
-        .map_err(|_| "cannot open the store's edit lock (is the folder writable?)".to_string())?;
+        .map_err(|_| match dir.join("router.nxdbp").is_file() {
+            true => "cannot open the store's edit lock (is the folder writable?)".to_string(),
+            false => super::NO_STORE.to_string(),
+        })?;
     let t0 = Instant::now();
     loop {
         match f.try_lock() {
@@ -647,7 +650,9 @@ fn open_log(dir: &Path) -> Result<Option<File>, String> {
             return if dir.join("router.nxdbp").is_file() {
                 Ok(None)
             } else {
-                Err(format!("no nxdb store: the folder holds no router.nxdbp and no {LOG_FILE}"))
+                Err(format!(
+                    "no nxdb store: the folder holds no router.nxdbp and no {LOG_FILE}"
+                ))
             };
         }
         Err(_) => return Err("cannot read the edit log".into()),
@@ -729,7 +734,11 @@ pub fn read_log(dir: &Path, last: usize) -> Result<LogReport, String> {
     let f = open_log(dir)?;
     let mut prev = LOG_GENESIS.to_string();
     let mut tail = std::collections::VecDeque::new();
-    for (i, line) in f.into_iter().flat_map(|f| std::io::BufReader::new(f).lines()).enumerate() {
+    for (i, line) in f
+        .into_iter()
+        .flat_map(|f| std::io::BufReader::new(f).lines())
+        .enumerate()
+    {
         let line = line.map_err(|_| "the edit log is not valid UTF-8".to_string())?;
         let ok_entry = (line.len() <= MAX_LOG_LINE)
             .then(|| serde_json::from_str::<LogEntry>(&line).ok())
@@ -789,7 +798,8 @@ pub struct HistoryAt {
     /// Entries skipped because their edit did not commit (as in [`LogReport`]).
     pub uncommitted: u64,
     /// As in [`LogReport`]: edits the store has had, edits before the first entry, and edits and compactions without an
-    /// entry. With missing ones the counts above are too low.
+    /// entry. With missing ones the counts above are wrong: too low for a lost teach, `learned_live` too high for a lost
+    /// forget.
     pub store_generation: Option<u64>,
     pub edits_before_log: u64,
     pub missing_edits: Option<u64>,
@@ -832,7 +842,11 @@ pub fn history_at(dir: &Path, at_unix_ms: u64) -> Result<HistoryAt, String> {
     let f = open_log(dir)?;
     let mut entries: Vec<LogEntry> = Vec::new();
     let mut prev = LOG_GENESIS.to_string();
-    for (i, line) in f.into_iter().flat_map(|f| std::io::BufReader::new(f).lines()).enumerate() {
+    for (i, line) in f
+        .into_iter()
+        .flat_map(|f| std::io::BufReader::new(f).lines())
+        .enumerate()
+    {
         let line = line.map_err(|_| "the edit log is not valid UTF-8".to_string())?;
         let ok_entry = (line.len() <= MAX_LOG_LINE)
             .then(|| serde_json::from_str::<LogEntry>(&line).ok())
@@ -2676,7 +2690,8 @@ impl Store {
             };
             if slots[k].jsonl.is_none() {
                 let p = slots[k].p.expect("only existing partitions start unread");
-                let rp = read_raw_sketch(&self.files[p], self.sketch_bits)?;
+                let rp = read_raw_sketch(&self.files[p], self.sketch_bits)
+                    .map_err(|e| super::tiers::unreadable_hint(&self.dir, &slots[k].name).unwrap_or(e))?;
 
                 // SECURITY: append only to the partition state the store committed (NIST SI-7, CWE-345).
                 if rp.root != self.metas[p].root {
@@ -2862,10 +2877,10 @@ impl Store {
         let key = text_key(text);
         let parts = &self.index.by_leaf[l];
         let failed = |p: usize| {
-            format!(
-                "partition {} of this topic failed its check; cannot look for a duplicate",
-                self.index.partitions[p].name
-            )
+            let name = &self.index.partitions[p].name;
+            self.tier_hint(p).unwrap_or_else(|| {
+                format!("partition {name} of this topic failed its check; cannot look for a duplicate")
+            })
         };
         let small = parts.len() <= OWN_SKETCH_TOPIC_PARTS;
         let cands: Vec<usize> = if small {
@@ -2994,14 +3009,15 @@ impl Store {
         self.forget_from(id, None)
     }
 
-    /// [`Store::forget`], only when the document was taught with `source` (when one is given).
+    /// [`Store::forget`], only when the document came from `source` (when one is given): taught with that very source, or
+    /// as one of the parts `source#part-N` that a long document or page is stored in.
     ///
     /// Security: for a program part that forgets its own documents by a number it noted earlier. The number may be free
     /// or belong to another document since then (forgotten by hand, then compacted), and that one must stay (CWE-367,
     /// CWE-639).
     ///
     /// Errors: as for [`Store::forget`]; "no document with id ..." when it has another source.
-    pub(crate) fn forget_from(&mut self, id: u64, source: Option<&str>) -> Result<EditReport, String> {
+    pub fn forget_from(&mut self, id: u64, source: Option<&str>) -> Result<EditReport, String> {
         let t0 = Instant::now();
         let _lock = self.begin_edit()?;
         // NXDB-38b: an edit-only handle reads the topic counts now (the forget checks the words against them).
@@ -3022,7 +3038,7 @@ impl Store {
         for line in raw.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
             let d: DocLine = serde_json::from_slice(line).map_err(|_| "a partition line is not valid".to_string())?;
             if d.id == id && text.is_none() {
-                if source.is_some() && d.source.as_deref() != source {
+                if source.is_some_and(|s| !d.source.as_deref().is_some_and(|own| crate::notebook::is_doc(own, s))) {
                     return Err(format!("no document with id {id} from this source"));
                 }
                 text = Some(d.text);
@@ -3156,8 +3172,8 @@ impl EditStore {
         self.st.forget(id)
     }
 
-    /// [`Store::forget_from`].
-    pub(crate) fn forget_from(&mut self, id: u64, source: Option<&str>) -> Result<EditReport, String> {
+    /// [`Store::forget_from`]: for a program that forgets its own documents by a number it noted earlier.
+    pub fn forget_from(&mut self, id: u64, source: Option<&str>) -> Result<EditReport, String> {
         self.st.forget_from(id, source)
     }
 
@@ -3368,7 +3384,7 @@ pub fn index_ids(dir: &Path) -> Result<IdsReport, String> {
     let _lock = lock(dir)?;
     // NXDB-56: index-ids reads every partition from parts/.
     super::tiers::refuse_if_tiered(dir)?;
-    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    let rr = super::open_router(dir)?;
     if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
         return Err("not an nxdb store".into());
     }
@@ -3522,7 +3538,7 @@ pub fn edit_bench(
 
 /// True when the store has edits not yet folded into its router (the sliced sketch cannot be rebuilt then).
 pub(crate) fn edits_in_force(dir: &Path) -> Result<bool, String> {
-    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    let rr = super::open_router(dir)?;
     let folded = rr
         .manifest()
         .attrs
@@ -3602,7 +3618,8 @@ mod tests {
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                     // The handle is opened again after each compaction, as another program would.
                     let mut st = Store::open(&dir, 64).unwrap();
-                    st.teach("A/X/x1", &format!("windmill number {n} grinds barley"), None).unwrap();
+                    st.teach("A/X/x1", &format!("windmill number {n} grinds barley"), None)
+                        .unwrap();
                     let id = st.teach("B/Z/z1", &format!("ferry number {n}"), None).unwrap().id;
                     st.forget(id).unwrap();
                     if n % 4 == 3 {
@@ -3646,7 +3663,11 @@ mod tests {
         let id = b.teach("A/X/x1", "ferry crosses the fjord", None).unwrap().id;
         assert!(!a.is_current() && a.refresh().unwrap());
         assert_eq!(found(&a, "ferry crosses the fjord"), [id]);
-        assert_eq!(found(&a, "red apple fruit"), [100], "the other texts of the changed file");
+        assert_eq!(
+            found(&a, "red apple fruit"),
+            [100],
+            "the other texts of the changed file"
+        );
         assert!(a.cache_stats().is_some(), "the cache stays on");
         a.teach("B/Z/z2", "camel caravan", None).unwrap();
         compact(&dir, false).unwrap();
@@ -3761,13 +3782,19 @@ mod tests {
         drop(st);
         assert_eq!(state(9), (1, 3, Some(0)));
         compact(&snap, false).unwrap();
-        Store::open(&snap, 64).unwrap().teach("A/X/x1", "a second pear", None).unwrap();
+        Store::open(&snap, 64)
+            .unwrap()
+            .teach("A/X/x1", "a second pear", None)
+            .unwrap();
         assert_eq!(state(9), (3, 3, Some(0)));
         // The log of the edits made here is deleted: they are missing, also when edits go on.
         std::fs::remove_file(snap.join(LOG_FILE)).unwrap();
         assert_eq!(state(9), (0, 5, Some(2)));
         assert_eq!(history_at(&snap, u64::MAX).unwrap().missing_edits, Some(2));
-        Store::open(&snap, 64).unwrap().teach("A/X/x1", "a third pear", None).unwrap();
+        Store::open(&snap, 64)
+            .unwrap()
+            .teach("A/X/x1", "a third pear", None)
+            .unwrap();
         assert_eq!(state(9), (1, 5, Some(3)), "two edits and the compaction");
         let _ = std::fs::remove_dir_all(&snap);
     }
@@ -3812,7 +3839,12 @@ mod tests {
 
     /// The files of a store but for its log, to put an earlier state back under the log as a crash would leave it.
     fn state_files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-        let list = |d: &Path| std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>();
+        let list = |d: &Path| {
+            std::fs::read_dir(d)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .collect::<Vec<_>>()
+        };
         [list(dir), list(&dir.join("parts"))]
             .concat()
             .into_iter()
@@ -3837,7 +3869,10 @@ mod tests {
     fn entries_of_a_crash_do_not_count_and_do_not_hide_a_cut_end() {
         let dir = store("log-crash-end");
         let log = dir.join(LOG_FILE);
-        Store::open(&dir, 64).unwrap().teach("A/X/x1", "first plum", None).unwrap();
+        Store::open(&dir, 64)
+            .unwrap()
+            .teach("A/X/x1", "first plum", None)
+            .unwrap();
         let before = state_files(&dir);
         let mut st = Store::open(&dir, 64).unwrap();
         for i in 0..5 {

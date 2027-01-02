@@ -73,8 +73,8 @@ nxdb verify recipes.nxdbp
 }
 ```
 
-`ok` means that every block fits its hash. The two other lines say what that does not tell: who made the file. For that
-you need [a signature](integrity-and-signatures.html).
+`ok` means that every block fits its hash and that the room outside the segments is empty. The two other lines say what
+that does not tell: who made the file. For that you need [a signature](integrity-and-signatures.html).
 
 We changed one character of the text inside the file and asked again. Both `nxdb verify` and `nxdb cat` refused:
 
@@ -82,7 +82,14 @@ We changed one character of the text inside the file and asked again. Both `nxdb
 nxdb: integrity check failed: segment chunk 0 does not match its hash
 ```
 
-`cat` says the same and adds `the output up to here is not the whole segment`.
+`cat` says the same and adds `the output up to here is not the whole segment`. Then we took a good copy and wrote five
+letters behind its end:
+
+```text title="answer to verify"
+nxdb: integrity check failed: byte 273728 of the file belongs to no segment and is not empty: something was added to the file
+```
+
+What `nxdb` reads from such a file is still right, so `nxdb cat` gives the text as before.
 
 ## What is in the file
 
@@ -183,6 +190,8 @@ faster drive. They were made before the program opened a file again for words th
 :::secure How it is kept safe
 - The reader sets limits for the list, the names and the sizes before it takes memory (CWE-400).
 - A block is compared with its hash before it is handed out (NIST SI-7).
+- `nxdb verify`, `nxdb sign` and every other check of a whole file also look for data between and behind the segments,
+  which no hash covers (CWE-354).
 - A new file is written under another name, synced to the drive and only then given its real name. `nxdb pack` and
   `nxdb cat --out` refuse a name that is already taken.
 - Only checked files enter the cache, and nobody can change them there. When another program changes the store, a running
@@ -192,7 +201,8 @@ faster drive. They were made before the program opened a file again for words th
 :::honest What it does not do
 - A hash shows that content changed. It does not show who made the file, and a person who changes a file can also compute
   new hashes. `nxdb verify` says so in its answer.
-- The check covers the list and every block. The empty space between segments is never read and not checked.
+- Commands that read one segment do not look at the empty room around it. Zeros added at the end of a file are not
+  reported.
 - `nxdb cat` checks block by block. If a later block is damaged, it ends with an error, but the good ones before it are
   already on the screen or in the next program. With `--out` this cannot happen: the new file appears only when every
   block that was asked for passed its check.

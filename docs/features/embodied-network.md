@@ -85,6 +85,7 @@ machine starts at 0 and a self-report never raises it.
 | Raising a score with one logged receipt | one receipt counts for one task over all machines (`receipt_reused`) | CWE-294 |
 | Made-up log proofs | RFC 9162 inclusion against a tree head this server witnessed itself; the digest is the stored one | CWE-345, NIST AU-10 |
 | Reporting for others | `POST /v1/reputation` needs the admin token; tenant tokens get 403 on all these routes | NIST AC-3, AC-6 |
+| One signed record that counts at one server and is refused at another (a bare JSON list in place of named fields) | every record on this page, votes, tree heads, revocation lists, gap reports and packs are read from named fields only, at every depth (`named_json.rs`, NXDB-100), as the Go gateway reads them | CWE-436, CWE-20 |
 | Flooding | 120 adverts per token and hour, 4,096 machines, 200 per answer, 512 outcomes per machine, 200,000 in all, bounded index | CWE-400, CWE-770 |
 
 ## 4. How to use it
@@ -115,6 +116,8 @@ nxdb body witness attach ~/agent-body 12 verdict.json
 | `GET /v1/pack-consensus?kind=skills\|recipes&app=&name=` (needs `--packs`) | any | `{consensus: [{kind, app, name, app_fp?, publishers, agreeing, agreed, steps, k, score?, pack?}], min_publishers}` |
 | `GET /v1/reputation/{node key}` | any | `{node_key, reputation: {tasks, done, logged, disputed, witnessed, witness_rejected, good, score}}` |
 | `POST /v1/reputation` | admin | one event, below; answers the new counts |
+| `GET /v1/embodied/gaps?kind=&app=` | any | what agents could not do yet, per app ([body gaps](body-gaps.md)) |
+| `POST /v1/embodied/gaps` | any | one signed gap report (`nxdb body gap reports ... --key-dir DIR` prints them) |
 
 Events: `{"op":"outcome", node, task, receipt?, at_ms}` (no receipt = failed), `{"op":"logged", node, task, index, size,
 proof}`, `{"op":"dispute", node, task, reason}` (`not_done`, `wrong_result`, `damage`, `other`; within 7 days) and
@@ -143,9 +146,6 @@ No new dependency. `ring` 0.17.14 (Ed25519), `sha2`, `serde`, `serde_json` as pi
   --revocations-key`) is noticed by the file's length and time. Two such lists of one length inside one clock tick
   would leave the older one in force until the next list or a restart. Lists posted to the server itself always
   count at once.
-* The server also takes an advert or an event written as a bare JSON list in field order instead of named fields
-  (the JSON library reads both). The signature still covers the exact text and every field rule applies; readers in
-  other languages may refuse such a text. Plan row NXDB-100.
 
 ## 7. Troubleshooting
 
@@ -164,7 +164,7 @@ No new dependency. `ring` 0.17.14 (Ed25519), `sha2`, `serde`, `serde_json` as pi
 ## 8. Test evidence
 
 * `cargo test -p nxdb --lib` (`body_directory`, `body_witness`, `body_reputation`, `serve_consensus`, `serve_witness`) and
-  `--test embodied_network` (6 tests over real sockets and the CLI).
+  `--test embodied_network` (9 tests over real sockets and the CLI).
 * `--test fuzz_network_records` (NXDB-92, [commands/ci.md](../commands/ci.md)): 700 adverts and 1,500 reputation
   events, honest, changed before signing and damaged on the wire, are answered exactly as a model written from the
   rules on this page says (status and code), with revocation lists changing in between; every directory answer is
@@ -172,5 +172,7 @@ No new dependency. `ring` 0.17.14 (Ed25519), `sha2`, `serde`, `serde_json` as pi
   consensus answer equals one that is computed from scratch by a second, slower program, and equals the answer of a
   server that is started again. The fixed tests `a_new_revocation_list_counts_at_once_even_when_the_file_looks_the_same`
   and `a_tie_between_two_lists_does_not_depend_on_the_order_of_arrival` fail without the fixes of 2026-12-22.
+  `a_record_written_as_a_bare_list_is_refused_by_every_reader` (NXDB-100, 2026-12-26) signs a list form of every record
+  and of every struct inside one, shows that the JSON library takes it, and expects a refusal.
 * P2P-AI Go: `TestNXDBWitnessAndAdvert`, `TestNXDBConsensusParity` on the same vector.
 * Speed, accuracy and size: [research/nxdb58-network-records.md](../research/nxdb58-network-records.md).

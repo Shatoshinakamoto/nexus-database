@@ -8,12 +8,317 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - **Windows:** when a virus scanner, the search indexer or a reader holds a file for some milliseconds, finishing a partition
   or an edit journal waits up to 2 seconds for it. Before, only the store's edits did, so `PartitionWriter::finish` and a new
   journal could fail with "access denied". All of them now use `partition::rename_atomic`.
-- `.gitattributes`, `docs/project-memory/` and `scripts/sync_project_memory.py`, which the entry of 2026-12-23 below names, had
-  not reached this repository. They are here now. The memory is the public, redacted copy that nexus-engine publishes.
-- **Windows checkouts:** `tests/help_text.rs` failed when Git had written the sources with CRLF. Rust sources now keep LF.
-- Clippy of Rust 1.99.1 reported 19 uses of `chunks_exact` with a fixed size. They are `as_chunks` now, which the pinned 1.97.0
-  also has.
+- `scripts/sync_project_memory.py` and its test, which the entry of 2026-12-23 below names, had not reached this repository.
 - Plan row NXDB-20 said that nexus-engine has a module `nxdb_bridge.rs`. It does not, so the row is "partial" again.
+
+## 2026-12-26 — `nxdb share`: model files with each identical tensor kept once (NXDB-62)
+
+### Added
+- `nxdb share add, list, export, remove` for GGUF and safetensors files ([commands/nxdb-share.md](commands/nxdb-share.md)).
+  Three quantisations of one small model take 19.3 % less disk; a fine-tune shares nothing
+  ([research/nxdb62-shared-tensors.md](research/nxdb62-shared-tensors.md)).
+
+### Fixed
+- The shared-blob library, which no program called yet: two writers could drop each other's references, a removal
+  deleted blobs before it saved the index, registering an id twice left its old blobs for ever, and an existing blob
+  was shared without being checked.
+
+## 2026-12-26 — Public site: a guide for tables, and skills that send stay here
+
+### Added
+- Guide "Tables with formulas and units" (`site/content/learn/tables.page`): sheets, table files, views over CSV and Parquet files, where a
+  value comes from, and tables in a store. Every command was run with a program built from main
+  ([features/tables.md](features/tables.md)).
+
+### Changed
+- The pages on skills and on sharing say that a pack leaves out skills that send, pay or delete, and that text typed on the last
+  screen is named. The library, command and MCP pages are built from the current source.
+- After #61: a copy of a server copies the signed votes, `GET /v1/pack-votes-export` is listed, and the roadmap shows
+  NXDB-24 as built without a gain and NXDB-78 as not used yet in this repository.
+## 2026-12-26 — NXDB-24 measured: a learned index needs 100,000 evenly spread keys, which nothing here has
+
+### Added
+- `crates/nxdb/tests/nxdb24_learned_index.rs` (ignored, a measurement) and
+  `docs/research/nxdb24-learned-index.md`: `tiers::LearnedCdfIndex` against `binary_search` at equal recall, 1,000
+  to 1,000,000 keys, uniform and clustered. It pays only from about 100,000 keys and only when the keys are spread
+  evenly (+22 % at 100k, +20 % at 1M); it is 43 to 60 % slower at 1,000 keys and loses at every size on clustered
+  keys, where one straight line fits badly (window 121,343 of 970,632).
+
+### Changed
+- `docs/roadmap/NXDB-ARCHITECTURE-PLAN.md` row NXDB-24 from "library, nothing calls it yet" to "library, measured,
+  no gain here", with the two conditions that would have to hold and the lookups that do not meet them (router
+  postings are bounded by the leaf count, keyed-block first keys are prefixed names, partition files are found by
+  name). The row also said the index computes a piecewise-linear fit; it fits one line, and the row now says so.
+
+## 2026-12-26 — Replay votes keep their signature, so a replica can mirror them (NXDB-105)
+
+### Added
+- `GET /v1/pack-votes-export?after=&limit=`: the stored votes as their voters signed them (pack, app version,
+  counts, time, voter key, signature), ordered by `pack|voter|version`, at most 500 a page with a cursor.
+  `NxdbClient::export_votes` is the client side.
+- `nxdb replica pull-packs` now mirrors votes as well as packs, and prints `votes_kept` and `votes_skipped`. Every
+  vote goes through `serve_votes::record` on the replica, the same path a node's vote takes, so the signature, the
+  counts, the time window, the publisher-cannot-vote rule and every cap are checked there and not taken from the
+  primary. At most 64 pages a pull, and the cursor must move forward.
+
+### Changed
+- `serve_votes::Stored` keeps the counts and the signature of the vote it came from. Entries written before today
+  have neither (both fields default), still score where they are, and are never handed to a replica: a server
+  cannot prove they were ever signed, so `export` leaves them out.
+
+### Fixed
+- The plan's note on rows NXDB-58.40..47, "votes are not replicated (stored unsigned)", was the last open gap in the
+  pack commons. A replica could copy every pack but no vote, so it could not show a pack's score or an app-update
+  warning without asking the primary.
+
+## 2026-12-26 — NXDB-88 design: body read replicas by journal shipping
+
+### Added
+- `docs/research/nxdb88-body-read-replicas.md`: the design for read replicas of a body inside one owner's fleet.
+  One writer, several readers; a replica bootstraps from a signed checkpoint, catches up by journal records since
+  its own head, refuses a batch whole if it does not chain onto that head, carries how far behind it is in every
+  answer, and refuses every write with the writer's address. It names the four things that must land first,
+  starting with SHP-N1 (a signed fleet list, which does not exist), and the three things the design refuses: no
+  multi-writer, no automatic failover, no partial batches. Nothing is built; the row stays open.
+
+## 2026-12-26 — NXDB-81: prefix files in the KV cache's own format, 7.2 times smaller for DeepSeek-style models
+
+### Added
+- `docs/research/nxdb81-latent-prefix-bytes.md`: bytes and times per prefix for every KV page format, measured through
+  nexus-engine's own caches, writer and reader. A latent prefix takes 639 bytes a token a layer in `int8c`; as `f32`
+  it took 4,608, because the row was written twice. Sessions with `int8c` or `k8v5` pages got no prefix file at all
+  before. The code is in nexus-engine pull request 603.
+
+### Changed
+- `docs/roadmap/NXDB-ARCHITECTURE-PLAN.md` row NXDB-81 from "study" to built, with the check on a real DeepSeek-style
+  model still open.
+
+## 2026-12-26 — Plan row NXDB-78 is true again: something writes the distillation id
+
+### Changed
+- `docs/roadmap/NXDB-ARCHITECTURE-PLAN.md` row NXDB-78. The row was ticked DONE on 2026-12-24 because
+  `EvidenceRec.distillation_id` exists in `crates/nxdb/src/lineage.rs`, but a caller search over this repository and
+  over nexus-engine found that nothing ever wrote one: the engine's merge probe filled in `None` and only unit tests
+  set a value. `nexus-runtime merge-probe --distillation-id ID` in nexus-engine now writes the `nexus-distil`
+  record's content id into every evidence record it attaches, so the row describes something a program does. The row
+  says plainly that it was ticked early.
+
+## 2026-12-26 — Skills hold what was shown, and skills that send stay here
+
+### Changed
+- `body pack export` leaves out own skills with a step that sends, pays or deletes and names them (`skills_left_out`). Imports skip
+  such skills already, and a commons server refuses a pack with one ([features/body-pack.md](features/body-pack.md)).
+
+### Fixed
+- A skill made from a demonstration holds exactly the steps that were shown. Before, a shorter way that the screen atlas knew
+  could take their place, also one without the typed text ([features/body-demo.md](features/body-demo.md)).
+- Text that was typed on the last screen of a skill is named in `left_out`. The list names typed text first, and `left_out_more`
+  counts what it has no room for ([features/body-skills.md](features/body-skills.md)).
+- Merging lessons keeps the error samples of a lesson whose fix is not verified at the moment.
+- The test that compares the help text with the program passes on Windows, where git can write other line ends. `.gitattributes`
+  now gives every checkout the same ones ([configuration/gitattributes.md](configuration/gitattributes.md)).
+
+## 2026-12-26 — Tables with formulas, units and exact numbers (OMS-D1 to D6)
+
+### Added
+- `nxdb import SHEET.nxs TABLE.nxdbp --nxs` keeps a plain-text sheet with its calculated columns in one checked file, and
+  `nxdb export TABLE.nxdbp SHEET.nxs --nxs` gives the same sheet back byte for byte.
+- `nxdb table show | check | eval` reads a sheet, a table or a view. All problems of a sheet come at once, with their place.
+- `nxdb view new | check`: formulas over rows that stay in a CSV or Parquet file. The first open packs the rows into a copy,
+  later opens read the copy. Columns that only one side has are reported.
+- `nxdb explain FILE CELL --table` shows which cells a calculated value was made from.
+- `nxdb store import` takes `.nxs` and `.nxdbp` files and writes one sentence per row, so that a number that reaches a model
+  keeps its unit and its uncertainty.
+- Guide with measurements: [features/tables.md](features/tables.md). Format: [files/nxdb-table-format.md](files/nxdb-table-format.md).
+  Idea source credited in [CREDITS.md](../CREDITS.md). No new dependency.
+
+## 2026-12-26 — The secret scan judges the change, not the branches of others
+
+### Changed
+- CI: the secret scan fails for a finding in the history of the tested commit or in its files. A finding on another branch is a
+  warning in the log. Before, a made-up test token on one unfinished branch failed all pull requests
+  ([commands/ci.md](commands/ci.md)).
+
+## 2026-12-26 — A release holds the licence texts
+
+### Fixed
+- `release.yml` adds `LICENSE-MIT` and `LICENSE-APACHE` to the files of a release. Until now the programs were published without
+  them. The next release has them; published releases are unchanged ([commands/ci.md](commands/ci.md)). The licences of the
+  packages inside the program are named in its SBOM file (`nxdb-*.cdx.json`), without their full texts.
+
+## 2026-12-26 — Public site: pages and labs follow the database code of 26 December
+
+### Added
+- A guide for engram tables (`site/content/learn/engram-tables.page`): what they are for, the commands, and what is checked when.
+
+### Changed
+- 35 guides, tutorials, examples and library pages and 12 labs of the public site were compared with the entries of 26 December
+  below and corrected. Examples: typed text in skills, runs that were cut, older copies in the warm folder, the vault without its key,
+  damaged records, snapshots of stores with tiers, waiting for a busy server, and the answers to replay reports. A second reader
+  tried the changed commands with a program built from main.
+- The roadmap page shows plan rows that are a library without a caller as "Built, not used yet". It reads the code to check this,
+  and does not count unit tests as callers ([features/site-home-and-roadmap.md](features/site-home-and-roadmap.md)).
+- The pages on sharing between agents, on skills and on the MCP server name the answers of the last repairs of the day: skills that a
+  pack leaves out (`skills_left_out`), typed text whose way back took several steps, and the option of a missing folder.
+
+## 2026-12-26 — Data of any size is kept, damage is always named, and a body keeps to its own names, keys and approvals
+
+### Fixed
+- **Stores of the library that keep one block of data** (model states, three-value tensors, ONNX and audio parts, documentation
+  versions, consolidated lists, tool cards, vision indexes, `.nxm` export) take data of any size up to their limit. Before,
+  anything over 1 MiB was refused unless its size was an exact power of two, or the file ended at about 3 MB. What their reader
+  would refuse is refused by the writer too, before anything is changed.
+- **A damaged edit journal** (`edits.journal`) is always refused. Before, a changed mark or length in one record was read
+  as the end of the file, so that record and every later edit were left out without a word. An append that a crash
+  interrupted is still recognised and cut ([files/nxdb-store-edits.md](files/nxdb-store-edits.md)).
+- **Fractions are read back exactly.** Before, about 6 of 100 long fractions came back one last bit off. A body that held one was
+  called damaged after a fold, and some recipes of model mixes could not be built again. `nxdb body verify` counts the
+  values that an older nxdb stored so (`values_rounded`); such a body is sound.
+- **`nxdb store teach`** with a text that is one word of exactly 65,536 bytes no longer makes the store unreadable. A store that
+  was, can be read again.
+- **`nxdb snapshot query | pull`** wait when the server is busy and ask again, at most 75 seconds for one request, instead of
+  failing the whole question ([features/snapshot-sharing.md](features/snapshot-sharing.md)). `nxdb snapshot create` refuses a store with
+  partitions on the warm or archive tier, because the snapshot would look complete and is not.
+- **`nxdb body vault`** and `mcp --vault-key-dir` refuse a key that opens none of the body's fields (`wrong_key`). Before, the key
+  folder of another body was taken without a word, and the body then held values under two keys. `vault_check` names a
+  field that the key does not open. `list` and `forget` open no value, so they also work when the key is lost or its file is damaged.
+- **`nxdb body pack export --labels`** also leaves out names from other machines in a body that an older nxdb wrote, and
+  says how many (`names_left_out`). `nxdb body verify` no longer calls such a body damaged. A step into a screen of an app that is
+  not exported is left out, because no import takes a pack with one end of a step, and an app named twice counts once.
+- **`nxdb body pack export`** also leaves out a skill that touches a screen of an app that was not named with `--app`, and says which ones
+  (`skills_left_out`, and a line on stderr). Before, the pack named a screen of that app, and no import could use the skill
+  ([features/body-pack.md](features/body-pack.md)).
+- **`nxdb body fork`:** an approval that was given and not used yet stays with the source; the copy asks again
+  (`approvals_withdrawn`).
+- **`nxdb serve --packs`** checks the screen map of a pack like its skills: a step that cannot be undone refuses the pack.
+- **`nxdb lineage kinship`** says `compatible` only for a pair that a merge takes. It names what needs `--soft-metadata`
+  (`soft_metadata_keys`) and why a merge would refuse the pair (`refused_because`).
+- **`nxdb store research-lookup`** also finds pages on the warm tier.
+- **A part of a store in an archive**, or on a warm drive that is not connected, is no longer called damaged by `nxdb branch snapshot |
+  apply`, `store teach`, `store research-remember` and `nxdb lessons` (`store_part_away`). They name the command that brings it back.
+- **`nxdb catdb-bridge export`** refuses a file over the 64 MiB that its reader takes, instead of writing one that nobody can
+  open, and its digest covers the excerpts (format `catdb-dbrt-bridge-v2`; `v1` is still read).
+- **`nxdb serve`** refuses a folder that does not exist. Before, it started without a store or made the folder.
+- **Usage errors that a command finds late** show the help of that command instead of all 230 lines, also for a line that ends in the
+  middle of a command (`nxdb store tiers`, `nxdb body skill`). `explain` and `compose-batch` name themselves when their question is missing.
+- **`nxdb engram put`** refuses a table whose records overlap or whose keys do not rise, and **`engram get`** answers with an error
+  instead of "not found" when a record beside the place of the key is damaged.
+- **`nxdb store tiers`** in a store that was moved: older copies of its partitions on the warm drive stay known until `claim`. Files in
+  the warm folder that the store does not use are listed (`unlisted_warm`), and `apply --remove-unlisted` deletes them. Before, a text
+  that was forgotten could stay in such a copy without a word. A warm copy is deleted only after the file in `parts/` passed a full
+  check; if that one is damaged, the copy stays (`kept_copies`, exit 1)
+  ([features/tiers.md](features/tiers.md#troubleshooting)).
+- **`nxdb store tiers` after an older backup of the store was put back**: a file in the warm folder counts as an outdated copy only when it is
+  the very copy that the store noted. Before, a newer file of the same name was deleted by the next `apply` or `store forget`, although it could
+  be the only copy of newer data. Archives that the store does not know are listed by `verify` (`unlisted_archives`), named by `store forget`
+  when they hold the forgotten partition, and never replaced.
+- **`nxdb code index --index FILE`** and `mcp --code-index FILE` never write over a file that is no code index (`not_a_code_index`).
+  Before, a mistyped name destroyed the file.
+- **`nxdb verify`** and every other check of a whole partition file find data that was added behind or between its segments.
+- **The wear ledger** gives back what a command did not write. Before, a refused `store forget` or `compact` kept its planned
+  bytes, so a few typing mistakes could use up a day. The messages show small sizes as bytes, KB or MB, not as "0.00 GB".
+- **`nxdb compose --render`** warns when files of the store could not be read.
+- **`nxdb store import`** of a document that was cut at 1,024 parts is answered from the import record the next time. Before,
+  it was converted again each time.
+- **`nxdb topic-guard define`** refuses a topic that is on and has no word (`guard_needs_words`), and all four commands warn
+  about one that is in the file already.
+- **`nxdb serve --count-uses`** writes the counts of the last minute without waiting for the next question, so a stopped server
+  no longer loses them.
+- **`nxdb replica pull-packs`** ends with exit 1 when packs were refused or could not be fetched.
+- **A folder without a store, database or body** is named in words by every command that opens one (`no nxdb store there: ...`, also
+  `snapshot create`), a project folder that does not exist too, and `nxdb mcp` says for each of its folders which option it is about.
+  `lessons query`, `db commit` and `body journal --root` do the
+  same, `db show | verify --generation N` name the current generation, and `tiers verify-seals` refuses a folder that has no such
+  seals. Before, the message was "entity not found", or for `store tiers` the advice to run `init`.
+- **Two programs with one body do not go on with the same skill run side by side.** Before, two MCP servers that had both opened a run
+  could each hand out its next step. The position in the journal now decides, also between two that stand at the same step; the other
+  program answers `run_moved`. The one step that a run waits at is handed out again to a program that takes the run over with
+  `skill_resume`, so do that only when the other program has stopped. A step that sends, pays or deletes is never handed out again: a
+  person is asked ([features/body-skills.md](features/body-skills.md#2-how-it-works)).
+- **A skill never leaves out typed text without a word.** Text that was typed without changing the screen, such as a filled field, was
+  not on the compiled route, so the skill pressed "Save" on an empty form. `body skill compile` and `skill_compile` now stop with
+  `typing_left_out` and ask for `--typing include` or `--typing skip`. Text that opens another screen for a moment, such as a list of
+  suggestions, cannot be part of a skill: it is named in `left_out`, with a warning. When the way back has more than one step (pick,
+  then confirm), the skill is compiled without a question, and the text is named in the same way
+  ([features/body-skills.md](features/body-skills.md#2-how-it-works)).
+- **A lesson whose fix failed**: when the store's own text about it cannot be changed, `nxdb lessons record-failure` says so
+  (`summary_not_updated`) and warns. Before, the store went on recommending the fix without a word. `lessons lookup` and `list` always show
+  the text for the present state of the lesson.
+- **Replay reports** (`POST /v1/packs/{id}/replays`): a malformed report is answered with 400, an old one and an unknown pair with 409.
+  Before, all three were 500. The tally in the answer uses `--warn-k` as the board does.
+- `nxdb notebook passage` says in words what `source_unreadable` means.
+
+### Added
+- **`nxdb body skill runs`** lists the skill runs that were cut, and **`nxdb body skill step-done`** lets the person say that the step a run
+  waits at was done. It is needed for a step that sends, pays or deletes and does not change the screen: `skill_resume` asks a person about it,
+  and there was no way to answer. In Rust: `Body::skill_step_done`. There is no tool for agents.
+- Rust programs that keep links and document numbers beside a store can call the store's own two checks: `store::link_secret` names the
+  part of a link that lets its holder in, and `EditStore::forget_from` / `Store::forget_from` forget a document only when it came from the
+  named source (the parts of a long document count as that source). Both are held by `tests/shared_checks.rs`.
+- A page for engram tables, which had commands and no page ([features/engram-table.md](features/engram-table.md), plan row
+  NXDB-103). `nxdb snapshot serve` sends the seconds to wait (`Retry-After`) with 429 and 503 `busy`.
+
+### Changed
+- The pages say who writes the `escalation` field of a decision record (`nexus-runtime decide --escalate-below`), when a cut run answers
+  `unknown_run` and when `skill_changed`, and that number words in an answer are also read behind "each".
+- The pages say what the hash chain of the edit log cannot show: a log that someone with write access to the folder wrote anew
+  ([features/store-edits.md](features/store-edits.md)). The pages on the notebook, wear budget, tiers, tool routing, document
+  import and store history follow the program again.
+- Plan rows NXDB-28 (the key of a saved state), NXDB-46 (audit receipts), NXDB-48 (self-training) and NXDB-78 (distillation ids in the evidence of a model) say
+  what is a library function without a command.
+
+### Upgrade notes
+- An older nxdb opens every store and replica that this version writes, and every body with one exception: a body with names whose old
+  history was removed with `body trim`. Once this version has folded it, the released older versions cannot open it any more, and
+  builds of 24 to 26 December call it damaged in `verify`. Keep a copy if you may go back. A bridge file needs a reader for `v2`. The
+  import record of a document that was cut is not read by an older nxdb: it converts the document again.
+- A script that compiles skills can now get `typing_left_out` (exit 1). Decide once whether the texts belong into the skill and add
+  `--typing include` or `--typing skip`. Look at skills that you compiled before: one that fills in a form may lack the text.
+- Rust programs: `body_demo::compile_to_skill` takes a `Typing` and answers a `Compiled` (`skill`, `left_out`).
+- If you moved a store with tiers and forgot a text since, run `nxdb store tiers STORE claim` once, then `apply --dry-run
+  --remove-unlisted` to see what is left over, the same with `--wear-ledger FILE` instead of `--dry-run` to delete it, and `verify`. Do
+  not delete these files if you put back an older backup of the store: then they may be the only copy of newer data.
+- A script that keeps a stricter replica (`NEXUS_REQUIRE_PQ=1`) with `pull-packs` gets exit 1 as long as the primary lists packs that
+  the replica refuses.
+- `nxdb serve` no longer makes its folder: make it first (`mkdir`) for a new pack commons.
+- A store whose journal was damaged in a way that was silent before does not open now. Restore it from a copy; the edits
+  after the damaged record were already missing.
+## 2026-12-26 — The gap board says which pack closed a gap (NXDB-104)
+
+### Added
+- `nxdb serve --embodied --packs` answers `GET /v1/embodied/gaps/board?app=&intent=&status=open|closed`: the asked
+  "cannot do yet" rows (NXDB-68) with the published packs that answer them, counts only, at most five answers per row.
+- `POST /v1/packs/{id}/replays`: a replay report that names one app, app version and intent of that pack, signed with
+  the node's Ed25519 key (`nxdb-intent-replay-v1`). A gap counts as closed once k distinct keys say the pair worked on
+  that app version and the keys that say it failed do not outnumber them. `GET` on the same route lists the pairs of
+  that pack that have reports. The pack's own score (`/votes`) is untouched: a pack's overall vote says nothing about
+  one of its skills.
+- `body_pack::skill_pairs(segment, apps)`: the `(app, intent)` pairs a publisher signed. The pack summary keeps them
+  as `pairs`, so the board does not open every pack, and a report can only name a pair the pack really carries.
+- Client calls `NxdbClient::gap_board` and `NxdbClient::replay_intent`; module `serve_intents.rs`.
+  Page: [features/body-gaps.md](features/body-gaps.md) section 2. Plan row NXDB-104.
+
+### Changed
+- `PackSummary` has a `pairs` field. Summaries written before today have none and are read as "no pairs known"; the
+  next publish of the same pack writes the summary again, so nothing has to be migrated.
+
+## 2026-12-26 — A decision file that was already escalated is refused by `escalate fit`
+
+### Changed
+- `nxdb escalate fit` refuses a decision file in which a record carries a top-level `escalation` field, names the
+  file and the lines (at most 8), and writes nothing. Such a record comes from `nexus-runtime decide --escalate-below`, where
+  the second model may have answered already, so its probabilities say nothing about the first model's confidence:
+  fitting a temperature on it measures the policy against its own output and stores a temperature that looks better
+  than it is. Asked for by the benchmark thread for NXDB-74. `escalate eval` and `escalate decide` are unchanged.
+  New: `decision::escalated_lines` and `decision::MAX_ESCALATED_REPORTED`.
+  Pages: [features/escalation.md](features/escalation.md), [commands/nxdb.md](commands/nxdb.md).
+
+### Fixed
+- `site/content/learn/notebook-and-roles.page`: the word-forms row quoted "`readable_first` rose from `55 -> 57` of
+  88", which the research page no longer says since the measurement was redone; it now quotes "the 88 questions
+  written by people it came first 58 times instead of 55" and reads 58 with, 55 without
+  ([docs/research/nxdb97-notebook-inflections.md](research/nxdb97-notebook-inflections.md)). Reported by the sites
+  thread, whose checker compares every quoted result with the page it names.
 
 ## 2026-12-26 — Public site: every page and lab compared with the program after the fixes of the day
 
@@ -72,7 +377,8 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   name holds a space or another unusual character.
 - **`nxdb mcp`** writes one audit line instead of two for a refused store write, and no longer ends when nobody reads its
   error output. After a failed write it gives the lock of the body back and reads the body again.
-- **`nxdb lessons record-fix`** and the MCP tool refuse a fix that is too long (`text_too_long`) instead of keeping its beginning.
+- **`nxdb lessons record-fix`** refuses a fix that is too long (`text_too_long`) instead of keeping its beginning, and so does the
+  MCP tool `lesson_record_fix` (`bad_arguments`).
 - **`nxdb replica sync`** with a damaged `catalog.json` in the replica checks and copies everything again. Before, it could
   not go on. It names partitions of the replica that the primary does not list. **`replica pull-packs`** and publishing a
   pack again repair a pack whose summary cannot be read; such a pack was in no list.
@@ -205,6 +511,71 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 ### Fixed
 - Old addresses without `.html`, such as `/architecture` or `/wiki`, and folders under `/site/` ended at "not found".
   They lead to the new pages again. A test follows every old address in `site/vercel.json` to a page.
+
+## 2026-12-26 — Records are read from named fields only, and nine rows of the plan are built or corrected
+
+### Fixed
+- **Every signed record (CWE-436):** a record written as a bare JSON list instead of named fields is refused, at every
+  depth, as the Go and JavaScript readers already refuse it. This covers packs and all their segments, votes, tree
+  heads, revocation lists, adverts, reputation events and gap reports. Before, the Rust reader accepted the list form,
+  so the same signed bytes could count here and not elsewhere. The hole was real: a shared skill, its body, a step or
+  an action written as a list was not seen by the check for steps that cannot be undone, so the pack commons stored
+  and served a pack with a "Send" step. Checked against a build from before the fix, which stored all four such packs
+  ([features/embodied-network.md](features/embodied-network.md)). A pack whose skills are malformed in any other way
+  is now skipped at import as `bad_export` instead of being read as a skill without steps.
+- **`nxdb body fork` (NXDB-87):** the options of the command are checked against the shared table, so a mistyped
+  option is a usage error instead of being ignored.
+- **Word forms in the notebook (NXDB-97):** a form of a word is never counted as rarer than the word itself, and a
+  label line still scores nothing.
+
+### Added
+- **`nxdb lineage evidence` (NXDB-73):** stores measured scores beside a model's lineage and shows them, reading the
+  lines that nexus-engine's `nexus-bench evidence` writes. Only results from the same benchmark and settings are
+  compared ([features/lineage.md](features/lineage.md)).
+- **`skill_resume` (NXDB-70):** an interrupted skill run goes on at the right step after a restart, and an action
+  that cannot be undone is never repeated ([features/body-skills.md](features/body-skills.md)).
+- **Signed gap reports and the gap board (NXDB-68):** every report is signed by the machine that made it, and the
+  database server and the P2P-AI gateway answer alike on one shared test file ([features/body-gaps.md](features/body-gaps.md)).
+- **`nxdb body fork` (NXDB-87):** copies a body up to a chosen moment, works on a body whose history was trimmed,
+  takes the kept files along, and leaves nothing behind when it fails ([features/embodied-body.md](features/embodied-body.md)).
+- **One key is one voice (NXDB-102):** pack scores count voters, not messages, and the answer carries `reporters` and
+  `more_versions` ([features/embodied-network.md](features/embodied-network.md)).
+- **Word forms (NXDB-97):** search and notebook answers follow every form of a word both ways. With two of four
+  question words in another form the right passage comes first for 697 of 900 test questions (389 before); plain
+  questions stay within 6 of 900 ([research/nxdb97-notebook-inflections.md](research/nxdb97-notebook-inflections.md)).
+- **The needs list (NXDB-93) and peer labels (NXDB-99):** a body names the features its reader must know, and a label
+  that came from another machine's pack is never published as this body's own.
+- Fourteen pages that the index did not link, and new pages for the measurements and bench scripts of NXDB-77,
+  NXDB-82 and NXDB-97.
+
+### Changed
+- **Votes:** the version order of the entry above this one is kept (a pre-release is older than its release), and the
+  score still counts voters, not messages. The two changes met in one file, and only one order is left in the code.
+- **Roadmap honesty (asked for through the coordinator by the project-sites thread, checked 2026-12-26):** sixteen
+  rows marked done are relabelled **library, nothing calls it yet** after searching for callers in this crate and in
+  nexus-engine (NXDB-4, 11, 12..17, 22, 23, 24, 28, 30, 33, 62, 63, 9d, 9e, 9h). Nothing was deleted, and the plan now
+  says what each status word means. Three rows were corrected: NXDB-9b..d is open again, because nexus-engine does not
+  mount `/v1/nexus/nxdb/guards`; NXDB-8's proof is arithmetic over made-up confidences, not a model evaluation; and
+  NXDB-21 stores four theorem lines, not the Mathlib corpus.
+- **README.md:** it still said "20 unit tests" and listed five commands. It now names the 48 command groups, the real
+  test commands and 831 tests, and says which rows are libraries.
+
+## 2026-12-25 — Work of 23 to 25 December that had no entry
+
+Other parts of these days are in the entry "Records are read from named fields only" of 26 December.
+
+### Added
+- **`nxdb lineage merge --recipe-only` and `lineage materialize` (NXDB-83):** a mix of models can be kept as a recipe of a few
+  KiB and built later from the same sources; the result must equal the recorded one ([features/lineage.md](features/lineage.md)).
+- **`nxdb lineage kinship` (NXDB-84):** tells before a merge whether two models are fine-tunes of one parent.
+- **`scripts/win_cross_check.py` (NXDB-94):** checks from Linux that the crate builds for Windows
+  ([commands/win-cross-check.md](commands/win-cross-check.md)). A shared file of difficult skill steps for every executor (NXDB-71).
+
+### Fixed
+- **Signed packs:** the head must have a creation time above 0 and its one canonical form, steps and actions of a skill must be
+  objects, and unknown fields in an action are refused, as in the Go reader.
+- **Windows:** `nxdb` no longer runs out of stack in a debug build, and replacing a file that another program holds for a moment
+  is tried again.
 
 ## 2026-12-22 — NXDB-49 is measured on the PC in full
 
@@ -624,6 +995,7 @@ Documentation only. No code, `LICENSE` or `NOTICE` file changed.
 
 ### Removed
 - The hand-written project lists on the home page, the credits page and in the footer.
+
 ## 2026-12-22 — Plan: what the newer capabilities open up for NXDB (NXDB-67..96)
 
 ### Added
@@ -1174,6 +1546,7 @@ Documentation only. No code, `LICENSE` or `NOTICE` file changed.
   manifest does not fit). Trimmed turn store 112 KB -> 18 KB (embodb 20 KB), bschema 168 -> 75 KB, vocal 136 -> 42
   KB, voice 118 -> 24 KB; every answer still equal to embodb, reads level. Readers older than this change refuse
   compact checkpoints: upgrade readers first.
+
 ## 2026-12-19 — NXDB-50 audit note
 ### Changed
 - Plan row NXDB-50 re-closed with audit notes: all 12 DBRT-NX-1 families bit-identical from NXDB folders and MoE
@@ -1202,6 +1575,7 @@ Documentation only. No code, `LICENSE` or `NOTICE` file changed.
 - MCP store name `voice` with embodb's `vox_check` (41 store tools); its error codes on the allow-list.
 - `crates/nxdb/tests/body_voice.rs` (embodb's 8 voice tests); stores bench section `voice`; research/nxdb58-voice.md
   and research/data/nxdb58/voice.json; feature page body-voice.md; plan row 58.7 built.
+
 ## 2026-12-19 — serve.rs: stream the `/meta` partition hash
 
 ### Changed
@@ -1256,6 +1630,7 @@ Documentation only. No code, `LICENSE` or `NOTICE` file changed.
 
 ### Changed
 - `body_preferences::f64_bits` is `pub(crate)` (shared by `body_vocal` and `body_schema`).
+
 ## 2026-12-19 — NXDB-52 / NXDB-53 audit notes, site learning into NXDB stores
 ### Added
 - `docs/research/nxdb53-sitelearn-sink.md` + `data/nxdb53/sink-bench.json`: nexus-sitelearn's new NXDB sink

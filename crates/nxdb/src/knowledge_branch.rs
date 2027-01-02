@@ -574,7 +574,11 @@ impl Repo {
         loop {
             let pairs = cannot_live_together(&merged, &ours, &theirs);
             for (from_ours, from_theirs) in &pairs {
-                let losing = if strategy == Strategy::Theirs { from_ours } else { from_theirs };
+                let losing = if strategy == Strategy::Theirs {
+                    from_ours
+                } else {
+                    from_theirs
+                };
                 match winner.get(losing) {
                     Some(v) => merged.insert(losing.clone(), v.clone()),
                     None => merged.remove(losing),
@@ -927,10 +931,7 @@ mod tests {
     /// neither side deleted it. The same for both directions, and a plain delete stays a delete.
     #[test]
     fn a_moved_document_is_not_lost_when_its_new_key_loses() {
-        for (mover, teacher, strategy) in [
-            ("side", "main", Strategy::Ours),
-            ("main", "side", Strategy::Theirs),
-        ] {
+        for (mover, teacher, strategy) in [("side", "main", Strategy::Ours), ("main", "side", Strategy::Theirs)] {
             let d = tmp("moved");
             let r = Repo::init(&d).unwrap();
             r.commit_changes("main", &puts(&[("t/a#0", "zero"), ("t/a#1", "one")]), &del(&[]), "base")

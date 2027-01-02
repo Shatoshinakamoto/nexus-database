@@ -23,9 +23,9 @@ grep -rhE '^\s*#\[test\]' crates/nxdb/tests | wc -l
 grep -rhE '^\s*#\[ignore' crates/nxdb | wc -l
 ```
 
-```text title="answer on 22 December 2026"
-510
-140
+```text title="answer on 26 December 2026"
+643
+235
 3
 ```
 
@@ -66,9 +66,19 @@ Long run, 20,000 for each kind of file | No crash, no changed text handed out, 7
 Damaged partition files that were still accepted | About 24 %. The texts in all of them were right || about 24 % of partition mutations land in unused padding ;; the bytes served were checked equal to the originals || docs/SECURITY-LOG.md
 ```
 
-Those files were accepted because the damage sat in unused space between the parts or behind the last one. For the files
-of a store, the memory of an agent and signatures, this test only looks for a crash and does not compare answers. And
-the damage is simple and random: it does not steer towards unusual code the way special tools do.
+Those files were accepted because the damage sat in unused space between the parts or behind the last one. Opening such a
+file still works. Since 26 December 2026 `nxdb verify` looks at that space too and refuses the file, unless the space holds
+only zeros. For the files of a store, the memory of an agent and signatures, this test only looks for a crash and does
+not compare answers. And the damage is simple and random: it does not steer towards unusual code the way special tools do.
+
+[A second test](repo:crates/nxdb/tests/fuzz_network_records.rs) does the same with what other computers send: packs of
+skills, votes, lists of withdrawn keys and proofs. Some of its records are changed before they are signed, because a right
+signature does not make the content harmless. A small model of the rules says for many of them what the answer must be.
+
+```gen measured head="Records from other computers|Result"
+Short run, part of every test run | About 4 s || the usual size takes 4 s in a debug build || docs/commands/ci.md
+Long run, 5,000 for each of the nine tests | Passed, 101 s || with 5,000 cases per test in 101 s (2026-12-22) || docs/commands/ci.md
+```
 
 ## The checks on GitHub
 
@@ -80,14 +90,15 @@ when a change reaches the main version. The tools have fixed versions.
 | All tests in the code, and every example program is built | One test fails or an example does not build |
 | Clippy, which reads the code and looks for typical mistakes | It has any remark at all |
 | `cargo audit`, which compares the packages `nxdb` uses with a public list of known security holes | A package is on the list, was given up by its makers or was withdrawn |
-| gitleaks, which looks for passwords and keys in the files and in the whole history of the repository | It finds something that a person has not marked as harmless, with a reason |
+| gitleaks, which looks for passwords and keys in the files and in the whole history of the tested commit | It finds something that a person has not marked as harmless, with a reason. A find on another branch is only a warning |
 
 The [newest results](https://github.com/Shatoshinakamoto/nexus-database/actions) are public.
 
 What GitHub does not check:
 
 - It does not run the tests on Windows or macOS. When a version is released, GitHub [builds the
-  program](repo:.github/workflows/release.yml) for both, but building is not testing.
+  program](repo:.github/workflows/release.yml) for both, but building is not testing. A
+  [script](doc:docs/commands/win-cross-check.md) checks by hand, on Linux, that the code still compiles for Windows.
 - It does not check the layout of the code (`cargo fmt`), because not all files follow it yet.
 - It does not run the checks of this website. We run them by hand.
 

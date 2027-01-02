@@ -651,7 +651,7 @@ impl StPartition {
                 .open(&tmp)
                 .map_err(|_| err("cannot create the output"))?;
             let mut out = HashWrite {
-                inner: std::io::BufWriter::with_capacity(4 << 20, file),
+                inner: std::io::BufWriter::with_capacity(4 << 20, crate::wear::Counted(file)),
                 h: Sha256::new(),
                 n: 0,
             };
@@ -666,7 +666,7 @@ impl StPartition {
                 return Err(err("rebuilt file differs from the source hash"));
             }
             let file = out.inner.into_inner().map_err(|_| err("write failed"))?;
-            file.sync_all().map_err(|_| err("sync failed"))?;
+            file.0.sync_all().map_err(|_| err("sync failed"))?;
             Ok(ExportReport {
                 bytes: self.header.file_len,
                 sha256: sha,

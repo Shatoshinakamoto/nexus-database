@@ -72,7 +72,7 @@ export default {
   title: 'Learned index: guess a key\'s place with one straight line',
   summary: 'A learned index guesses where a key sits in a sorted list. It draws one straight line from the first key to the last and remembers the largest miss of that line over all keys. A lookup searches only the guessed place plus or minus that miss. Evenly spaced keys give a small window. Uneven keys give a wide one.',
   status: 'experimental',
-  statusNote: 'Library code only. The type LearnedCdfIndex exists in tiers.rs with a unit test, but no nxdb command and no store read path calls it yet.',
+  statusNote: 'Library code only. The type LearnedCdfIndex exists in tiers.rs with a unit test, but no nxdb command and no store read path calls it. A measurement of 26 December 2026 found a gain only from about 100,000 evenly spread keys.',
   sources: [
     { path: 'crates/nxdb/src/tiers.rs', symbols: ['LearnedCdfIndex', 'build', 'search_window', 'exact_pos', 'max_err', 'slope', 'intercept'] },
   ],

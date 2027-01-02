@@ -52,7 +52,11 @@ pub fn plan_tier_autopilot(
 ) -> Vec<AutopilotAssignment> {
     let mut sorted = partitions.to_vec();
     // Hottest partitions first; break ties deterministically by partition_id.
-    sorted.sort_by(|a, b| b.cms_hits.cmp(&a.cms_hits).then_with(|| a.partition_id.cmp(&b.partition_id)));
+    sorted.sort_by(|a, b| {
+        b.cms_hits
+            .cmp(&a.cms_hits)
+            .then_with(|| a.partition_id.cmp(&b.partition_id))
+    });
 
     let mut ram_used = 0u64;
     let mut nvme_used = 0u64;
@@ -65,14 +69,24 @@ pub fn plan_tier_autopilot(
             out.push(AutopilotAssignment {
                 partition_id: p.partition_id,
                 tier: StorageTier::Ram,
-                reason: if nvme_queue_high { "promoted to RAM under NVMe queue pressure" } else { "hot CMS partition pinned in RAM" }.into(),
+                reason: if nvme_queue_high {
+                    "promoted to RAM under NVMe queue pressure"
+                } else {
+                    "hot CMS partition pinned in RAM"
+                }
+                .into(),
             });
         } else if (p.random_access || p.cms_hits >= 2) && nvme_used.saturating_add(p.bytes) <= nvme_budget_bytes {
             nvme_used += p.bytes;
             out.push(AutopilotAssignment {
                 partition_id: p.partition_id,
                 tier: StorageTier::Nvme,
-                reason: if p.random_access { "random-access sketch/index kept off HDD" } else { "warm partition placed on NVMe" }.into(),
+                reason: if p.random_access {
+                    "random-access sketch/index kept off HDD"
+                } else {
+                    "warm partition placed on NVMe"
+                }
+                .into(),
             });
         } else if p.random_access && ram_used.saturating_add(p.bytes) <= ram_budget_bytes {
             ram_used += p.bytes;
@@ -98,9 +112,10 @@ fn is_jwt(w: &str) -> bool {
     w.starts_with("eyJ")
         && parts.len() == 3
         && parts[..2].iter().all(|p| p.len() >= 8)
-        && parts
-            .iter()
-            .all(|p| p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'='))
+        && parts.iter().all(|p| {
+            p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'=')
+        })
 }
 
 /// Redacts common PII & secret tokens before exporting lessons or public telemetry (`UNXDB-9`).
@@ -159,8 +174,8 @@ pub fn redact_for_export(input: &str) -> (String, usize) {
                 && !clean.starts_with('@')
                 && !clean.ends_with('@')
                 && !clean.contains("://");
-            let is_ipv4 = clean.parse::<std::net::Ipv4Addr>().is_ok()
-                || clean.parse::<std::net::SocketAddrV4>().is_ok();
+            let is_ipv4 =
+                clean.parse::<std::net::Ipv4Addr>().is_ok() || clean.parse::<std::net::SocketAddrV4>().is_ok();
             let is_ipv6 = unbracketed.contains(':')
                 && (unbracketed.parse::<std::net::Ipv6Addr>().is_ok()
                     || clean.parse::<std::net::SocketAddrV6>().is_ok());
@@ -190,9 +205,24 @@ mod tests {
     #[test]
     fn autopilot_pins_hot_and_keeps_random_off_hdd() {
         let parts = vec![
-            PartitionHeat { partition_id: "hot-sketch".into(), bytes: 64, cms_hits: 50, random_access: true },
-            PartitionHeat { partition_id: "warm-index".into(), bytes: 64, cms_hits: 4, random_access: true },
-            PartitionHeat { partition_id: "cold-archive".into(), bytes: 1024, cms_hits: 0, random_access: false },
+            PartitionHeat {
+                partition_id: "hot-sketch".into(),
+                bytes: 64,
+                cms_hits: 50,
+                random_access: true,
+            },
+            PartitionHeat {
+                partition_id: "warm-index".into(),
+                bytes: 64,
+                cms_hits: 4,
+                random_access: true,
+            },
+            PartitionHeat {
+                partition_id: "cold-archive".into(),
+                bytes: 1024,
+                cms_hits: 0,
+                random_access: false,
+            },
         ];
         let plan = plan_tier_autopilot(&parts, 100, 128, false);
         assert_eq!(plan[0].tier, StorageTier::Ram);
@@ -215,7 +245,13 @@ mod tests {
     #[test]
     fn redaction_covers_audit_misses() {
         // Fake test values only (none is a real credential).
-        let jwt = concat!("eyJhbGciOiJIUzI1NiJ9", ".", "eyJzdWIiOiJ0ZXN0In0", ".", "c2lnbmF0dXJlX3Rlc3Q");
+        let jwt = concat!(
+            "eyJhbGciOiJIUzI1NiJ9",
+            ".",
+            "eyJzdWIiOiJ0ZXN0In0",
+            ".",
+            "c2lnbmF0dXJlX3Rlc3Q"
+        );
         let sample = format!(
             "peer fe80::1 and [2001:db8::7]:8443 and 10.1.2.3:22\n\
              Authorization: Token abcdef0123456789\n\

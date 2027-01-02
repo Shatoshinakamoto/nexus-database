@@ -50,7 +50,8 @@ finds nothing and is not searched. A chat request whose last message has no text
 | No store in the folder, it does not open, or its word table fails its check | 503 `store unavailable` | 503 | 503 `store unavailable` |
 | A partition that should be searched cannot be read | 200, the partition is named in `partitions_unreadable` (topic and shard, for example `B/Z/z/s0`) | 200, counted in `partitions_unreadable` | 200 when other files hold hits, else 503 `part of the store is unreadable` |
 
-`nxdb serve` checks the folder before it starts: a folder without a store, with one that does not open, or with a router file
+`nxdb serve` checks the folder before it starts: a folder that does not exist (a mistyped path, a drive that is not
+connected) is always refused and never made. A folder without a store, with one that does not open, or with a router file
 that fails its check is refused (exit 1). Partition files are not read then: one that cannot be read is named in the
 answers (see the table). A folder without a store only gives a warning when the server has another use (`--packs`, `--embodied`, `--tenants`,
 `--receipt-log-key`, `--revocations-key`) or when loose partition files are in the folder. The folder of a tenant only
@@ -63,7 +64,7 @@ With `--packs`, the server also keeps a commons of signed embodied body packs (n
 
 | Route | Token | Result |
 |---|---|---|
-| `POST /v1/packs` | admin | body = one pack file (at most 4 MiB). Kept only if its signatures (v2: Ed25519 AND ML-DSA-65), head (every app id 1 to 64 of `A-Z a-z 0-9 . _ : -`), Merkle root and every segment present verify, and its recipes, sounds and vocal items pass the content rules every reader applies (no values in a recipe; a voice-derived item carries its speaker's signed consent to sharing, not expired); `NEXUS_REQUIRE_PQ=1` refuses v1. `{pack: summary, duplicate}`; codes `bad_pack`, `pq_required`, `irreversible_step`, `recipe_has_values_or_bad_step`, `needs_consent`, `consent_not_share`, `consent_expired`, `bad_consent` (400), `too_large` (413), `commons_full` (503, 10,000 packs) |
+| `POST /v1/packs` | admin | body = one pack file (at most 4 MiB). Refused with `irreversible_step` when a skill or an edge of its screen map sends, pays, deletes or the like. Kept only if its signatures (v2: Ed25519 AND ML-DSA-65), head (every app id 1 to 64 of `A-Z a-z 0-9 . _ : -`), Merkle root and every segment present verify, and its recipes, sounds and vocal items pass the content rules every reader applies (no values in a recipe; a voice-derived item carries its speaker's signed consent to sharing, not expired); `NEXUS_REQUIRE_PQ=1` refuses v1. `{pack: summary, duplicate}`; codes `bad_pack`, `pq_required`, `irreversible_step`, `recipe_has_values_or_bad_step`, `needs_consent`, `consent_not_share`, `consent_expired`, `bad_consent` (400), `too_large` (413), `commons_full` (503, 10,000 packs) |
 | `GET /v1/packs?after=<sha256>&limit=1..200` | any | `{packs: [{sha256, bytes, publisher, envelope, format, created_at, apps, segments}], next}` sorted by id |
 | `GET /v1/packs/<sha256>` | any | the exact pack bytes, re-hashed on every read (`pack_damaged` 500 if the file changed on disk) |
 
@@ -74,15 +75,25 @@ change one or pass off an untrusted publisher. Import the fetched pack with `nxd
 
 **Replay votes and app-update warnings (EMB-41 / EMB-42).** Nodes report how a pack's skills replayed on an app
 version. A vote is signed by the node's Ed25519 key over `nxdb-replay-vote-v1\n<pack>\n<app_version>\n<ok>\n<fail>\n<signed_at>`
-(`serve_votes::sign`, `NxdbClient::vote`). Modelled on the P2P-AI gateway commons, with three differences: votes are
-signed, versions are compared by number (the gateway compares them as text), and only versions with ok votes count as
-working (the gateway also counts the version a pack was published for):
+(`serve_votes::sign`, `NxdbClient::vote`). Modelled on the P2P-AI gateway commons, with four differences: votes are
+signed by the voter (there the voter is a server token); the limit of 32 app versions holds per voter (there per pack),
+because an app version is free text and one voter could otherwise fill the list for everybody; versions are compared by
+number (the gateway compares them as text); and only versions with ok votes count as working (the gateway also counts
+the version a pack was published for):
 
 | Route | Token | Result |
 |---|---|---|
-| `POST /v1/packs/<sha256>/votes` | any | body `{pack, app_version, ok, fail, signed_at, voter, signature}` (4 KiB, unknown keys refused; counts 0..1000, not both 0; `signed_at` 30 days back to 5 minutes ahead). One vote per (voter key, pack, version): a newer `signed_at` replaces, an equal or older one is `stale_vote` (409). The pack's publisher key gets `own_pack` (403). 120 votes per token per hour (429). Returns the tally |
-| `GET /v1/packs/<sha256>/votes` | any | `{pack, ok_votes, fail_votes, score, versions: [[version, ok, fail]]}`, oldest version first; score = Wilson lower bound (z 1.96) |
+| `POST /v1/packs/<sha256>/votes` | any | body `{pack, app_version, ok, fail, signed_at, voter, signature}` (4 KiB, unknown keys refused; counts 0..1000, not both 0; `signed_at` 30 days back to 5 minutes ahead). One vote per (voter key, pack, version): a newer `signed_at` replaces, an equal or older one is `stale_vote` (409). A key holds votes on at most 32 versions of a pack: a newer vote on one more version takes the place of the same key's oldest vote (`stale_vote` when it is not newer than that one). The pack's publisher key gets `own_pack` (403). 120 votes per token per hour (429). Returns the tally |
+| `GET /v1/packs/<sha256>/votes` | any | `{pack, ok_votes, fail_votes, reporters, score, versions: [[version, ok, fail]], more_versions}`. `reporters` = distinct voter keys. `score` = Wilson lower bound (z 1.96) over the KEYS: each is one voice, worth the share of its versions on which the pack worked. `versions` lists the 32 versions with the most weight (a key's voice is split evenly over its versions); `more_versions` counts the rest |
 | `GET /v1/pack-warnings?app=` | any | `{warnings: [{pack, apps, app_version, reporters, fail_share, worked_on}], min_reporters}`: the newest version where at least k distinct voters reported and half or more failed, while the pack had ok votes on another version |
+| `GET /v1/pack-votes-export?after=&limit=` | any | `{votes: [{pack, app_version, ok, fail, signed_at, voter, signature}], next, max}`: the stored votes as their voters signed them, for a replica to mirror (NXDB-105). Ordered by `pack|voter|version`; `after` is the cursor of the previous page (at most 256 characters, hex and version characters only), `limit` is clamped to 500, and `next` is null on the last page. An entry kept before 2026-12-26 has no signature and is never handed out. |
+
+**Which asked skill a pack answered (NXDB-104).** A report that names one app, app version and intent of a pack goes
+to `/v1/packs/<sha256>/replays` (`serve_intents::sign`, `NxdbClient::replay_intent`); the asked gap rows with the
+packs that answer them are at `GET /v1/embodied/gaps/board?app=&intent=&status=open|closed`
+(`NxdbClient::gap_board`, needs `--embodied` as well as `--packs`). A pack's overall vote above says nothing about
+one of its skills, so the board goes by reports that name the intent. Full rules, bodies and refusals:
+[body-gaps.md](body-gaps.md) section 2.
 
 k comes from `--warn-k` (default 5, at least 3). Voter keys are never listed (counts only). "Newest" compares the numbers in
 a version as numbers (10.0 is newer than 9.0), and a version that goes on with `-` and a letter is older than the plain
@@ -92,7 +103,17 @@ one (2.0-beta before 2.0). Versions are free text, so no rule is always right.
 `NXDB_PULL_TOKEN`) copies a primary's commons into another store, verifying every pack as if it were published there
 (`serve_packs::pull`); a replica can be stricter (`NEXUS_REQUIRE_PQ=1` skips Ed25519-only packs, counted as
 `refused`). A pack that an older primary stored and that fails a rule added since (the content rules of 2026-12-22,
-for example) is counted as `refused` too. Votes are not copied (they are stored without signatures).
+for example) is counted as `refused` too. When `refused` is over 0 the command ends with exit 1 after its report, also in a
+replica that is stricter on purpose: a script that keeps such a replica reads the number.
+
+Since NXDB-105 the same pull also mirrors the votes. The primary hands each vote over exactly as its voter signed it
+(`GET /v1/pack-votes-export`), and the replica puts every one through `serve_votes::record`, the same path a vote
+from a node takes: the signature, the counts, the 30-day window, the "a publisher cannot vote on its own pack" rule
+and every cap are checked on the replica, so a primary cannot invent a vote or a count. The report gains
+`votes_kept` and `votes_skipped`; a second pull skips what is already stored, because an equal or older vote is
+refused (CWE-294). A vote on a pack the replica does not hold is skipped too, so pulling votes never brings in a
+pack. Votes kept before 2026-12-26 have no signature on the primary and stay where they are: the primary cannot
+prove they were signed, so it does not pass them on, and a replica catches up as nodes vote again.
 
 ### Receipt-log witness and revocation mirror (EMB-46 / EMB-47)
 
@@ -172,8 +193,10 @@ flowchart LR
 | Tampered partitions | `fetch_verified_partition` checks every chunk, the Merkle root and the file SHA-256 before the rename | SI-7 |
 | Forged or changed packs (commons) | publish verifies signatures, head, Merkle root, segments; file name = SHA-256, re-checked on every read; readers re-verify with their own trust list | SI-7, CWE-345, CWE-347 |
 | A pack that every reader refuses, kept and counted by the server (a recipe with a phone number, a voice item without consent) | publish runs the readers' own content rules (`body_pack::check_v2`) before a pack is stored, so the commons, its consensus and its votes hold only packs a reader can import (NXDB-92) | CWE-359, CWE-20, NIST SI-10 |
+| A skill, step or whole record written as a bare JSON list, which the Go gateway refuses and whose steps the check for actions that cannot be undone did not see | packs, votes, tree heads, revocation lists and the embodied records are read from named fields only, at every depth (NXDB-100) | CWE-436, CWE-20 |
 | Free text in a pack's signed head (a 70,000-character "app id" was stored with a summary the server could not read back) | every app id in the head is an allow-listed id at publish, at verify and at export (NXDB-92) | CWE-20, CWE-400 |
-| Inflated or replayed votes | Ed25519-signed votes, one per key / pack / version, newer replaces and older is refused, time window, publisher cannot vote on its own pack, 120 votes per token per hour, caps 4,096 per pack / 32 versions / 200,000 in all | CWE-294, CWE-347, CWE-770 |
+| Inflated or replayed votes | Ed25519-signed votes, one per key / pack / version, newer replaces and older is refused, time window, publisher cannot vote on its own pack, 120 votes per token per hour, caps 4,096 per pack / 200,000 in all | CWE-294, CWE-347, CWE-770 |
+| One key that votes on many made-up app versions to lift a score, or to push others' versions out | the score counts keys, not votes: a key with 32 versions weighs as much as a key with one. The limit of 32 versions holds per key and only ever drops that key's own oldest vote (NXDB-102) | CWE-294, CWE-770 |
 | Voter privacy | counts only, voter keys never listed, no warning below k voters (k >= 3) | CWE-359 |
 | Master rewrites the receipt log or shows a split view | heads kept only with a valid RFC 9162 consistency proof from the held head; same size with another root and smaller trees refused; history append-only | AU-9, AU-10, SI-7 |
 | Forged or rolled-back revocation lists | Ed25519 by the pinned master key over the exact list text; strictly newer `issued_at` only; clients re-verify | CWE-294, CWE-347 |
@@ -258,9 +281,10 @@ Rust: `NxdbClient::with_tls(addr, "nxdb.example", token, serve::tls_client_confi
 * Quotas live in memory: a restart resets the windows.
 * Witness: the server does not fetch heads or lists itself; an operator job must post them (a stale mirror makes
   nodes with a max-age rule fail closed, which is safe but stops remote hands). One master key per kind.
-* Pack commons: Votes prove which key voted,
-  not that the count is true: anyone can make many keys (Sybil), so scores are advice and k only hides small groups; no delete route (remove `packs/<sha256>.pack` and `.json` by hand). A replica pulls packs only when you run
-  `nxdb replica pull-packs`; nothing does it on a schedule.
+* Pack commons: votes prove which key voted, not that the count is true. One key is one voice, but a token holder can
+  make many keys (Sybil), so scores are advice and k only hides small groups. There is no delete route (remove
+  `packs/<sha256>.pack` and `.json` by hand). A replica pulls packs only when you run `nxdb replica pull-packs`; nothing
+  does it on a schedule.
 * Packs are checked when they arrive, not again later. A voice item whose consent ends after the upload is still served,
   and so is a pack that an older build stored without today's content rules. Readers refuse both when they import, so
   nothing gets past them. To clean such a commons, pull it into a new store with `nxdb replica pull-packs`: only packs
@@ -303,7 +327,8 @@ hostile requests; strict URL decoding; pack commons end to end: off by default, 
 junk refused, list, reader trust and pq policy, 256 KiB cap before auth, traversal-shaped id) and
 `serve_packs::` (publish / list pages / exact bytes, pq policy, tampered segment, unknown field, oversize, id
 allow-list, disk tampering caught on read, 0600 files) and `serve_votes::` (replace / stale / forged / window /
-unknown field / wrong pack / damaged votes file fails closed; warning at k and not below; Wilson bounds); the end to
+unknown field / wrong pack / damaged votes file fails closed; warning at k and not below; Wilson bounds; one key with 32
+versions weighs as much as one with a single version, and cannot push out another key's votes); the end to
 end test also sends votes from three node keys and sees the warning appear only at the third. Witness:
 `serve_witness::` (the Private vector's 7 roots and 6 consistency proofs, tampered proofs fail, signed head checks;
 grow / same / rollback / split view / wrong key / damaged held head; revocation vector, stale and tampered lists,

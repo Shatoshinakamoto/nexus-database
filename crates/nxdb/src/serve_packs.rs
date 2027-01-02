@@ -25,6 +25,7 @@
 // =============================================================================
 
 use crate::body_pack::{self, Pack, Policy};
+use crate::named_json;
 use crate::partition::hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -57,6 +58,12 @@ pub struct PackSummary {
     pub apps: Vec<String>,
     /// Segment names present in the file.
     pub segments: Vec<String>,
+    /// NXDB-104: the `<app>|<intent>` pairs the pack's signed skills answer, sorted, at most
+    /// [`body_pack::MAX_PAIRS`]. The gap board reads this instead of opening every pack. Older summaries, written
+    /// before 2026-12-26, have no such field and are read as "no pairs known"; the next publish of the same pack
+    /// writes the summary again (the repair path below), so nothing has to be migrated.
+    #[serde(default)]
+    pub pairs: Vec<String>,
 }
 
 /// The commons folder of a store.
@@ -127,7 +134,8 @@ pub(crate) fn ids(root: &Path) -> Vec<String> {
 /// # Security
 /// The commons hands every stored pack to strangers, so it stores only what a reader that trusts the publisher
 /// would accept in full: the signed head (with allow-listed app ids, CWE-20), every segment text against that
-/// head (NIST SI-7), no skill step that targets an irreversible action (ENW-12), and the content rules of the v2
+/// head (NIST SI-7), no step of a skill or of the screen map that targets an irreversible action (ENW-12), a screen map
+/// that an import takes, and the content rules of the v2
 /// segments: a recipe without a person's values, and a signed, unexpired consent to share for every item made
 /// from a voice (CWE-359, NIST AC-3). The consent is checked at upload time; a consent that expires later is
 /// refused by each reader at its own clock.
@@ -139,8 +147,8 @@ pub fn publish(root: &Path, body: &[u8], policy: Policy) -> Result<(PackSummary,
     if body.len() > MAX_UPLOAD_BYTES {
         return Err("too_large");
     }
-    // SECURITY: strict parse (deny_unknown_fields in Pack) of a size-capped body (CWE-20, CWE-400).
-    let p: Pack = serde_json::from_slice(body).map_err(|_| "bad_pack")?;
+    // SECURITY: strict parse (named fields only, no unknown ones) of a size-capped body (CWE-20, CWE-400, CWE-436).
+    let p: Pack = named_json::read(body).map_err(|_| "bad_pack")?;
     // SECURITY: signatures over the exact head bytes first (CWE-347), honouring the pq policy (fail closed).
     let (publisher, v2) = body_pack::verify_signatures(&p, policy).map_err(|e| code(&e))?;
     let head = body_pack::verify_head(&p, std::slice::from_ref(&publisher), None, policy).map_err(|e| code(&e))?;
@@ -164,6 +172,16 @@ pub fn publish(root: &Path, body: &[u8], policy: Policy) -> Result<(PackSummary,
             Err(_) => return Err("bad_pack"),
         }
     }
+    // SECURITY: the same rule for the screen map, which plans are made from. An nxdb reader leaves such a step out; other
+    // programs may not, so the commons does not hand it on (OWASP LLM06, fail closed). `body pack export` leaves these
+    // steps out, so a pack made by a current nxdb always passes.
+    if let Some(seg) = p.segments.get("atlas") {
+        match body_pack::irreversible_map_steps(seg, &head.apps) {
+            Ok(0) => {}
+            Ok(_) => return Err("irreversible_step"),
+            Err(e) => return Err(code(&e)),
+        }
+    }
     let sha = hex(&Sha256::digest(body));
     let summary = PackSummary {
         sha256: sha.clone(),
@@ -174,6 +192,17 @@ pub fn publish(root: &Path, body: &[u8], policy: Policy) -> Result<(PackSummary,
         created_at: head.created_at,
         apps: head.apps.clone(),
         segments: p.segments.keys().cloned().collect(),
+        // SECURITY: read from the VERIFIED segment only, and only for apps the signed head lists, so a pack cannot
+        // claim a gap it has no signed skill for (CWE-345). A segment that cannot be read leaves the list empty
+        // (fail closed): the pack is still served, it simply answers no gap on the board.
+        pairs: match p.segments.get("skills") {
+            Some(seg) => body_pack::skill_pairs(seg, &head.apps)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(a, i)| format!("{a}|{i}"))
+                .collect(),
+            None => Vec::new(),
+        },
     };
     let d = dir(root);
     fs::create_dir_all(&d).map_err(|_| "io")?;
@@ -316,6 +345,13 @@ pub struct PullReport {
     pub already: usize,
     /// Packs the primary listed but that failed the id check or verification here (never stored).
     pub refused: usize,
+    /// NXDB-105: signed votes the primary handed over that this store verified and kept.
+    pub votes_kept: usize,
+    /// Votes the primary handed over that this store did not keep: a bad or unsigned vote, a vote on a pack this
+    /// store does not hold, one the publisher cast on its own pack, an older vote than the one already here, or a
+    /// voter at its limit. The reason is not counted separately on purpose: a replica applies the same rules as a
+    /// primary, so a refusal here is normal and says nothing about the primary.
+    pub votes_skipped: usize,
 }
 
 /// Copies every pack the primary lists into this store's commons. Each pack is re-hashed against its id and then
@@ -325,6 +361,9 @@ pub struct PullReport {
 ///
 /// # Errors
 /// A transport or list error stops the pull (packs already stored stay).
+/// NXDB-105: pages of signed votes one pull mirrors at most (500 votes a page), so a pull ends (CWE-400).
+const MAX_VOTE_PAGES: usize = 64;
+
 pub fn pull(cli: &crate::serve::NxdbClient, root: &Path, policy: Policy) -> Result<PullReport, String> {
     let mut rep = PullReport::default();
     let mut after: Option<String> = None;
@@ -364,7 +403,49 @@ pub fn pull(cli: &crate::serve::NxdbClient, root: &Path, policy: Policy) -> Resu
             break;
         }
     }
+    pull_votes(cli, root, &mut rep)?;
     Ok(rep)
+}
+
+/// NXDB-105: mirrors the primary's signed votes into this store, verifying each one here.
+///
+/// * `cli` — the client for the primary.
+/// * `root` — this store's folder.
+/// * `rep` — the report whose `votes_kept` and `votes_skipped` are filled in.
+///
+/// # Errors
+/// A transport or answer error stops the mirroring; votes already stored stay.
+///
+/// Security: every vote goes through [`crate::serve_votes::record`], the same path a vote from a node takes, so the
+/// signature, the counts, the time window, the "a publisher cannot vote on its own pack" rule and every cap are
+/// checked here and not taken from the primary (CWE-345, CWE-347, CWE-294). The walk is bounded by the cursor the
+/// primary returns and by `MAX_VOTE_PAGES`, so a primary that keeps answering cannot hold this replica for ever
+/// (CWE-400, CWE-835).
+fn pull_votes(cli: &crate::serve::NxdbClient, root: &Path, rep: &mut PullReport) -> Result<(), String> {
+    let now = crate::body_receipts::now_ms();
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_VOTE_PAGES {
+        let (votes, next) = cli.export_votes(after.as_deref(), crate::serve_votes::MAX_EXPORT)?;
+        if votes.is_empty() {
+            break;
+        }
+        for v in &votes {
+            let Ok(body) = serde_json::to_vec(v) else {
+                rep.votes_skipped += 1;
+                continue;
+            };
+            match crate::serve_votes::record(root, &v.pack, &body, now) {
+                Ok(_) => rep.votes_kept += 1,
+                Err(_) => rep.votes_skipped += 1,
+            }
+        }
+        match next {
+            // SECURITY: the cursor must move forward, or a primary could loop this replica for ever (CWE-835).
+            Some(n) if after.as_deref().is_none_or(|a| n.as_str() > a) => after = Some(n),
+            _ => break,
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

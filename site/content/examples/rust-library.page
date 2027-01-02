@@ -139,7 +139,7 @@ Each line is from a real run. On an error the program ends with exit code 1, on 
 | What we did | What it says |
 |---|---|
 | Left out the question | `usage: ask-store STORE_FOLDER "your question"` |
-| Named a folder that does not exist, or an empty one | `ask-store: i/o error: entity not found` |
+| Named a folder that does not exist, or an empty one | `ask-store: no nxdb store there: the folder is missing or holds no router.nxdbp` |
 | Asked a question of 80,000 characters | `ask-store: question must be at most 64 KiB without NUL` |
 | Changed one bit in the file with the bread note | `warning: 1 file(s) of the store could not be read` |
 

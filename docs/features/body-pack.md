@@ -52,8 +52,14 @@ flowchart LR
 * **States:** the ones this body has seen itself (`seen > 0`), in id order.
 * **Edges:** the ones between those states whose counts are its own, in (from, action, to) order. Peer edges are left
   out.
-* **Skills:** the ones compiled here, never peer skills.
-* **Labels:** only with `--labels`.
+* **Skills:** the ones compiled here, never peer skills. A skill with a step that sends, pays or deletes stays here, as such steps of
+  the map do: every import skips it, and a commons server refuses the whole pack. A skill that touches a screen of an app that is not
+  exported stays here too: the pack would name that screen, and no import could use the skill without it. The command names these skills (`skills_left_out`, and a line
+  on stderr); name the other app with `--app` too, to share both.
+* **Steps between two apps** are in a pack only when both apps are exported: a pack holds both ends of every step, or no import takes
+  it. An app that is named twice counts once.
+* **Labels:** only with `--labels`, and only those given on this machine. The command says how many it left out
+  (`names_left_out`).
 * **Head:** each segment's length and SHA-256, plus the RFC 6962 Merkle root over them.
 * **Signature:** Ed25519 over the head bytes. With an ML-DSA-65 key, both signatures cover
   `NEXUS-HYBRID-SIG-V2\nnexus-embodb-pack\n<ed key>\nml-dsa-65\n<pq key>\n<head>`.
@@ -76,7 +82,9 @@ v2 segments are counted, not stored, as in embodb: the gateway commons serves th
 **Peer rules** (the same as embodb):
 
 * A new state gets `seen = 0`. A known state is left as it is.
-* A label is added only where the state has none and the name is free in its app.
+* A label is added only where the state has none and the name is free in its app. It is marked as a peer's
+  (NXDB-99), also on a screen this body has seen itself: `--labels` never exports it. A label this body gives the
+  screen later takes the mark away.
 * A new edge is marked `peer`, with counts capped at 3 (three successes give reliability 0.8, which competence reads
   as "act with checks").
 * An edge this body already knows keeps its local counts.
@@ -139,7 +147,7 @@ word or phrase of it is on `IRREVERSIBLE_WORDS` (send, pay, purchase, publish, p
 uninstall, password, credentials, 2fa, mfa, close account, deactivate, ...; harmless menu words such as "Format" only
 as phrases like "format disk"). `import` skips such a skill with `irreversible_step` (the atlas and other skills still
 import); `nxdb serve --packs` refuses the whole pack with HTTP 400 `irreversible_step`, as the P2P-AI gateway commons
-does. The list and matching are the same as P2P-AI `embodiedpack.IrreversibleSkills`, pinned by the shared vector
+does for skills. The list and matching are the same as P2P-AI `embodiedpack.IrreversibleSkills`, pinned by the shared vector
 `crates/nxdb/tests/data/enw12-irreversible-vectors.json` (61 targets incl. "Sender", "Postcode", names with `/`, Unicode case folds;
 regenerate with `NXDB_WRITE_ENW12_VECTORS=1 cargo test -p nxdb --test body_pack enw12`; P2P-AI copy in
 `P2P-AI-Nodes/Go/embodiedpack/testdata/`, Go test `TestNXDBIrreversibleVectors`). Limit: a label check only (icon-only
@@ -154,12 +162,13 @@ with an older version are not rewritten: the edges stay in the journal, but no p
 affordance list uses them, and `skill_begin` hands out neither a stored skill of a peer with such a step nor a skill
 compiled here over one. Once this body has recorded its own outcome of that action, the edge is its own experience and
 counts like any other. `nxdb body skill import --peer` refuses a skill with such a step (`irreversible_step`). A body
-does not export its own edges of this kind either: the reader would refuse them.
+does not export its own edges of this kind either: the reader would refuse them. `nxdb serve --packs` refuses a whole pack
+whose map holds such an edge, or whose map no import takes (since 2026-12-26; packs that were stored before stay, and
+readers leave the edge out).
 
 Limits: the check reads English labels. It does not know icon-only buttons, other languages, or key shortcuts that
-send (such as ctrl+enter). `nxdb serve --packs` refuses packs for their skills only; irreversible edges in a pack's
-map are left out by the reader, so a reader older than 2026-12-22 still takes them. Whoever performs a step has to
-judge it as well.
+send (such as ctrl+enter). The commons of the P2P-AI gateway checks the skills of a pack, not its map; the reader leaves
+such edges out, but a reader older than 2026-12-22 still takes them. Whoever performs a step has to judge it as well.
 
 ### What a pack can do, as one list (NXDB-69)
 
@@ -180,6 +189,7 @@ skills answers an empty list.
 | Downgrade | Stripping the pq fields gives no valid v1 pack: the Ed25519 signature covers the hybrid message. A partial pq field set is malformed. `NEXUS_REQUIRE_PQ=1` refuses v1, and any value other than off-words counts as on. | CWE-757, CWE-636 |
 | Untrusted publisher | Deny by default: only listed keys, or this machine's own. | NIST AC-3 |
 | Poisoned evidence | Peer counts capped at 3 and local counts win. A peer's counts are a hint for planning only: a route this machine has not walked itself does not compile into a skill, is not suggested as one and seeds no competence (NXDB-92). Imported skills start at zero runs, and each step is still checked against the live screen. | OWASP LLM04, CWE-345 |
+| One pack that passes at one reader and is refused at another | The head has one canonical text and a time above 0; every struct in the head, the segments and the envelope is read from named fields only, never from a bare list (NXDB-100). Before 2026-12-26 the check for steps that cannot be undone did not look into a skill or step written as a list, so the commons stored such a pack. | CWE-436, CWE-20 |
 | Free text in the signed head | Every app id in the head is an allow-listed id (1 to 64 of `A-Z a-z 0-9 . _ : -`). Every reader, the pack commons and the export check it; before NXDB-92 only the number of apps was checked. | CWE-20, NIST SI-10 |
 | Map grafting | A state id this body holds for another app or source refuses the whole pack. Edges must stay in one app unless the action opens an app. | CWE-345 |
 | Re-publishing others' data | Peer states (`seen = 0`), peer edges and peer skills are never exported. | EMB-15 |
@@ -232,13 +242,18 @@ From Rust: `body_pack::export(&body, &apps, ExportOptions { .. }, &key, Some(&pq
   is safe: it adds what is missing and keeps what is there.
 * **Windows.** The Windows build of the ML-DSA path (aws-lc-sys) has not been checked from the cloud. It is PC check
   NXDB-PC-21.
-* **A peer's label on a screen this body walked itself.** When such a screen has no label yet, a label from a pack
-  is kept without a mark that it is a peer's, and `--labels` would export it as this body's own. Found by the
-  NXDB-92 fuzz tests (2 of 246 accepted imports); plan row NXDB-99. Until then, export with `--labels` only from
-  bodies that import no packs.
-* **Other accepted text forms.** The readers here take some texts the Go reader refuses (a head with
-  `created_at <= 0`, a head that is not in canonical form, a record written as a bare JSON list). None of them
-  changes what a signature covers. Plan row NXDB-100.
+* **Labels taken from a pack before 2026-12-24** carried no mark that they are a peer's (NXDB-99). For a body whose last
+  checkpoint has no marks, the journal still says who gave which label, and the next checkpoint writes the marks. Labels from before
+  the last `body trim` have no origin any more: they count as another machine's and stay here. Give such a screen its
+  label again with `nxdb body label` to share it.
+* **A body that holds a peer's label needs a reader from 2026-12-24 on**; it says so itself (`body_needs: ... peer_labels`,
+  [embodied body](embodied-body.md)).
+
+* **A body with names that an older nxdb trimmed.** Once this version has folded such a body, the nxdb versions that were released
+  before it cannot open it, because its checkpoint now needs the marks above; builds between 24 and 26 December open it, but their
+  `verify` calls it damaged. Keep a copy of the body folder if you may go back to an older program.
+* **Damaged old history.** A body with damage in records from before its last checkpoint can still be used, folded and trimmed. A name
+  that was given behind the damage counts as another machine's. `verify` names the damage until `body trim` removes that history.
 
 ## 7. Troubleshooting
 

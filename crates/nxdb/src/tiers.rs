@@ -127,14 +127,24 @@ impl TierStore {
         for d in ["hot", "warm", "archive"] {
             fs::create_dir_all(root.join(d)).map_err(|e| format!("create tier dir {d}: {e}"))?;
         }
+        Ok(Self::open_existing(root)?.unwrap_or(Self {
+            root: root.to_path_buf(),
+            state: TierState::default(),
+        }))
+    }
+
+    /// Opens the tiered partition store at `root`; `None` when there is none. Makes nothing.
+    pub fn open_existing(root: &Path) -> Result<Option<Self>, String> {
         let sp = root.join("tiers.json");
-        let state = if sp.is_file() {
-            let raw = fs::read(&sp).map_err(|e| format!("read tiers.json: {e}"))?;
-            serde_json::from_slice(&raw).map_err(|e| format!("parse tiers.json: {e}"))?
-        } else {
-            TierState::default()
-        };
-        Ok(Self { root: root.to_path_buf(), state })
+        if !sp.is_file() {
+            return Ok(None);
+        }
+        let raw = fs::read(&sp).map_err(|e| format!("read tiers.json: {e}"))?;
+        let state = serde_json::from_slice(&raw).map_err(|e| format!("parse tiers.json: {e}"))?;
+        Ok(Some(Self {
+            root: root.to_path_buf(),
+            state,
+        }))
     }
 
     fn path_for(&self, id: &str, tier: TierKind) -> PathBuf {
@@ -201,7 +211,10 @@ impl TierStore {
         if root != entry.root_sha256 || sha != entry.file_sha256 || len != entry.bytes {
             return Err("partition integrity mismatch before tier move".into());
         }
-        let tmp = self.root.join(to.dir_name()).join(format!("{id}.nxdbp.tmp.{}", std::process::id()));
+        let tmp = self
+            .root
+            .join(to.dir_name())
+            .join(format!("{id}.nxdbp.tmp.{}", std::process::id()));
         fs::copy(&src, &tmp).map_err(|e| format!("copy to target tier: {e}"))?;
         fs::rename(&tmp, &dst).map_err(|e| {
             let _ = fs::remove_file(&tmp);
@@ -240,7 +253,11 @@ impl TierStore {
             let target = if e.tier == TierKind::Warm && e.hits >= promote_hits {
                 Some((TierKind::Hot, true))
             } else if e.tier != TierKind::Archive && now_ms.saturating_sub(e.last_touch_ms) >= archive_idle_ms {
-                let next = if e.tier == TierKind::Hot { TierKind::Warm } else { TierKind::Archive };
+                let next = if e.tier == TierKind::Hot {
+                    TierKind::Warm
+                } else {
+                    TierKind::Archive
+                };
                 Some((next, false))
             } else {
                 None
@@ -379,7 +396,14 @@ mod tests {
     fn make_part(path: &Path, payload: &[u8]) {
         let mut w = PartitionWriter::create(path, 1 << 20, 65_536u64.min(MAX_MANIFEST_BYTES)).unwrap();
         let mut cur = Cursor::new(payload);
-        w.add_segment("data", SegmentKind::Extent, BTreeMap::new(), &mut cur, payload.len() as u64).unwrap();
+        w.add_segment(
+            "data",
+            SegmentKind::Extent,
+            BTreeMap::new(),
+            &mut cur,
+            payload.len() as u64,
+        )
+        .unwrap();
         w.finish().unwrap();
     }
 
@@ -471,7 +495,10 @@ impl SparseFfnSelector {
     /// Selects up to `max_rows` FFN rows whose `|activation| >= threshold`, ordered by magnitude.
     pub fn select(activations: &[f32], threshold: f32, max_rows: usize) -> SparseFfnSelection {
         if activations.is_empty() || max_rows == 0 {
-            return SparseFfnSelection { active_rows: Vec::new(), bytes_fraction: 0.0 };
+            return SparseFfnSelection {
+                active_rows: Vec::new(),
+                bytes_fraction: 0.0,
+            };
         }
         let mut hits: Vec<(usize, f32)> = activations
             .iter()
@@ -485,7 +512,10 @@ impl SparseFfnSelector {
         hits.truncate(max_rows);
         let active_rows: Vec<usize> = hits.into_iter().map(|(i, _)| i).collect();
         let bytes_fraction = active_rows.len() as f64 / activations.len() as f64;
-        SparseFfnSelection { active_rows, bytes_fraction }
+        SparseFfnSelection {
+            active_rows,
+            bytes_fraction,
+        }
     }
 }
 
@@ -521,7 +551,12 @@ impl LearnedCdfIndex {
     pub fn build(sorted_keys: &[u64]) -> Self {
         let keys = sorted_keys.to_vec();
         if keys.len() <= 1 {
-            return Self { keys, slope: 0.0, intercept: 0.0, max_err: 1 };
+            return Self {
+                keys,
+                slope: 0.0,
+                intercept: 0.0,
+                max_err: 1,
+            };
         }
         let k0 = keys[0] as f64;
         let kn = keys[keys.len() - 1] as f64;
@@ -530,11 +565,15 @@ impl LearnedCdfIndex {
         let intercept = -k0 * slope;
         let mut max_err = 0usize;
         for (i, &k) in keys.iter().enumerate() {
-            let pred = ((k as f64 * slope + intercept).round() as isize)
-                .clamp(0, (keys.len() - 1) as isize) as usize;
+            let pred = ((k as f64 * slope + intercept).round() as isize).clamp(0, (keys.len() - 1) as isize) as usize;
             max_err = max_err.max(pred.abs_diff(i));
         }
-        Self { keys, slope, intercept, max_err }
+        Self {
+            keys,
+            slope,
+            intercept,
+            max_err,
+        }
     }
 
     /// Returns `[lo, hi)` bounds guaranteed to contain `key` if present.
@@ -543,8 +582,7 @@ impl LearnedCdfIndex {
             return (0, 0);
         }
         let n = self.keys.len();
-        let pred = ((key as f64 * self.slope + self.intercept).round() as isize)
-            .clamp(0, (n - 1) as isize) as usize;
+        let pred = ((key as f64 * self.slope + self.intercept).round() as isize).clamp(0, (n - 1) as isize) as usize;
         let lo = pred.saturating_sub(self.max_err);
         let hi = (pred + self.max_err + 1).min(n);
         (lo, hi)

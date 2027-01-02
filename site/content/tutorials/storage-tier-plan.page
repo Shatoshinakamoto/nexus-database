@@ -289,8 +289,8 @@ nxdb store tiers notes move --to hot --all --wear-ledger wear.json
 - `nxdb store query` always counts as use. `nxdb compose`, the server for agents (`nxdb mcp`) and the web server
   (`nxdb serve`) count only when you start them with `--count-uses`. Without it, a file that only they read looks unused.
   `nxdb notebook` and `nxdb store batch` never count.
-- The web server writes its counts down after 64 questions, or with the first question after a minute. When you stop it,
-  what it counted since then is lost.
+- The web server writes its counts down after 64 questions, or after a minute. When you stop it, what it counted since then
+  is lost.
 - The ledger counts only jobs that get `--wear-ledger`. `teach`, `forget`, `import` and `compact` take it too. What an
   agent writes through `nxdb mcp` is not counted.
 :::

@@ -159,11 +159,18 @@ impl Server {
     ///
     /// Security: off unless the operator names the folder (deny by default, NIST CM-7); the method is not a tool.
     pub fn with_pack_inbox(mut self, dir: &Path) -> Result<Server, String> {
-        let writable = self.body.as_ref().and_then(|b| b.lock().ok()).is_some_and(|b| b.can_write());
+        let writable = self
+            .body
+            .as_ref()
+            .and_then(|b| b.lock().ok())
+            .is_some_and(|b| b.can_write());
         if !writable {
             return Err("--pack-inbox needs --body and --allow-write".into());
         }
-        self.pack_inbox = Some(dir.canonicalize().map_err(|_| "cannot open the pack inbox".to_string())?);
+        self.pack_inbox = Some(
+            dir.canonicalize()
+                .map_err(|_| "cannot open the pack inbox".to_string())?,
+        );
         Ok(self)
     }
 
@@ -188,7 +195,10 @@ impl Server {
         let file = p
             .get("file")
             .and_then(Value::as_str)
-            .filter(|f| f.strip_suffix(".pack").is_some_and(|h| hex64(h) && h.bytes().all(|b| !b.is_ascii_uppercase())))
+            .filter(|f| {
+                f.strip_suffix(".pack")
+                    .is_some_and(|h| hex64(h) && h.bytes().all(|b| !b.is_ascii_uppercase()))
+            })
             .ok_or((-32602, "invalid params"))?;
         let trusted: Vec<String> = match p.get("trusted") {
             Some(Value::Array(a)) if a.len() <= 1000 => a
@@ -200,7 +210,9 @@ impl Server {
             _ => return Err((-32602, "invalid params")),
         };
         // SECURITY: unknown parameters are refused, not ignored (CWE-20).
-        if p.keys().any(|k| !matches!(k.as_str(), "file" | "trusted" | "require_pq")) {
+        if p.keys()
+            .any(|k| !matches!(k.as_str(), "file" | "trusted" | "require_pq"))
+        {
             return Err((-32602, "invalid params"));
         }
         let require_pq = match p.get("require_pq") {
@@ -208,7 +220,11 @@ impl Server {
             Some(Value::Bool(b)) => *b,
             _ => return Err((-32602, "invalid params")),
         };
-        let mut b = self.body.as_ref().and_then(|b| b.lock().ok()).ok_or((-32603, "internal error"))?;
+        let mut b = self
+            .body
+            .as_ref()
+            .and_then(|b| b.lock().ok())
+            .ok_or((-32603, "internal error"))?;
         // SECURITY: the operator's switch is a floor, never lowered by a caller (no signature downgrade: CWE-347,
         // CWE-757; NIST SC-13).
         let policy = crate::body_pack::Policy {
@@ -226,7 +242,9 @@ impl Server {
                 // SECURITY: only a fixed-shape code leaves this process (CWE-117, CWE-209).
                 let code = if !code.is_empty()
                     && code.len() <= 48
-                    && code.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+                    && code
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
                 {
                     code
                 } else {
@@ -449,8 +467,10 @@ impl Server {
         // NXDB-55: lesson tools; write tools only with --allow-write.
         if let Some(l) = self.lessons.as_ref().and_then(|m| m.lock().ok()) {
             for d in mcp_lessons::defs().into_iter().filter(|d| l.offers(d)) {
-                v.push(json!({"name": d.name, "description": d.description, "inputSchema": d.input,
-                              "annotations": mcp_lessons::annotations(&d)}));
+                v.push(
+                    json!({"name": d.name, "description": d.description, "inputSchema": d.input,
+                              "annotations": mcp_lessons::annotations(&d)}),
+                );
             }
         }
         Value::Array(v)
@@ -1082,7 +1102,10 @@ mod tests {
         assert!(ask("red apple").contains("orchard"));
         // Another program (its own handle) teaches into the same file: old and new texts are found.
         let mut other = Store::open(&d.join("store"), 64).unwrap();
-        let id = other.teach("A/B/x1", "a windmill grinds barley flour", None).unwrap().id;
+        let id = other
+            .teach("A/B/x1", "a windmill grinds barley flour", None)
+            .unwrap()
+            .id;
         assert!(ask("windmill grinds barley").contains("flour"));
         assert!(ask("red apple").contains("orchard"));
         // Forgotten outside: gone here too, also from the cache.
@@ -1102,7 +1125,10 @@ mod tests {
         // A store that does not open any more: no answer from the old state, and the list says which one.
         std::fs::write(d.join("store/router.nxdbp"), b"damaged").unwrap();
         let r = call(&srv, "nxdb_store_query", json!({"store": "demo", "query": "red apple"}));
-        assert!(r["isError"] == true && r.to_string().contains("store_unavailable"), "{r}");
+        assert!(
+            r["isError"] == true && r.to_string().contains("store_unavailable"),
+            "{r}"
+        );
         let r = call(&srv, "nxdb_store_list", json!({}));
         assert_eq!(r["structuredContent"]["stores"][0]["error"], "store_unavailable", "{r}");
         let _ = std::fs::remove_dir_all(&d);
@@ -1111,7 +1137,13 @@ mod tests {
     #[test]
     fn text_length_is_counted_in_characters() {
         let p = json!({"type": "string", "maxLength": 4});
-        for (text, ok) in [("abcd", true), ("abcde", false), ("жжжж", true), ("жжжжж", false), ("日本語字", true)] {
+        for (text, ok) in [
+            ("abcd", true),
+            ("abcde", false),
+            ("жжжж", true),
+            ("жжжжж", false),
+            ("日本語字", true),
+        ] {
             assert_eq!(check_value(&p, &json!(text), 0).is_ok(), ok, "{text}");
         }
     }

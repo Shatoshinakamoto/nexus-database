@@ -31,6 +31,7 @@
 // Dependencies: ring (Ed25519 verify), sha2 (RFC 6962 hashes), serde / serde_json; serve_packs.rs (file writes).
 // =============================================================================
 
+use crate::named_json;
 use crate::partition::hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -326,7 +327,8 @@ pub fn post_head(root: &Path, body: &[u8], log_key: &str) -> Result<(SignedTreeH
     if body.len() > MAX_HEAD_BODY {
         return Err("bad_head");
     }
-    let post: HeadPost = serde_json::from_slice(body).map_err(|_| "bad_head")?;
+    // SECURITY: named fields only, as the gateway reads them, here and in the two lists below (NXDB-100, CWE-436).
+    let post: HeadPost = named_json::read(body).map_err(|_| "bad_head")?;
     if post.consistency.len() > MAX_PROOF {
         return Err("bad_head");
     }
@@ -411,7 +413,7 @@ pub fn revoked_keys(root: &Path, key: &str) -> Result<std::collections::BTreeSet
         return Ok(Default::default());
     };
     verify_revocations(&doc, key)?;
-    let l: RevocationList = serde_json::from_str(&doc.list).map_err(|_| "bad_list")?;
+    let l: RevocationList = named_json::read(doc.list.as_bytes()).map_err(|_| "bad_list")?;
     Ok(l.keys.into_iter().collect())
 }
 
@@ -426,7 +428,7 @@ pub fn verify_revocations(doc: &RevocationDoc, key: &str) -> Result<(i64, usize,
     {
         return Err("bad_list");
     }
-    let l: RevocationList = serde_json::from_str(&doc.list).map_err(|_| "bad_list")?;
+    let l: RevocationList = named_json::read(doc.list.as_bytes()).map_err(|_| "bad_list")?;
     let scope_ok = |s: &String| s.len() == 35 && s.starts_with("sc_") && hex_bytes(&s[3..], 32).is_some();
     if l.v != 1
         || l.scopes.len() + l.keys.len() > MAX_ENTRIES
@@ -451,7 +453,7 @@ pub fn post_revocations(root: &Path, body: &[u8], key: &str, now_ms: i64) -> Res
     if body.len() > MAX_LIST_BODY + 1024 {
         return Err("bad_list");
     }
-    let doc: RevocationDoc = serde_json::from_slice(body).map_err(|_| "bad_list")?;
+    let doc: RevocationDoc = named_json::read(body).map_err(|_| "bad_list")?;
     let got = verify_revocations(&doc, key)?;
     // SECURITY: a list from the future would lock out all later ones (CWE-672); its sender learns why it was refused.
     if got.0 > now_ms.saturating_add(LIST_AHEAD_MS) {

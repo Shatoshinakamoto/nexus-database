@@ -312,8 +312,15 @@ impl CitationProofBundle {
         let mut cur = computed_leaf;
         for s in &self.siblings {
             let sib = hex_decode(&s.hash_hex).map_err(|_| "invalid sibling hash hex".to_string())?;
-            let sib: [u8; 32] = sib.as_slice().try_into().map_err(|_| "invalid sibling hash length".to_string())?;
-            cur = if s.is_left { node_hash(&sib, &cur) } else { node_hash(&cur, &sib) };
+            let sib: [u8; 32] = sib
+                .as_slice()
+                .try_into()
+                .map_err(|_| "invalid sibling hash length".to_string())?;
+            cur = if s.is_left {
+                node_hash(&sib, &cur)
+            } else {
+                node_hash(&cur, &sib)
+            };
         }
         if hex_encode(cur) != self.merkle_root_sha256 {
             return Err("Merkle proof root mismatch".into());
@@ -329,9 +336,13 @@ mod tests {
     #[test]
     fn unxdb1_branch_diff_and_merge_update_root() {
         let mut store = CatalogBranchStore::new();
-        let r0 = store.commit_doc("main", "rust/tokio", b"work stealing runtime").unwrap();
+        let r0 = store
+            .commit_doc("main", "rust/tokio", b"work stealing runtime")
+            .unwrap();
         store.create_branch("exp/simd", "main").unwrap();
-        let r1 = store.commit_doc("exp/simd", "rust/avx2", b"32 weights per vector").unwrap();
+        let r1 = store
+            .commit_doc("exp/simd", "rust/avx2", b"32 weights per vector")
+            .unwrap();
         assert_ne!(r0, r1);
         let diff = store.diff("main", "exp/simd").unwrap();
         assert_eq!(diff.added, vec!["rust/avx2"]);

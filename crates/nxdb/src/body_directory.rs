@@ -29,6 +29,7 @@ use std::path::Path;
 use crate::body::Body;
 use crate::body_records::{to_value, RecSet};
 use crate::body_schema::HardwareProfile;
+use crate::named_json;
 use crate::partition::hex;
 use crate::serve_votes::valid_app;
 use crate::serve_witness::{ed25519_ok, valid_key};
@@ -268,7 +269,8 @@ pub fn verify(s: &SignedAdvert) -> Result<Advert, String> {
     if s.advert.len() > MAX_ADVERT_BYTES {
         return Err(bad());
     }
-    let a: Advert = serde_json::from_str(&s.advert).map_err(|_| bad())?;
+    // SECURITY: named fields only, as the gateway reads them (NXDB-100, CWE-436).
+    let a: Advert = named_json::read(s.advert.as_bytes()).map_err(|_| bad())?;
     a.check()?;
     // SECURITY: the signature covers the exact text received, so no re-encoding can change its meaning (CWE-347).
     if ed25519_ok(&a.node_key, format!("{PREFIX}{}", s.advert).as_bytes(), &s.sig) {

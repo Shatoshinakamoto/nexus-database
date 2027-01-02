@@ -134,10 +134,19 @@ nxdb serve-audit verify topics.json.audit.jsonl --head PUT-THE-NOTED-HEAD-HERE
 `"head_found": true` means that the line is still there, also when new lines came after it. If it is gone, the answer is
 `false` and the command ends with exit code 1.
 
-`define` replaces the phrases of a topic with the new list. One topic is different: `child-safety` is locked. It cannot be
-switched off, its list cannot be empty, and `define` only adds phrases to it. An attempt to switch it off ends with
-`guard_locked: child safety cannot be disabled`, and the attempt gets a line in the log too. No list comes with the
-program; you add the phrases yourself.
+`define` replaces the phrases of a topic with the new list. A topic that is on needs at least one word with a letter or a
+digit. `nxdb topic-guard define topics.json loans ""` ends with exit code 1 and `guard_needs_words`, because an empty
+list would block nothing and still look switched on. With `--disabled` an empty topic can be stored, and
+`toggle --enable` can switch it on later. For a file with an empty topic that is on, all four commands still work, but
+they warn:
+
+```text title="warning"
+nxdb: warning: the topic 'loans' has no words, so it blocks nothing: switch it off, or add words with `nxdb topic-guard define <guards.json> loans <kw1,kw2,...>`
+```
+
+One topic is different: `child-safety` is locked. It cannot be switched off, its list cannot be empty, and `define` only
+adds phrases to it. An attempt to switch it off ends with `guard_locked: child safety cannot be disabled`, and the attempt
+gets a line in the log too. No list comes with the program; you add the phrases yourself.
 
 ## A guard model, measured
 
@@ -154,6 +163,7 @@ Time for one question on four processor cores | half took 1.74 seconds or less; 
 - A topic change is written to the log first. If the log cannot be written, the change is not saved (NIST AU-5).
 - Two commands that change the same topic file take turns, so no change is lost (CWE-362).
 - Topic names may hold only letters, digits, `-` and `_`, so a name cannot forge a log line (CWE-117).
+- `define` refuses a topic that is on without any word, and every command warns about one that is in the file (CWE-693).
 - Matching uses no regular expressions, so no phrase can be made slow on purpose (CWE-1333).
 - Sizes have limits: 4 MiB for a guards file or topic file, and in a guards file at most 256 guards with 4,096 phrases in
   one list. A question text over 1 MiB is answered with a block (CWE-400).

@@ -198,7 +198,10 @@ fn counts_live_in_the_journal_and_follow_the_skill_library() {
     assert_eq!(r.closed, vec!["print".to_string()]);
     assert_eq!(
         r.reports,
-        vec![json!({"kind": "cannot_do", "app": "ed", "app_version": "17.4.1", "intent": "capture"})]
+        vec![
+            json!({"kind": "cannot_do", "app": "ed", "app_version": "17.4.1", "intent": "capture"}),
+            json!({"kind": "a11y", "app": "ed", "app_version": "17.4.1", "controls": 3, "unlabeled": 0}),
+        ]
     );
     let later = b.status().unwrap().last_t as i64 + 60_000;
     let g = body_gaps::note_at(&mut b, "ed", "print", "diverged", later).unwrap();
@@ -217,7 +220,7 @@ fn reports_have_the_gateway_shapes_and_only_measured_numbers() {
     assert_eq!(r.a11y_skipped, Some("no_counted_screens"));
 
     // Screen one reports reachability for none of its controls, screen two for only one of two: neither may be
-    // stated as measured, so there is still no accessibility report (an unmeasured screen is not "0 unreachable").
+    // stated as measured, so the report leaves `unreachable` out (an unmeasured screen is not "0 unreachable").
     b.observe_tree(
         "ed",
         &window("One", vec![ctl("button", "", None), ctl("edit", "Name", None)]),
@@ -236,8 +239,11 @@ fn reports_have_the_gateway_shapes_and_only_measured_numbers() {
     )
     .unwrap();
     let r = body_gaps::reports(&b, "ed", "1", 1).unwrap();
-    assert_eq!((r.a11y_skipped, r.a11y_screens), (Some("reachability_not_measured"), 0));
-    assert!(r.reports.is_empty());
+    assert_eq!((r.a11y_skipped, r.a11y_screens), (None, 2));
+    assert_eq!(
+        r.reports,
+        vec![json!({"kind": "a11y", "app": "ed", "app_version": "1", "controls": 4, "unlabeled": 2})]
+    );
 
     // Screens three and four report every control: 3 + 4 controls, 1 + 2 unlabeled, 1 + 0 mouse-only.
     b.observe_tree(
@@ -279,8 +285,8 @@ fn reports_have_the_gateway_shapes_and_only_measured_numbers() {
                    "controls": 7, "unlabeled": 3, "unreachable": 1}),
         ]
     );
-    // The gateway takes exactly these keys and bounds (P2P-AI embodied_gaps.go): 4 keys for cannot_do, 6 for a11y,
-    // controls 1..=100000 and both parts within it.
+    // The gateway takes exactly these keys and bounds (P2P-AI embodied_gaps.go): 4 keys for cannot_do, 6 for a measured
+    // a11y report, controls 1..=100000 and both parts within it.
     for v in &body_gaps::reports(&b, "ed", "1", 1).unwrap().reports {
         let o = v.as_object().unwrap();
         match o["kind"].as_str().unwrap() {
@@ -307,7 +313,7 @@ fn reports_have_the_gateway_shapes_and_only_measured_numbers() {
     let a = b.atlas().unwrap();
     let m = a.a11y_measured("ed", 5).unwrap();
     assert_eq!((m.states, m.states_over_cap), (1, 1));
-    assert!(m.controls <= 5 && m.unlabeled <= m.controls && m.unreachable <= m.controls);
+    assert!(m.controls <= 5 && m.unlabeled <= m.controls && m.unreachable.unwrap() <= m.controls);
     let m = a.a11y_measured("ed", 2).unwrap();
     assert_eq!((m.states, m.states_over_cap, m.controls), (0, 2, 0));
     assert_eq!(a.a11y_measured("ed|x", 5).unwrap_err(), "bad_app");
@@ -322,6 +328,33 @@ fn reports_have_the_gateway_shapes_and_only_measured_numbers() {
     }
     assert_eq!(body_gaps::reports(&b, "ed", "1", 0).unwrap_err(), "bad_min_count");
     assert_eq!(body_gaps::reports(&b, "e d", "1", 1).unwrap_err(), "bad_app");
+}
+
+/// A source that writes `focusable` only where it is true (Chrome's accessibility tree) says nothing about the controls
+/// the keyboard cannot reach. Its silence must never be reported as "0 unreachable".
+#[test]
+fn silence_about_reachability_is_not_reported_as_zero() {
+    let (_t, mut b) = body("silence");
+    let mut see = |title: &str, controls: Vec<UiNode>| -> (u64, Option<u64>) {
+        b.observe_tree("web", &window(title, controls)).unwrap();
+        let mut r = body_gaps::reports(&b, "web", "1", 1).unwrap().reports;
+        assert_eq!(r.len(), 1);
+        let r = r.remove(0);
+        (
+            r["controls"].as_u64().unwrap(),
+            r.get("unreachable").map(|n| n.as_u64().unwrap()),
+        )
+    };
+    let yes = |name: &str| ctl("button", name, Some(true));
+    // Every control of every screen has an answer: 0 is what was seen.
+    assert_eq!(see("Sign in", vec![yes("Go"), yes("Help")]), (2, Some(0)));
+    // One control without an answer, and no "false" anywhere: the source may just not tell.
+    assert_eq!(see("Inbox", vec![yes("Reply"), ctl("link", "More", None)]), (4, None));
+    // Once it says "false", the screens with an answer for every control count (the inbox stays out).
+    assert_eq!(
+        see("Map", vec![yes("Zoom"), ctl("slider", "Tilt", Some(false))]),
+        (4, Some(1))
+    );
 }
 
 #[test]

@@ -75,6 +75,13 @@ fn lesson_passages(dir: &Path) -> u64 {
         .sum()
 }
 
+/// The beginning of each lesson text in the store itself. `Lesson::summary` always shows the text for the present state,
+/// so it says nothing about what a question to the store gets.
+fn taught(dir: &Path) -> Vec<String> {
+    let page = Store::open(dir, 64).unwrap().passages(Some("lessons"), 10, 0).unwrap();
+    page.passages.into_iter().map(|p| p.preview).collect()
+}
+
 /// Every byte of every file in the store folder (recursively), as lossy text.
 fn all_bytes(dir: &Path) -> String {
     let mut out = String::new();
@@ -490,6 +497,8 @@ fn an_untried_fix_is_not_called_failed_and_a_storm_stays_bounded() {
     let summary = db.lesson_get(&sig).unwrap().unwrap().summary.unwrap();
     assert!(summary.contains("the error came back"), "{summary}");
     assert_eq!(lesson_passages(&dir), 1);
+    let text = taught(&dir);
+    assert!(text.len() == 1 && text[0].contains("the error came back"), "{text:?}");
 }
 
 /// Review of 2026-12-22: a lessons partition that cannot be edited made the whole call fail, so the failure was not
@@ -503,7 +512,9 @@ fn a_failure_is_counted_when_the_store_cannot_be_edited() {
     let sig = db.lesson_record_failure("psql", e, "", T0, &lim).unwrap().signature;
     db.lesson_record_fix(&sig, "start postgres first", "agent", T0 + 1)
         .unwrap();
-    let before = db.lesson_verify(&sig, T0 + 2).unwrap();
+    db.lesson_verify(&sig, T0 + 2).unwrap();
+    let before = taught(&dir);
+    assert!(before.len() == 1 && before[0].contains("Status verified"), "{before:?}");
     // The newest partition holds the taught summary: one changed byte in it.
     let newest = std::fs::read_dir(dir.join("parts"))
         .unwrap()
@@ -519,15 +530,20 @@ fn a_failure_is_counted_when_the_store_cannot_be_edited() {
     let mut db = open(&dir);
     let out = db.lesson_record_failure("psql", e, "", T0 + 3, &lim).unwrap();
     assert!(out.regressed && out.occurrences == 2, "{out:?}");
+    assert!(out.summary_not_updated.is_some(), "{out:?}");
+    // The lesson itself never shows the old text beside its new status.
     let l = db.lesson_get(&sig).unwrap().unwrap();
-    assert_eq!((l.status.as_str(), &l.summary), ("regressed", &before.summary));
-    // With the file back, the next failure corrects the taught summary.
+    assert_eq!(l.status, "regressed");
+    assert!(l.summary.unwrap().contains("status regressed"));
+    // With the file back, the store still has the old text until the next failure corrects it.
     std::fs::write(&newest, &good).unwrap();
     drop(db);
+    assert_eq!(taught(&dir), before);
     let mut db = open(&dir);
-    db.lesson_record_failure("psql", e, "", T0 + 4, &lim).unwrap();
-    let l = db.lesson_get(&sig).unwrap().unwrap();
-    assert!(l.summary.unwrap().contains("status regressed"));
+    let out = db.lesson_record_failure("psql", e, "", T0 + 4, &lim).unwrap();
+    assert!(out.summary_not_updated.is_none(), "{out:?}");
+    let text = taught(&dir);
+    assert!(text.len() == 1 && text[0].contains("status regressed"), "{text:?}");
     assert_eq!(lesson_passages(&dir), 1);
 }
 
@@ -598,6 +614,8 @@ fn a_fix_recorded_after_a_regression_does_not_hide_the_failures() {
         summary.contains("the error came back") && !summary.contains("not tried yet"),
         "{summary}"
     );
+    let text = taught(&dir);
+    assert!(text.len() == 1 && text[0].contains("the error came back"), "{text:?}");
     assert!(generation(&dir) <= before + 4, "{} {before}", generation(&dir));
     assert_eq!(lesson_passages(&dir), 1);
 }
@@ -992,7 +1010,13 @@ fn a_missing_argument_of_a_lessons_command_is_a_usage_error() {
     // A fix that is too long is refused whole: half a fix would be shown as the known one.
     let mut db = Lessons::open(Path::new(dir)).unwrap();
     let sig = db
-        .lesson_record_failure("psql", "connection refused", "nightly job", T0, &LessonLimits::default())
+        .lesson_record_failure(
+            "psql",
+            "connection refused",
+            "nightly job",
+            T0,
+            &LessonLimits::default(),
+        )
         .unwrap()
         .signature;
     drop(db);
@@ -1003,4 +1027,30 @@ fn a_missing_argument_of_a_lessons_command_is_a_usage_error() {
     // A wrong value stays a failure of the command itself.
     let (code, err) = run(&["verify", dir, "no-signature"]);
     assert_eq!((code, err.trim().contains("bad_signature")), (Some(1), true), "{err}");
+}
+
+/// A merge must not delete the samples that show how a fix failed before the next one is proven.
+#[test]
+fn a_merge_keeps_the_evidence_of_a_lesson_that_is_not_verified() {
+    let dir = store("merge-evidence");
+    let mut db = open(&dir);
+    let lim = LessonLimits::default();
+    let errs = ["linker not found", "could not build wheels"];
+    for err in errs {
+        let f = db.lesson_record_failure("pip:install", err, "", T0, &lim).unwrap();
+        db.lesson_record_fix(&f.signature, "use python 3.12", "person", T0 + 1)
+            .unwrap();
+        db.lesson_verify(&f.signature, T0 + 2).unwrap();
+    }
+    for err in errs {
+        let f = db.lesson_record_failure("pip:install", err, "", T0 + 9, &lim).unwrap();
+        db.lesson_record_fix(&f.signature, "use python 3.12", "person", T0 + 10)
+            .unwrap();
+    }
+    assert_eq!(db.lessons_merge_families(T0 + 11).unwrap().families, 1);
+    let l = db.lessons_list(Some("pip:install"), None, 10).unwrap().remove(0);
+    assert_eq!((l.status.as_str(), l.samples), ("learned", 2));
+    // What it teaches covers both now.
+    assert_eq!(lesson_passages(&dir), 1);
+    assert!(l.summary.as_deref().unwrap().contains("Also covers"), "{:?}", l.summary);
 }

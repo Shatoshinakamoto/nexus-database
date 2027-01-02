@@ -31,7 +31,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 /// Deepest accessibility tree accepted.
@@ -223,13 +223,14 @@ pub(crate) struct Sighting {
 /// NXDB-67: the accessibility counts a gap report may state as measured ([`Atlas::a11y_measured`]).
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
 pub struct A11yMeasured {
-    /// Screens these sums cover: tree states with controls in which every control reported reachability.
+    /// Screens these sums cover.
     pub states: usize,
-    /// Such screens left out because the sum of controls would have passed the caller's cap.
+    /// Screens left out because the sum of controls would have passed the caller's cap.
     pub states_over_cap: usize,
     pub controls: u64,
     pub unlabeled: u64,
-    pub unreachable: u64,
+    /// Controls the keyboard cannot reach; `None` when the app's tree source does not tell.
+    pub unreachable: Option<u64>,
 }
 
 /// An action an agent took or plans to take on a screen.
@@ -300,6 +301,17 @@ pub struct Route {
     pub probability: f64,
 }
 
+/// Text that was typed on a screen and opened another one, from which steps led back ([`Atlas::local_typing_detours`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypingDetour {
+    /// The `type` step.
+    pub action: Action,
+    /// The screen that it opened.
+    pub to: String,
+    /// One step led back from there; otherwise the way back has more steps.
+    pub straight_back: bool,
+}
+
 /// Counts for a status display.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct AtlasStats {
@@ -327,7 +339,8 @@ pub struct StateRec {
     /// `[controls, unlabeled, unreachable, reach_reported]`; absent for picture states and older records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub a11y: Option<[u32; 4]>,
-    /// NXDB-99: True when the state's label came from a peer pack; `export_peer --labels` omits it.
+    /// NXDB-99: true when the state's label came from a peer pack, or when it is not known who gave it (an nxdb
+    /// without this mark wrote the body, see [`Atlas::mark_labels`]); `export_peer` never shares such a label.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub peer_label: bool,
 }
@@ -1134,6 +1147,42 @@ impl Atlas {
         Ok(())
     }
 
+    /// The ids of the states whose label was given on this machine.
+    pub(crate) fn own_labels(&self) -> std::collections::BTreeSet<String> {
+        self.states
+            .iter()
+            .filter(|(_, s)| s.label.is_some() && !s.peer_label)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// Whether any screen has a label, of this or another machine.
+    pub(crate) fn has_labels(&self) -> bool {
+        self.states.values().any(|s| s.label.is_some())
+    }
+
+    /// Sets the mark of every label: given on this machine when its state is in `own`, else not.
+    ///
+    /// # Security
+    /// Used for a body that an nxdb without the mark wrote. A label of unknown origin counts as another machine's, so
+    /// no word of another person leaves under this machine's key (CWE-359, fail closed); its owner names the screen
+    /// again to share it.
+    pub(crate) fn mark_labels(&mut self, own: &std::collections::BTreeSet<String>) {
+        for (id, s) in &mut self.states {
+            s.peer_label = s.label.is_some() && !own.contains(id);
+        }
+    }
+
+    /// How many labels of the states that a pack for `apps` would hold are not this machine's own, so that the pack
+    /// leaves them out even when labels are shared. `own` as in [`Atlas::export_peer_with`].
+    pub(crate) fn labels_not_own(&self, apps: &[String], own: Option<&std::collections::BTreeSet<String>>) -> usize {
+        self.states
+            .iter()
+            .filter(|(_, s)| s.seen > 0 && s.label.is_some() && apps.contains(&s.app))
+            .filter(|(id, s)| own.map_or(s.peer_label, |o| !o.contains(*id)))
+            .count()
+    }
+
     pub(crate) fn apply_peer_label(&mut self, id: &str, label: &str) -> Result<(), String> {
         self.apply_label(id, label)?;
         if let Some(s) = self.states.get_mut(id) {
@@ -1218,6 +1267,105 @@ impl Atlas {
             .edge_at
             .get(&(f, t, key))
             .map_or((0, 0), |&i| (self.edges[i].ok, self.edges[i].fail)))
+    }
+
+    /// Steps that THIS machine has carried out on screen `from` with success and that left the screen as it was (text
+    /// typed into a field, a box that was ticked), each with its success and failure counts, in the order in which they
+    /// were first recorded; a step that a pack brought first keeps the place it got there. A route never holds such a step
+    /// ([`Atlas::plan`] looks for the shortest way between two screens), so whoever makes a skill of a route must ask for
+    /// them. Empty for an unknown screen.
+    ///
+    /// Security: what only a peer has shown is not listed (EMB-15, CWE-345).
+    pub fn local_loops(&self, from: &str) -> Vec<(Action, u64, u64)> {
+        let Some(&f) = self.num.get(from) else {
+            return Vec::new();
+        };
+        let mut at: Vec<u32> = self.out[f as usize].clone();
+        at.retain(|&i| self.meta[i as usize].to == f);
+        // An edge's number is its place in the journal: the order of the first record, a pack's records included.
+        at.sort_unstable();
+        let own = at
+            .iter()
+            .map(|&i| &self.edges[i as usize])
+            .filter(|e| !e.peer && e.ok > 0);
+        own.map(|e| (Action::from_key(&e.action), e.ok, e.fail)).collect()
+    }
+
+    /// Texts that THIS machine typed on screen `from` with success and that opened another screen, from which steps of
+    /// this machine led back (a list of suggestions under a field), each action once, in the order of
+    /// [`Self::local_loops`]. A route passes over them in the same way, because it reaches its goal without them. Text that
+    /// nothing led back from is not listed: it is another way, not a part of one that goes on from `from`.
+    ///
+    /// Cost: one look at the edges of `from`; one walk over all edges when a text has no way back of a single step.
+    ///
+    /// Security: what only a peer has shown is not listed, neither the text nor the way back (EMB-15, CWE-345).
+    pub fn local_typing_detours(&self, from: &str) -> Vec<TypingDetour> {
+        let Some(&f) = self.num.get(from) else {
+            return Vec::new();
+        };
+        let own = |i: &&u32| {
+            let e = &self.edges[**i as usize];
+            !e.peer && e.ok > 0
+        };
+        let back = |s: u32| {
+            self.out[s as usize]
+                .iter()
+                .filter(own)
+                .any(|&i| self.meta[i as usize].to == f)
+        };
+        let mut at: Vec<u32> = self.out[f as usize].iter().filter(own).copied().collect();
+        at.sort_unstable();
+        let mut found: Vec<TypingDetour> = Vec::new();
+        // The screens that have a way back of any length: looked up once, and only when a text needs it.
+        let mut with_way_back: Option<HashSet<u32>> = None;
+        for i in at {
+            let (to, e) = (self.meta[i as usize].to, &self.edges[i as usize]);
+            let action = Action::from_key(&e.action);
+            if action.kind != "type" || to == f {
+                continue;
+            }
+            let straight_back = back(to);
+            if !straight_back && !with_way_back.get_or_insert_with(|| self.local_ways_to(f)).contains(&to) {
+                continue;
+            }
+            let one = TypingDetour {
+                action,
+                to: e.to.clone(),
+                straight_back,
+            };
+            // The same field can open several screens: the one with the short way back says the most.
+            match found.iter_mut().find(|d| d.action == one.action) {
+                None => found.push(one),
+                Some(d) if one.straight_back && !d.straight_back => *d = one,
+                Some(_) => {}
+            }
+        }
+        found
+    }
+
+    /// The screens from which steps of this machine that worked lead to screen `goal`, over any number of steps (`goal`
+    /// itself is one when such a way leads around to it). Every edge is looked at once, every screen is entered once, so
+    /// a circle ends.
+    fn local_ways_to(&self, goal: u32) -> HashSet<u32> {
+        let mut into: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (from, out) in self.out.iter().enumerate() {
+            for &i in out {
+                let e = &self.edges[i as usize];
+                // SECURITY: a peer's claim is no way back (EMB-15, CWE-345).
+                if !e.peer && e.ok > 0 {
+                    into.entry(self.meta[i as usize].to).or_default().push(from as u32);
+                }
+            }
+        }
+        let (mut seen, mut next) = (HashSet::new(), vec![goal]);
+        while let Some(at) = next.pop() {
+            for &from in into.get(&at).map_or(&[][..], |v| v) {
+                if seen.insert(from) {
+                    next.push(from);
+                }
+            }
+        }
+        seen
     }
 
     /// Success and failure counts of one edge that THIS machine measured: `(0, 0)` when the edge is unknown, and
@@ -1530,22 +1678,38 @@ impl Atlas {
 
     /// The atlas segment of a pack for `apps` (NXDB-58.14, nexus-embodb `Atlas::export_peer`): states this atlas
     /// has seen itself (`seen > 0`) in id order, and the edges between them whose counts are its own (peer edges
-    /// left out), in (from, action, to) order, app by app in the order given. Edges that name an irreversible step
-    /// ([`action_irreversible`]) are left out too; for a map without such edges the bytes equal nexus-embodb's, so a
-    /// pack reads the same from either writer.
+    /// left out), in (from, action, to) order, app by app in the order given (an app named twice counts once). Edges that
+    /// name an irreversible step ([`action_irreversible`]) are left out too, and so are edges into a screen of an app that is
+    /// not in `apps`: a pack holds both ends of every step, or no import takes it. For a map without such edges the bytes
+    /// equal nexus-embodb's, so a pack reads the same from either writer.
     ///
     /// # Security
     /// A node never re-publishes what it got from a peer under its own key (EMB-15): peer-only states have
     /// `seen = 0` and peer edges keep `peer = true` until this machine's own outcome replaces their counts.
-    /// Labels are the person's words: only with `include_labels` (CWE-359).
+    /// Labels are the person's words: only with `include_labels`, and never one that came from a peer (CWE-359). For a
+    /// body from an older nxdb use [`crate::body::Body::atlas_export_peer`], which asks the journal who gave them.
     ///
     /// # Errors
     /// `bad_app`, `too_large`.
     pub fn export_peer(&self, apps: &[String], include_labels: bool) -> Result<PeerSegment, String> {
+        self.export_peer_with(apps, include_labels, None)
+    }
+
+    /// [`Atlas::export_peer`]; with `own`, the labels of exactly these states count as this machine's own, whatever the
+    /// marks say (a body whose marks were never written).
+    pub(crate) fn export_peer_with(
+        &self,
+        apps: &[String],
+        include_labels: bool,
+        own: Option<&std::collections::BTreeSet<String>>,
+    ) -> Result<PeerSegment, String> {
         let mut seg = PeerSegment::default();
-        for app in apps {
+        for (at, app) in apps.iter().enumerate() {
             check_app(app).map_err(|_| "bad_app".to_string())?;
-            let seen = |id: &str| self.states.get(id).is_some_and(|s| s.seen > 0);
+            if apps[..at].contains(app) {
+                continue;
+            }
+            let packed = |id: &str| self.states.get(id).is_some_and(|s| s.seen > 0 && apps.contains(&s.app));
             for (id, st) in self.states.iter().filter(|(_, st)| st.app == *app && st.seen > 0) {
                 seg.states.push(PeerState {
                     id: id.clone(),
@@ -1554,7 +1718,8 @@ impl Atlas {
                     // The same 64 bits nexus-embodb keeps as a signed SQLite integer.
                     dhash: st.dhash.map(|h| h as i64),
                     nodes: st.nodes as i64,
-                    label: if include_labels && !st.peer_label {
+                    // SECURITY: another person's word never leaves under this machine's key (NXDB-99, CWE-359).
+                    label: if include_labels && own.map_or(!st.peer_label, |o| o.contains(id)) {
                         st.label.clone()
                     } else {
                         None
@@ -1566,7 +1731,7 @@ impl Atlas {
                 .iter()
                 // SECURITY: steps that send, pay or delete are not shared either (ENW-12). An importer refuses them, but
                 // one of another version or program may not (OWASP LLM06).
-                .filter(|e| !e.peer && !action_irreversible(&e.action) && seen(&e.from) && seen(&e.to))
+                .filter(|e| !e.peer && !action_irreversible(&e.action) && packed(&e.from) && packed(&e.to))
                 .filter(|e| self.states.get(&e.from).is_some_and(|s| s.app == *app))
                 .collect();
             es.sort_by(|a, b| (&a.from, &a.action, &a.to).cmp(&(&b.from, &b.action, &b.to)));
@@ -1630,7 +1795,7 @@ impl Atlas {
     /// import chunk by chunk, each counted right before it is written.
     pub(crate) fn peer_counts(&self, states: &[PeerState], edges: &[PeerEdge]) -> PeerImport {
         let mut out = PeerImport::default();
-        let mut taken: std::collections::HashSet<(&str, &str)> = std::collections::HashSet::new();
+        let mut taken: HashSet<(&str, &str)> = HashSet::new();
         let mut labelled: std::collections::HashSet<&str> = std::collections::HashSet::new();
         for s in states {
             if !self.states.contains_key(&s.id) {
@@ -1782,25 +1947,37 @@ impl Atlas {
         Ok(r)
     }
 
-    /// NXDB-67: the counts a gap report may state as measured: sums over the app's tree states in which every
-    /// control reported reachability, so `unlabeled` and `unreachable` are counts over the same `controls`. A
-    /// state that reported reachability for only some controls is left out whole (its `unreachable` is a lower
-    /// bound, not a count). States are taken in id order (ids are digests, so the order favours neither good nor
-    /// bad screens) while the control sum stays within `max_controls`; one that does not fit is counted in
-    /// `states_over_cap`.
+    /// NXDB-67: the counts a gap report may state as measured: sums over the app's tree states that have controls.
+    ///
+    /// `unreachable` is given only when the app's tree source tells which controls the keyboard cannot reach. Many
+    /// sources write `focusable` only where it is true (Chrome does), so a control they are silent about may be out of
+    /// reach. The source tells if it said "not reachable" at least once, or left no control of the app unanswered. The
+    /// sums then cover the states in which every control has an answer, so that both parts count over the same
+    /// `controls`; a state with only some answers is left out whole.
+    ///
+    /// States are taken in id order (ids are digests, so the order favours neither good nor bad screens) while the
+    /// control sum stays within `max_controls`; one that does not fit is counted in `states_over_cap`.
     ///
     /// # Errors
     /// `bad_app`.
     pub fn a11y_measured(&self, app: &str, max_controls: u64) -> Result<A11yMeasured, String> {
         check_app(app)?;
-        let mut m = A11yMeasured::default();
-        for s in self.states.values().filter(|s| s.app == app && s.source == "tree") {
-            let Some(c) = s.a11y.map(A11y::from_stored) else {
-                continue;
-            };
-            if c.controls == 0 || c.reach_reported != c.controls {
-                continue;
-            }
+        let counted: Vec<A11y> = self
+            .states
+            .values()
+            .filter(|s| s.app == app && s.source == "tree")
+            .filter_map(|s| s.a11y.map(A11y::from_stored))
+            .filter(|c| c.controls > 0)
+            .collect();
+        let whole = |c: &A11y| c.reach_reported == c.controls;
+        let tells = counted.iter().any(|c| c.unreachable > 0) || counted.iter().all(whole);
+        // Accuracy: silence is never read as "0 unreachable".
+        let reach = tells && counted.iter().any(whole);
+        let mut m = A11yMeasured {
+            unreachable: reach.then_some(0),
+            ..Default::default()
+        };
+        for c in counted.iter().filter(|c| !reach || whole(c)) {
             // u64 sums of at most MAX_STATES u32 counts cannot overflow (CWE-190).
             if m.controls + u64::from(c.controls) > max_controls {
                 m.states_over_cap += 1;
@@ -1809,7 +1986,7 @@ impl Atlas {
             m.states += 1;
             m.controls += u64::from(c.controls);
             m.unlabeled += u64::from(c.unlabeled);
-            m.unreachable += u64::from(c.unreachable);
+            m.unreachable = m.unreachable.map(|n| n + u64::from(c.unreachable));
         }
         Ok(m)
     }

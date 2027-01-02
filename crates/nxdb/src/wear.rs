@@ -12,8 +12,10 @@
 //          parsed as untrusted input.
 // Outputs: Decision records (allowed / over budget); the ledger file (JSON, nxdb-wear-ledger-v1).
 // Security controls:
-//   - Fail safe: background writes over budget are refused; a crashed job keeps its planned bytes charged
-//     (pessimistic), so wear is over- rather than under-counted (NIST SC-5 resource protection).
+//   - Fail safe: background writes over budget are refused; a job that is killed keeps its planned bytes charged
+//     (pessimistic), so wear is over- rather than under-counted (NIST SC-5 resource protection). A job that ends with
+//     an error is settled to the bytes it had sent to the drive ([`bytes_sent`]), so refused commands cannot use up the
+//     day's budget (CWE-400).
 //   - Ledger parsing: size cap 1 MiB, strict JSON (unknown keys refused), drive keys and day keys allow-listed,
 //     ratings finite and in range, at most 256 drives and 31 days kept (CWE-20, CWE-400).
 //   - Ledger writes: a lock file created with create_new (stale after 10 minutes), new temp file (0600 on Unix),
@@ -524,6 +526,44 @@ impl Ledger {
     }
 }
 
+/// Bytes this process has handed to the drive through NXDB's writers of large files ([`count_sent`]).
+static SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Adds `n` bytes to [`bytes_sent`]. Called before the write, so a write that fails half-way is counted whole.
+pub(crate) fn count_sent(n: usize) {
+    SENT.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Bytes this process has written so far as partitions and exported model files, also of files that were given up later.
+/// Small records (journals, the ledger itself) are not in it. The difference between two calls is what a job that failed
+/// in between had written.
+pub fn bytes_sent() -> u64 {
+    SENT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A writer that adds what goes through it to [`bytes_sent`].
+pub(crate) struct Counted<W>(pub(crate) W);
+
+impl<W: Write> Write for Counted<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        count_sent(buf.len());
+        self.0.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+/// `b` bytes in the unit that shows it: a small budget or edit must not read as "0.00 GB".
+pub fn human_bytes(b: u64) -> String {
+    match b {
+        0..=999 => format!("{b} bytes"),
+        1_000..=999_999 => format!("{:.1} KB", b as f64 / 1e3),
+        1_000_000..=999_999_999 => format!("{:.2} MB", b as f64 / 1e6),
+        _ => format!("{:.2} GB", b as f64 / 1e9),
+    }
+}
+
 /// Holds the ledger lock file; removing it on drop.
 pub struct LedgerLock {
     path: PathBuf,
@@ -578,6 +618,199 @@ pub fn with_ledger<T>(path: &Path, f: impl FnOnce(&mut Ledger) -> T) -> Result<T
     l.prune(now_ms());
     l.save(path)?;
     Ok(out)
+}
+
+/// Default remaining-life threshold below which RS-coupled TBW projection emits a warning (years).
+pub const WEAR_WARN_YEARS: f64 = 2.0;
+/// Default remaining-life threshold at or below which RS-coupled TBW projection signals halt (years).
+pub const WEAR_HALT_YEARS: f64 = 0.5;
+const DAYS_PER_YEAR: f64 = 365.25;
+const MAX_RS_SHARDS: u32 = 64;
+const MAX_SSD_WAF: f64 = 20.0;
+
+/// Health status for projected SSD TBW life under baseline plus `RS(k, m)` repair writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WearStatus {
+    Healthy,
+    Warning,
+    Halt,
+}
+
+/// Parameters coupling `RS(k, m)` shard-repair load to SSD NAND write wear (Whitepaper v5/v6 §§2.13, 2.16).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RsWearInput {
+    /// Data shards `k` in `1..=64`.
+    pub data_shards: u32,
+    /// Parity shards `m` in `0..=64`.
+    pub parity_shards: u32,
+    /// Failed shards batched per stripe before rebuilding (`1` = eager, `2..=m` = lazy).
+    pub batch_loss_threshold: u32,
+    /// Size of one shard in bytes (`> 0`).
+    pub shard_bytes: f64,
+    /// Expected number of failed shards rebuilt onto this drive per day (`>= 0`).
+    pub daily_failed_shards: f64,
+    /// SSD write-amplification factor (`1.0..=20.0`, typically `2.0..=3.0` on TLC/QLC).
+    pub ssd_waf: f64,
+}
+
+/// Projected SSD TBW wear report separating network read amplification from NAND write wear.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct WearProjection {
+    /// Network read amplification `α_rep = k / t` (or `1.0` when `m == 0`).
+    pub repair_amplification_alpha: f64,
+    /// Surviving shard bytes read across the network per reconstructed shard (`shard_bytes * α_rep`).
+    pub network_read_bytes_per_failed_shard: f64,
+    /// NAND bytes written per reconstructed shard (`shard_bytes * ssd_waf`, assuming in-RAM decode).
+    pub write_bytes_per_failed_shard: f64,
+    pub daily_repair_read_bytes: f64,
+    pub daily_repair_write_bytes: f64,
+    pub daily_base_nand_write_bytes: f64,
+    pub total_daily_write_bytes: f64,
+    pub remaining_tbw_bytes: f64,
+    /// `None` when remaining endurance is positive and total daily write rate is `0`.
+    pub projected_days_remaining: Option<f64>,
+    /// `None` when remaining endurance is positive and total daily write rate is `0`.
+    pub projected_years_remaining: Option<f64>,
+    pub status: WearStatus,
+}
+
+/// Compute `RS(k, m)` repair amplification `α_rep` (Whitepaper v5 §2.13):
+/// `α_rep = 1.0` without parity (`m == 0, t == 1`), else `k / t` (`1 <= t <= m`).
+pub fn repair_amplification_alpha(
+    data_shards: u32,
+    parity_shards: u32,
+    batch_loss_threshold: u32,
+) -> Result<f64, WearError> {
+    if data_shards == 0 || data_shards > MAX_RS_SHARDS || parity_shards > MAX_RS_SHARDS || batch_loss_threshold == 0 {
+        return Err(WearError("invalid_rs_params"));
+    }
+    if parity_shards == 0 {
+        return if batch_loss_threshold == 1 {
+            Ok(1.0)
+        } else {
+            Err(WearError("invalid_rs_params"))
+        };
+    }
+    if batch_loss_threshold > parity_shards {
+        return Err(WearError("invalid_rs_params"));
+    }
+    Ok(f64::from(data_shards) / f64::from(batch_loss_threshold))
+}
+
+/// Project remaining SSD TBW days/years and warning/halt status under baseline host writes plus
+/// `RS(k, m)` shard rebuilds (streaming decode writes only the rebuilt shard × `ssd_waf`).
+pub fn project_rs_tbw_wear(
+    tbw_limit_bytes: f64,
+    bytes_already_written: f64,
+    daily_host_write_bytes: f64,
+    rs: &RsWearInput,
+    warn_remaining_years: f64,
+    halt_remaining_years: f64,
+) -> Result<WearProjection, WearError> {
+    if !tbw_limit_bytes.is_finite() || tbw_limit_bytes <= 0.0 {
+        return Err(WearError("invalid_tbw_limit"));
+    }
+    if !bytes_already_written.is_finite() || bytes_already_written < 0.0 {
+        return Err(WearError("invalid_written_bytes"));
+    }
+    if !daily_host_write_bytes.is_finite() || daily_host_write_bytes < 0.0 {
+        return Err(WearError("invalid_daily_write_bytes"));
+    }
+    if !rs.shard_bytes.is_finite() || rs.shard_bytes <= 0.0 {
+        return Err(WearError("invalid_rs_shard_bytes"));
+    }
+    if !rs.daily_failed_shards.is_finite() || rs.daily_failed_shards < 0.0 {
+        return Err(WearError("invalid_rs_failure_rate"));
+    }
+    if !rs.ssd_waf.is_finite() || !(1.0..=MAX_SSD_WAF).contains(&rs.ssd_waf) {
+        return Err(WearError("invalid_ssd_waf"));
+    }
+    if !warn_remaining_years.is_finite()
+        || warn_remaining_years < 0.0
+        || !halt_remaining_years.is_finite()
+        || halt_remaining_years < 0.0
+        || halt_remaining_years > warn_remaining_years
+    {
+        return Err(WearError("invalid_wear_thresholds"));
+    }
+
+    let alpha = repair_amplification_alpha(rs.data_shards, rs.parity_shards, rs.batch_loss_threshold)?;
+    let network_read_bytes_per_failed_shard = rs.shard_bytes * alpha;
+    let write_bytes_per_failed_shard = rs.shard_bytes * rs.ssd_waf;
+    let daily_repair_read_bytes = rs.daily_failed_shards * network_read_bytes_per_failed_shard;
+    let daily_repair_write_bytes = rs.daily_failed_shards * write_bytes_per_failed_shard;
+    let daily_base_nand_write_bytes = daily_host_write_bytes * rs.ssd_waf;
+    let total_daily_write_bytes = daily_base_nand_write_bytes + daily_repair_write_bytes;
+    if !network_read_bytes_per_failed_shard.is_finite()
+        || !write_bytes_per_failed_shard.is_finite()
+        || !daily_repair_read_bytes.is_finite()
+        || !daily_repair_write_bytes.is_finite()
+        || !daily_base_nand_write_bytes.is_finite()
+        || !total_daily_write_bytes.is_finite()
+    {
+        return Err(WearError("wear_projection_overflow"));
+    }
+
+    let remaining_tbw_bytes = (tbw_limit_bytes - bytes_already_written).max(0.0);
+    let (projected_days_remaining, projected_years_remaining, status) = if remaining_tbw_bytes <= 0.0 {
+        (Some(0.0), Some(0.0), WearStatus::Halt)
+    } else if total_daily_write_bytes <= 0.0 {
+        (None, None, WearStatus::Healthy)
+    } else {
+        let days = remaining_tbw_bytes / total_daily_write_bytes;
+        let years = days / DAYS_PER_YEAR;
+        if !days.is_finite() || !years.is_finite() {
+            return Err(WearError("wear_projection_overflow"));
+        }
+        let status = if years <= halt_remaining_years {
+            WearStatus::Halt
+        } else if years <= warn_remaining_years {
+            WearStatus::Warning
+        } else {
+            WearStatus::Healthy
+        };
+        (Some(days), Some(years), status)
+    };
+
+    Ok(WearProjection {
+        repair_amplification_alpha: alpha,
+        network_read_bytes_per_failed_shard,
+        write_bytes_per_failed_shard,
+        daily_repair_read_bytes,
+        daily_repair_write_bytes,
+        daily_base_nand_write_bytes,
+        total_daily_write_bytes,
+        remaining_tbw_bytes,
+        projected_days_remaining,
+        projected_years_remaining,
+        status,
+    })
+}
+
+impl DriveWear {
+    /// Project TBW life using this drive's rated endurance and default warning/halt thresholds.
+    /// Returns `Ok(None)` for unrated drives (RAM).
+    pub fn project_rs_wear(
+        &self,
+        written_so_far_bytes: u64,
+        daily_host_write_bytes: f64,
+        rs: &RsWearInput,
+    ) -> Result<Option<WearProjection>, WearError> {
+        let Some(rating) = self.rating.as_ref() else {
+            return Ok(None);
+        };
+        let tbw_limit_bytes = rating.endurance_tb * 1e12;
+        project_rs_tbw_wear(
+            tbw_limit_bytes,
+            written_so_far_bytes as f64,
+            daily_host_write_bytes,
+            rs,
+            WEAR_WARN_YEARS,
+            WEAR_HALT_YEARS,
+        )
+        .map(Some)
+    }
 }
 
 #[cfg(test)]
@@ -869,5 +1102,201 @@ mod tests {
         l2.adopt_legacy(&pd2, |k| (k == "vol-E").then(|| "pd2".to_string()));
         let r2 = l2.drives["pd2"].rating.as_ref().unwrap();
         assert_eq!((r2.source, r2.endurance_tb), (RatingSource::Typical, 2400.0));
+    }
+
+    #[test]
+    fn rs_repair_amplification_and_tbw_projection() {
+        // RS(8,4): eager t=1 -> α=8, lazy t=2 -> α=4, lazy t=4 -> α=2; replica m=0,t=1 -> α=1.
+        assert_eq!(repair_amplification_alpha(8, 4, 1).unwrap(), 8.0);
+        assert_eq!(repair_amplification_alpha(8, 4, 2).unwrap(), 4.0);
+        assert_eq!(repair_amplification_alpha(8, 4, 4).unwrap(), 2.0);
+        assert_eq!(repair_amplification_alpha(8, 0, 1).unwrap(), 1.0);
+        assert_eq!(repair_amplification_alpha(0, 4, 1), Err(WearError("invalid_rs_params")));
+        assert_eq!(repair_amplification_alpha(8, 4, 0), Err(WearError("invalid_rs_params")));
+        assert_eq!(repair_amplification_alpha(8, 4, 5), Err(WearError("invalid_rs_params")));
+        assert_eq!(repair_amplification_alpha(8, 0, 2), Err(WearError("invalid_rs_params")));
+        assert_eq!(
+            repair_amplification_alpha(65, 4, 1),
+            Err(WearError("invalid_rs_params"))
+        );
+
+        let shard = 1_782_000_000.0; // ~1.78 GB peer share from Whitepaper §2.5.
+        let rs_eager = RsWearInput {
+            data_shards: 8,
+            parity_shards: 4,
+            batch_loss_threshold: 1,
+            shard_bytes: shard,
+            daily_failed_shards: 10.0,
+            ssd_waf: 2.5,
+        };
+        let p_healthy = project_rs_tbw_wear(600e12, 100e12, 20e9, &rs_eager, WEAR_WARN_YEARS, WEAR_HALT_YEARS).unwrap();
+        assert_eq!(p_healthy.repair_amplification_alpha, 8.0);
+        assert!((p_healthy.network_read_bytes_per_failed_shard - shard * 8.0).abs() < 1.0);
+        assert!((p_healthy.write_bytes_per_failed_shard - shard * 2.5).abs() < 1.0);
+        assert!((p_healthy.daily_base_nand_write_bytes - 50e9).abs() < 1.0);
+        assert!((p_healthy.daily_repair_write_bytes - 10.0 * shard * 2.5).abs() < 1.0);
+        assert!((p_healthy.remaining_tbw_bytes - 500e12).abs() < 1.0);
+        assert_eq!(p_healthy.status, WearStatus::Healthy);
+        assert!(p_healthy.projected_years_remaining.unwrap() > 10.0);
+
+        // Warning zone: ~1.0 year remaining.
+        let p_warn = project_rs_tbw_wear(
+            100e12,
+            0.0,
+            0.0,
+            &RsWearInput {
+                data_shards: 8,
+                parity_shards: 4,
+                batch_loss_threshold: 2,
+                shard_bytes: 100e9,
+                daily_failed_shards: 1.0,
+                ssd_waf: 2.7379, // ~273.79 GB/d -> 365.25 d = 1.0 yr
+            },
+            WEAR_WARN_YEARS,
+            WEAR_HALT_YEARS,
+        )
+        .unwrap();
+        assert_eq!(p_warn.repair_amplification_alpha, 4.0);
+        assert_eq!(p_warn.status, WearStatus::Warning);
+        assert!((p_warn.projected_years_remaining.unwrap() - 1.0).abs() < 0.01);
+
+        // Exhausted drive -> 0 days remaining, Halt status.
+        let p_halt = project_rs_tbw_wear(600e12, 650e12, 0.0, &rs_eager, WEAR_WARN_YEARS, WEAR_HALT_YEARS).unwrap();
+        assert_eq!(p_halt.remaining_tbw_bytes, 0.0);
+        assert_eq!(p_halt.projected_days_remaining, Some(0.0));
+        assert_eq!(p_halt.projected_years_remaining, Some(0.0));
+        assert_eq!(p_halt.status, WearStatus::Halt);
+
+        // Zero write rate on healthy drive -> None remaining time, Healthy (never inf/NaN).
+        let p_idle = project_rs_tbw_wear(
+            600e12,
+            0.0,
+            0.0,
+            &RsWearInput {
+                daily_failed_shards: 0.0,
+                ..rs_eager
+            },
+            WEAR_WARN_YEARS,
+            WEAR_HALT_YEARS,
+        )
+        .unwrap();
+        assert_eq!(p_idle.projected_days_remaining, None);
+        assert_eq!(p_idle.projected_years_remaining, None);
+        assert_eq!(p_idle.status, WearStatus::Healthy);
+
+        // DriveWear helper integrates with existing Rating; RAM returns None.
+        let nvme = DriveWear {
+            class: DeviceClass::Nvme,
+            capacity_bytes: Some(1_000 * GB),
+            rating: Rating::typical(DeviceClass::Nvme, Some(1_000 * GB)),
+            share_pct: DEFAULT_SHARE_PCT,
+            days: BTreeMap::new(),
+        };
+        assert_eq!(
+            nvme.project_rs_wear(600_000 * GB, 0.0, &rs_eager)
+                .unwrap()
+                .unwrap()
+                .status,
+            WearStatus::Halt
+        );
+        let ram = DriveWear {
+            class: DeviceClass::Ram,
+            capacity_bytes: None,
+            rating: None,
+            share_pct: DEFAULT_SHARE_PCT,
+            days: BTreeMap::new(),
+        };
+        assert_eq!(ram.project_rs_wear(0, 1e9, &rs_eager).unwrap(), None);
+    }
+
+    #[test]
+    fn rs_tbw_projection_rejects_zero_and_non_finite_inputs() {
+        let valid = RsWearInput {
+            data_shards: 8,
+            parity_shards: 4,
+            batch_loss_threshold: 1,
+            shard_bytes: 1e9,
+            daily_failed_shards: 1.0,
+            ssd_waf: 2.0,
+        };
+        assert_eq!(
+            project_rs_tbw_wear(0.0, 0.0, 1e9, &valid, 2.0, 0.5),
+            Err(WearError("invalid_tbw_limit"))
+        );
+        assert_eq!(
+            project_rs_tbw_wear(f64::NAN, 0.0, 1e9, &valid, 2.0, 0.5),
+            Err(WearError("invalid_tbw_limit"))
+        );
+        assert_eq!(
+            project_rs_tbw_wear(f64::INFINITY, 0.0, 1e9, &valid, 2.0, 0.5),
+            Err(WearError("invalid_tbw_limit"))
+        );
+        assert_eq!(
+            project_rs_tbw_wear(1e15, -1.0, 1e9, &valid, 2.0, 0.5),
+            Err(WearError("invalid_written_bytes"))
+        );
+        assert_eq!(
+            project_rs_tbw_wear(1e15, 0.0, f64::NAN, &valid, 2.0, 0.5),
+            Err(WearError("invalid_daily_write_bytes"))
+        );
+        assert_eq!(
+            project_rs_tbw_wear(1e15, 0.0, -5.0, &valid, 2.0, 0.5),
+            Err(WearError("invalid_daily_write_bytes"))
+        );
+        assert_eq!(
+            project_rs_tbw_wear(
+                1e15,
+                0.0,
+                0.0,
+                &RsWearInput {
+                    shard_bytes: 0.0,
+                    ..valid
+                },
+                2.0,
+                0.5
+            ),
+            Err(WearError("invalid_rs_shard_bytes"))
+        );
+        assert_eq!(
+            project_rs_tbw_wear(
+                1e15,
+                0.0,
+                0.0,
+                &RsWearInput {
+                    daily_failed_shards: f64::INFINITY,
+                    ..valid
+                },
+                2.0,
+                0.5
+            ),
+            Err(WearError("invalid_rs_failure_rate"))
+        );
+        assert_eq!(
+            project_rs_tbw_wear(1e15, 0.0, 0.0, &RsWearInput { ssd_waf: 0.5, ..valid }, 2.0, 0.5),
+            Err(WearError("invalid_ssd_waf"))
+        );
+        assert_eq!(
+            project_rs_tbw_wear(1e15, 0.0, 0.0, &valid, 0.5, 2.0),
+            Err(WearError("invalid_wear_thresholds"))
+        );
+        // Overflow guard on huge finite values.
+        assert_eq!(
+            project_rs_tbw_wear(
+                1e15,
+                0.0,
+                0.0,
+                &RsWearInput {
+                    shard_bytes: f64::MAX,
+                    ..valid
+                },
+                2.0,
+                0.5
+            ),
+            Err(WearError("wear_projection_overflow"))
+        );
+        assert_eq!(
+            project_rs_tbw_wear(1e15, 0.0, f64::MAX, &RsWearInput { ssd_waf: 2.0, ..valid }, 2.0, 0.5),
+            Err(WearError("wear_projection_overflow"))
+        );
     }
 }

@@ -80,6 +80,10 @@ const COMMANDS: &[Command] = &[
     c("convert import", 2, 2, "--wear-ledger= --enforce-wear"),
     c("convert export", 2, 2, "--wear-ledger= --enforce-wear"),
     c("convert tensor", 2, 2, ""),
+    c("share add", 3, 3, ""),
+    c("share list", 1, 1, ""),
+    c("share export", 3, 3, ""),
+    c("share remove", 2, 2, ""),
     c(
         "lineage merge",
         1,
@@ -100,6 +104,7 @@ const COMMANDS: &[Command] = &[
     ),
     c("lineage export", 2, 2, "--source=*"),
     c("lineage show", 1, 1, "--source=*"),
+    c("lineage evidence", 1, 1, "--file= --subject="),
     c("lineage kinship", 2, 2, ""),
     c("model import", 2, 2, "--wear-ledger= --enforce-wear"),
     c("model export", 2, 2, "--wear-ledger= --enforce-wear"),
@@ -140,8 +145,15 @@ const COMMANDS: &[Command] = &[
         2,
         2,
         "--budget= --partitions= --per-leaf= --chunks= --k= --max-sketch= --sketch-stop= --span-reads= --min-overlap= \
-         --scoring= --no-compress --dedupe --sketch-ram-mb= --sliced= --count-uses",
+         --scoring= --no-compress --dedupe --sketch-ram-mb= --sliced= --count-uses --table --depth=",
     ),
+    c("import", 2, 2, "--nxs --wear-ledger= --enforce-wear"),
+    c("export", 1, 2, "--nxs"),
+    c("table show", 1, 1, "--sheet= --rows= --no-cache"),
+    c("table check", 1, 1, "--no-cache"),
+    c("table eval", 2, 2, "--no-cache"),
+    c("view new", 2, 2, "--sheet="),
+    c("view check", 1, 1, "--no-cache --verify"),
     c("sweep-slices", 2, 2, "--max-docs= --max-bytes= --count-uses"),
     c("compose-bench", 0, 0, "--store= --dir= --queries= --budget="),
     c("route-calib", 0, 0, "--dir= --store="),
@@ -184,14 +196,26 @@ const COMMANDS: &[Command] = &[
     c("body task list", 1, 1, ""),
     c("body task checklist", 1, 1, ""),
     c("body skill list", 1, 1, "--app= --intent="),
-    c("body skill compile", 2, 2, "--from= --goal= --min-successes= --intent="),
+    c(
+        "body skill compile",
+        2,
+        2,
+        "--from= --goal= --min-successes= --intent= --typing=",
+    ),
     c("body skill suggest", 1, 1, "--app= --min-successes="),
     c("body skill export", 2, 2, ""),
     c("body skill import", 2, 2, "--peer"),
     c("body skill forget", 2, 2, ""),
+    c("body skill runs", 1, 1, ""),
+    c("body skill step-done", 3, 3, ""),
     c("body gap list", 1, 1, "--app="),
     c("body gap note", 1, 1, "--app= --intent= --reason="),
-    c("body gap reports", 1, 1, "--app= --app-version= --min-count="),
+    c(
+        "body gap reports",
+        1,
+        1,
+        "--app= --app-version= --min-count= --key-dir=",
+    ),
     c("body gap forget", 1, 1, "--app= --intent="),
     c("body competence assess", 2, 2, "--at="),
     c("body competence report", 1, 1, ""),
@@ -254,6 +278,7 @@ const COMMANDS: &[Command] = &[
     c("body saga rollback", 2, 2, "--limit="),
     c("body explain", 2, 2, "--app= --at="),
     c("body history", 1, 1, "--at="),
+    c("body fork", 2, 2, "--at="),
     c("body log", 1, 1, "--from= --to= --limit="),
     // Source code of a project.
     c("code index", 1, 1, "--index="),
@@ -356,7 +381,12 @@ const COMMANDS: &[Command] = &[
     c("store tiers _ plan", 0, 0, ""),
     c("store tiers _ verify", 0, 0, ""),
     c("store tiers _ claim", 0, 0, ""),
-    c("store tiers _ apply", 0, 0, "--wear-ledger= --dry-run"),
+    c(
+        "store tiers _ apply",
+        0,
+        0,
+        "--wear-ledger= --dry-run --remove-unlisted",
+    ),
     c(
         "store tiers _ move",
         0,
@@ -663,6 +693,28 @@ pub fn check(args: &[String]) -> Result<(), Refused> {
         return refuse("give a question or --overview, not both".into());
     }
     Ok(())
+}
+
+/// The name in the table of the command that `args` calls.
+pub fn command_of(args: &[String]) -> Option<&'static str> {
+    find(args).map(|(cmd, _)| cmd.name)
+}
+
+/// [`command_of`], or the beginning of a command when `args` stops before its name is complete (`store tiers`): the words
+/// of `args` as far as some command begins with them.
+pub fn command_like(args: &[String]) -> Option<String> {
+    if let Some(name) = command_of(args) {
+        return Some(name.to_string());
+    }
+    let begins = |words: &[String]| {
+        let fits = |c: &Command| {
+            let mut name = c.name.split(' ');
+            words.iter().all(|w| name.next() == Some(w.as_str()))
+        };
+        COMMANDS.iter().any(fits)
+    };
+    let n = (1..=args.len()).take_while(|&n| begins(&args[..n])).last()?;
+    Some(args[..n].join(" "))
 }
 
 /// The lines of the help text `usage` that are about `command` (a name from the table), so that a person who mistyped

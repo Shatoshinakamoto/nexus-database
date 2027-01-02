@@ -18,7 +18,7 @@ build` (into a folder it creates). **Read by:** `nxdb store query`, `nxdb store 
 | `research.nxdbp` (optional) | NXDB-38 research cache checkpoint: cached links (NXDB-38g v3: sorted binary index + one entry per line) and the documents learned from them ([format](nxdb-research-cache.md)) |
 | `research.journal` (optional) | NXDB-38g: research cache writes since the checkpoint (one hash-chained record per remember; folded into `research.nxdbp` at 256 KiB) ([format](nxdb-research-cache.md)) |
 | `research-hits.bin` (optional) | NXDB-38b: counted research lookups since the last fold (40-byte records) ([format](nxdb-research-cache.md)) |
-| `imports.nxdbp` (optional) | NXDB-38b: finished document imports by key, so an unchanged file is not converted again ([format](nxdb-store-edits.md#importsnxdbp-nxdb-imports-v1-nxdb-38b)) |
+| `imports.nxdbp` (optional) | NXDB-38b: finished document imports by key, so an unchanged file is not converted again, also one that was cut at 1,024 parts ([format](nxdb-store-edits.md#importsnxdbp-nxdb-imports-v1-nxdb-38b)) |
 
 Only files named `p` + 6 digits + `.nxdbp` directly in `parts/` are considered; anything else is ignored. With a v2
 router:
@@ -68,8 +68,8 @@ The topic counts, stored per word instead of per topic, so open reads them as th
   is the topic number itself, later ones the gap to the previous, so topics are strictly increasing) and varint count
   (at least 1). Varints are LEB128, at most 10 bytes, no overflow.
 * `router/word-index`: magic `NXDBWRD2`, u32 block count, u64 length of `router/words`, then for every block of 64
-  entries (the last may be shorter) its u64 byte offset in `router/words` and its first word (u16 length + bytes).
-  Offsets start at 0 and strictly increase.
+  entries (the last may be shorter) its u64 byte offset in `router/words` and its first word (u16 length + bytes;
+  length 0 stands for 65,536, the longest word, which does not fit the field). Offsets start at 0 and strictly increase.
 
 Block checks: bounds, UTF-8, sort order across blocks, the first word equal to the index entry, exactly 64
 entries except in the last block, topic numbers below the topic count, counts at least 1, at most 16 Mi words.

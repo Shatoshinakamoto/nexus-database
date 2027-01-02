@@ -148,8 +148,8 @@ pub fn sync_replica(primary_dir: &Path, replica_dir: &Path) -> Result<SyncReport
     refuse_store(primary_dir)?;
     refuse_store(replica_dir)?;
     fs::create_dir_all(replica_dir).map_err(|e| format!("create replica dir: {e}"))?;
-    let cat_bytes = fs::read(primary_dir.join("catalog.json"))
-        .map_err(|e| format!("read primary catalog.json: {e}"))?;
+    let cat_bytes =
+        fs::read(primary_dir.join("catalog.json")).map_err(|e| format!("read primary catalog.json: {e}"))?;
     if cat_bytes.len() as u64 > MAX_MANIFEST_BYTES {
         return Err("primary catalog exceeds size cap".into());
     }
@@ -271,7 +271,14 @@ mod tests {
     fn make_part(path: &Path, payload: &[u8]) {
         let mut w = PartitionWriter::create(path, 1 << 20, 65_536u64.min(MAX_MANIFEST_BYTES)).unwrap();
         let mut cur = Cursor::new(payload);
-        w.add_segment("seg", SegmentKind::Extent, BTreeMap::new(), &mut cur, payload.len() as u64).unwrap();
+        w.add_segment(
+            "seg",
+            SegmentKind::Extent,
+            BTreeMap::new(),
+            &mut cur,
+            payload.len() as u64,
+        )
+        .unwrap();
         w.finish().unwrap();
     }
 
@@ -296,8 +303,20 @@ mod tests {
         let p1 = rep.join("p1.nxdbp");
         let p2 = rep.join("p2.nxdbp");
         let got = read_parallel(&[
-            ReadReq { partition_path: &p1, segment: "seg", offset: 0, len: 11, max_len: 1024 },
-            ReadReq { partition_path: &p2, segment: "seg", offset: 0, len: 10, max_len: 1024 },
+            ReadReq {
+                partition_path: &p1,
+                segment: "seg",
+                offset: 0,
+                len: 11,
+                max_len: 1024,
+            },
+            ReadReq {
+                partition_path: &p2,
+                segment: "seg",
+                offset: 0,
+                len: 10,
+                max_len: 1024,
+            },
         ]);
         assert_eq!(got[0].as_ref().unwrap(), b"alpha-bytes");
         assert_eq!(got[1].as_ref().unwrap(), b"beta-bytes");
@@ -351,7 +370,9 @@ mod tests {
         let corpus = format!("{}\n{}\n", line(0, "x1", "red apple"), line(1, "x2", "blue cloud"));
         fs::write(d.join("c.jsonl"), corpus).unwrap();
         crate::store::build(&d.join("c.jsonl"), &store, 4).unwrap();
-        assert!(build_primary_catalog(&store, 1).unwrap_err().contains("snapshot create"));
+        assert!(build_primary_catalog(&store, 1)
+            .unwrap_err()
+            .contains("snapshot create"));
         assert!(!store.join("catalog.json").exists());
         // The catalog an older nxdb wrote into a store named exactly these two files.
         let old = r#"{"partitions":{"ids":"00","router":"00"},"generation":1}"#;

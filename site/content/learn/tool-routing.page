@@ -84,7 +84,7 @@ limit leaves tools out, the answer says `"capped": true` and `"all_kept": false`
 ## And the tool server?
 
 `nxdb mcp`, the [tool server](../api/mcp.html) of this program, does **not** choose per request. It lists every tool that
-you switched on: 9 tools with one store, 43 with a memory folder and both write options. Tools that change a store
+you switched on: 9 tools with one store, 44 with a memory folder and both write options. Tools that change a store
 appear only with `--allow-store-write`, and the tools of an agent's memory only with `--body`.
 
 ## What was measured

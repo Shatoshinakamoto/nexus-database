@@ -780,6 +780,9 @@ pub(crate) fn write_schema_partition(dest: &Path, kvs: &[Kv], schema: &Schema, g
     Ok(m.root)
 }
 
+/// Writes a tensor's bytes and answers how many, or `None` when the model's own partition has them.
+pub(crate) type TensorSource<'a> = dyn Fn(&TensorRec, &mut dyn Write) -> Result<Option<u64>, String> + 'a;
+
 /// A model folder opened for reading: its schema, metadata and padding, every byte verified.
 pub struct Model {
     dir: PathBuf,
@@ -915,9 +918,9 @@ impl Model {
                 .create_new(true)
                 .open(&tmp)
                 .map_err(|_| err("cannot create the output"))?;
-            let (n, sha, buf) = self.rebuild(std::io::BufWriter::with_capacity(4 << 20, file))?;
+            let (n, sha, buf) = self.rebuild(std::io::BufWriter::with_capacity(4 << 20, crate::wear::Counted(file)))?;
             let file = buf.into_inner().map_err(|_| err("write failed"))?;
-            file.sync_all().map_err(|_| err("sync failed"))?;
+            file.0.sync_all().map_err(|_| err("sync failed"))?;
             Ok(ExportReport {
                 bytes: n,
                 sha256: sha,
@@ -950,13 +953,19 @@ impl Model {
     /// Extracts tokenizer vocabulary records (`tokenizer.ggml.*`) from the schema metadata.
     pub fn vocab(&self) -> ModelVocab {
         let str_kv = |k: &str| -> Option<String> {
-            self.metadata.iter().find(|kv| kv.key == k).and_then(|kv| kv.v.as_str().map(str::to_string))
+            self.metadata
+                .iter()
+                .find(|kv| kv.key == k)
+                .and_then(|kv| kv.v.as_str().map(str::to_string))
         };
-        let u64_kv = |k: &str| -> Option<u64> {
-            self.metadata.iter().find(|kv| kv.key == k).and_then(|kv| kv.v.as_u64())
-        };
+        let u64_kv =
+            |k: &str| -> Option<u64> { self.metadata.iter().find(|kv| kv.key == k).and_then(|kv| kv.v.as_u64()) };
         let bool_kv = |k: &str| -> Option<bool> {
-            self.metadata.iter().find(|kv| kv.key == k).and_then(|kv| kv.v.as_u64()).map(|b| b != 0)
+            self.metadata
+                .iter()
+                .find(|kv| kv.key == k)
+                .and_then(|kv| kv.v.as_u64())
+                .map(|b| b != 0)
         };
         let str_arr = |k: &str| -> Vec<String> {
             self.metadata
@@ -1022,7 +1031,10 @@ impl Model {
                 }
             }
         }
-        ModelTemplate { chat_template, stop_words }
+        ModelTemplate {
+            chat_template,
+            stop_words,
+        }
     }
 
     pub fn verify_rebuild(&self) -> Result<ExportReport, String> {
@@ -1060,7 +1072,7 @@ impl Model {
     /// Streams header, padding and every tensor (in source offset order) into `w`, hashing as it goes. Returns the
     /// byte count, the SHA-256 and the writer; fails unless both match the source recorded at import (NIST SI-7).
     fn rebuild<W: Write>(&self, w: W) -> Result<(u64, String, W), String> {
-        let (n, sha, inner) = self.rebuild_unchecked(w)?;
+        let (n, sha, inner) = self.rebuild_unchecked(w, None)?;
         if sha != self.schema.source.sha256 || n != self.schema.source.bytes {
             return Err(err("rebuilt bytes do not match the source SHA-256"));
         }
@@ -1068,13 +1080,14 @@ impl Model {
     }
 
     /// NXDB-47: the byte count and SHA-256 of the GGUF these records rebuild, without comparing them with the
-    /// recorded source hash (lineage.rs uses it once, to fill in the hash of a model it has just composed).
-    pub(crate) fn stream_hash(&self) -> Result<(u64, String), String> {
-        let (n, sha, _) = self.rebuild_unchecked(std::io::sink())?;
+    /// recorded source hash (lineage.rs uses it once, to fill in the hash of a model it has just composed). `other`
+    /// gives the tensors that are not stored (NXDB-83: a recipe is hashed without writing its tensors).
+    pub(crate) fn stream_hash(&self, other: Option<&TensorSource<'_>>) -> Result<(u64, String), String> {
+        let (n, sha, _) = self.rebuild_unchecked(std::io::sink(), other)?;
         Ok((n, sha))
     }
 
-    fn rebuild_unchecked<W: Write>(&self, w: W) -> Result<(u64, String, W), String> {
+    fn rebuild_unchecked<W: Write>(&self, w: W, other: Option<&TensorSource<'_>>) -> Result<(u64, String, W), String> {
         let mut out = HashOut {
             inner: w,
             h: Sha256::new(),
@@ -1099,15 +1112,19 @@ impl Model {
         gap(&mut out, 0)?;
         let mut open: Option<(String, PartitionReader)> = None;
         for (i, t) in s.tensors.iter().enumerate() {
-            if open.as_ref().is_none_or(|(p, _)| p != &t.part) {
-                open = Some((t.part.clone(), self.part(&t.part)?));
-            }
-            let (_, r) = open.as_mut().expect("opened above");
             let mut n = 0u64;
-            for name in segment_names(t) {
-                n += r
-                    .copy_segment(&name, &mut out)
-                    .map_err(|e| format!("{}: {e}", t.name))?;
+            if let Some(written) = other.map(|f| f(t, &mut out)).transpose()?.flatten() {
+                n = written;
+            } else {
+                if open.as_ref().is_none_or(|(p, _)| p != &t.part) {
+                    open = Some((t.part.clone(), self.part(&t.part)?));
+                }
+                let (_, r) = open.as_mut().expect("opened above");
+                for name in segment_names(t) {
+                    n += r
+                        .copy_segment(&name, &mut out)
+                        .map_err(|e| format!("{}: {e}", t.name))?;
+                }
             }
             if n != t.bytes {
                 return Err(format!("{}: stored size differs from the schema", t.name));
@@ -1170,7 +1187,11 @@ impl Model {
     ///
     /// # Errors
     /// An unknown table, layer, role, or an index past the end.
-    pub fn selective_cost(&self, rows: &[(String, u64)], experts: &[(u32, String, u64)]) -> Result<SelectiveCost, String> {
+    pub fn selective_cost(
+        &self,
+        rows: &[(String, u64)],
+        experts: &[(u32, String, u64)],
+    ) -> Result<SelectiveCost, String> {
         let mut dense = 0u64;
         let mut model = 0u64;
         for t in &self.schema.tensors {
@@ -1486,7 +1507,12 @@ mod tests {
         import_gguf(&d.join("m.gguf"), &d.join("model")).unwrap();
         let m = Model::open(&d.join("model")).unwrap();
         let e2 = m.read_expert(0, "ffn_gate_exps.weight", 2).unwrap();
-        let t = m.schema.tensors.iter().find(|t| t.name == "blk.0.ffn_gate_exps.weight").unwrap();
+        let t = m
+            .schema
+            .tensors
+            .iter()
+            .find(|t| t.name == "blk.0.ffn_gate_exps.weight")
+            .unwrap();
         assert_eq!(e2.len() as u64, t.bytes / 4);
         // The expert equals that slice of the source GGUF's tensor bytes.
         let src = std::fs::read(d.join("m.gguf")).unwrap();
@@ -1497,7 +1523,10 @@ mod tests {
         assert!(m.read_expert(0, "attn_q.weight", 0).is_err());
 
         let c = m
-            .selective_cost(&[("token_embd.weight".into(), 3)], &[(0, "ffn_gate_exps.weight".into(), 2)])
+            .selective_cost(
+                &[("token_embd.weight".into(), 3)],
+                &[(0, "ffn_gate_exps.weight".into(), 2)],
+            )
             .unwrap();
         assert!(c.needed_bytes < c.model_bytes && c.fraction_read > 0.0 && c.fraction_read < 1.0);
         assert_eq!(c.needed_bytes, c.dense_bytes + c.selected_bytes);
@@ -1507,12 +1536,20 @@ mod tests {
         let mut b = std::fs::read(&p).unwrap();
         let mlen = u64::from_le_bytes(b[16..24].try_into().unwrap()) as usize;
         let man: serde_json::Value = serde_json::from_slice(&b[24..24 + mlen]).unwrap();
-        let seg = man["segments"].as_array().unwrap().iter().find(|s| s["name"] == "ffn_gate_exps.weight/e0001").unwrap();
+        let seg = man["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "ffn_gate_exps.weight/e0001")
+            .unwrap();
         b[seg["offset"].as_u64().unwrap() as usize + 1] ^= 0xFF;
         std::fs::write(&p, b).unwrap();
         let m = Model::open(&d.join("model")).unwrap();
         assert!(m.read_expert(0, "ffn_gate_exps.weight", 1).is_err());
-        assert!(m.read_expert(0, "ffn_gate_exps.weight", 2).is_ok(), "other experts are unaffected");
+        assert!(
+            m.read_expert(0, "ffn_gate_exps.weight", 2).is_ok(),
+            "other experts are unaffected"
+        );
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1573,5 +1610,4 @@ mod tests {
         assert_eq!(tpl.stop_words, vec!["</s>"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 }

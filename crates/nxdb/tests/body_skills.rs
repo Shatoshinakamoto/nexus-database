@@ -5,19 +5,21 @@
 //! compile, parameters for typed text, a full run, divergence stops the run and replans, wrong start refused,
 //! reliability counts, export / import with the digest check, typed text never stored, the MCP tools. Plus the NXDB
 //! parts: skills and their counts live in the hash-chained journal (reopen, fold, verify, history at a moment), a
-//! read-only body refuses runs, and forgetting a skill ends its runs.
+//! read-only body refuses runs, and forgetting a skill ends its runs. NXDB-70: a run that was cut goes on.
 //!
 //! Security tests: CWE-359 (typed argument absent from every file of the body folder), CWE-20 (unknown / oversized
 //! arguments, bad names), CWE-345 (tampered export refused; unknown fields refused), OWASP LLM06 (skill write tools
-//! hidden without --allow-write).
+//! hidden without --allow-write; an action that cannot be undone is not handed out again after a cut).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use nxdb::body::Body;
 use nxdb::body_atlas::{Action, UiNode};
-use nxdb::body_skills::RunStatus;
+use nxdb::body_records::{RecSet, RecordsView};
+use nxdb::body_skills::{canonical, NextStep, RunStatus, MAX_RUNS};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 /// A body in its own temp folder, removed when dropped.
 struct TmpBody(PathBuf);
@@ -370,7 +372,27 @@ fn mcp_skill_tools() {
         st = call("skill_observe", json!({"run": run, "observed": id}));
     }
     assert_eq!(st["status"], json!("done"));
-    assert_eq!(call("skill_list", json!({}))["skills"][0]["ok"], json!(1));
+    let list = call("skill_list", json!({}));
+    assert_eq!(list["skills"][0]["ok"], json!(1));
+    assert!(list.get("unfinished").is_none());
+    // NXDB-70: a restarted server lists the run that was open and goes on with it.
+    let args = json!({"text_1": "y.txt"});
+    let run = call(
+        "skill_begin",
+        json!({"name": "save-as", "current": ids[0], "args": args}),
+    )["run"]
+        .clone();
+    drop(s);
+    let s = server(true);
+    let call = |n: &str, a: serde_json::Value| s.call(n, a.as_object().unwrap()).unwrap();
+    let left = &call("skill_list", json!({"app": "ed"}))["unfinished"];
+    assert_eq!((&left[0]["run"], &left[0]["skill"]), (&run, &json!("save-as")));
+    assert!(call("skill_list", json!({"intent": "print"}))
+        .get("unfinished")
+        .is_none());
+    let st = call("skill_resume", json!({"run": run, "observed": ids[1], "args": args}));
+    assert_eq!((&st["status"], &st["index"]), (&json!("next"), &json!(1)));
+    call("skill_abort", json!({"run": run}));
     assert_eq!(
         s.call(
             "skill_begin",
@@ -431,6 +453,436 @@ fn cli_skill_commands() {
     let _ = std::fs::remove_file(&f);
     assert_eq!(ok(&["body", "skill", "list", dir]), json!([]));
     assert!(ok(&["body", "verify", dir])["checkpoint_matches"].as_bool().unwrap());
+}
+
+fn text(v: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([("text_1".to_string(), v.to_string())])
+}
+
+/// What `skill_begin`, `skill_observe` or `skill_resume` handed out.
+fn next(s: RunStatus) -> NextStep {
+    match s {
+        RunStatus::Next(n) => n,
+        x => panic!("{x:?}"),
+    }
+}
+
+/// NXDB-70: the body is closed in the middle of a run (as after a restart) and opened again.
+#[test]
+fn nxdb70_a_cut_run_goes_on_where_it_was() {
+    let (t, mut b) = new_body("cut");
+    let ids = app(&mut b, 3);
+    b.skill_compile("save-as", &ids[0], &ids[4], 3).unwrap();
+    let reopen = |b: Body| {
+        drop(b);
+        Body::open_rw(&t.0).unwrap()
+    };
+    let run = b.skill_begin("save-as", &ids[0], text("first-secret.txt")).unwrap().run;
+    next(b.skill_observe(&run, &ids[1]).unwrap());
+    next(b.skill_observe(&run, &ids[2]).unwrap());
+    // Cut before the text was typed.
+    let mut b = reopen(b);
+    assert_eq!(b.skill_observe(&run, &ids[3]).unwrap_err(), "unknown_run");
+    let left = b.skill_unfinished().unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!((&left[0].run, left[0].skill.as_str()), (&run, "save-as"));
+    assert_eq!((left[0].index, left[0].of), (2, 4));
+    assert_eq!(b.skill_resume("0", &ids[2], text("x")).unwrap_err(), "unknown_run");
+    // The text was never kept, so it must be given again.
+    assert_eq!(
+        b.skill_resume(&run, &ids[2], BTreeMap::new()).unwrap_err(),
+        "missing_argument"
+    );
+    let n = next(b.skill_resume(&run, &ids[2], text("second-secret.txt")).unwrap());
+    assert_eq!((n.index, n.of, n.maybe_done), (2, 4, false));
+    assert_eq!(n.text.as_deref(), Some("second-secret.txt"));
+    // Cut again, this time after the text was typed: the screen tells, and no text is needed any more.
+    let mut b = reopen(b);
+    let n = next(b.skill_resume(&run, &ids[3], BTreeMap::new()).unwrap());
+    assert_eq!((n.index, n.action.kind.as_str()), (3, "key"));
+    // Cut after the last action: the run is done.
+    let mut b = reopen(b);
+    let done = b.skill_resume(&run, &ids[4], BTreeMap::new()).unwrap();
+    assert!(matches!(done, RunStatus::Done { skill, .. } if skill == "save-as"));
+    assert_eq!(b.skill_unfinished().unwrap(), []);
+    assert_eq!(
+        b.skill_resume(&run, &ids[4], BTreeMap::new()).unwrap_err(),
+        "unknown_run"
+    );
+    let k = b.skills().unwrap().get("save-as").unwrap();
+    assert_eq!((k.ok, k.fail), (1, 0), "one run, counted once");
+    b.fold().unwrap();
+    drop(b);
+    let raw = all_bytes(&t.0);
+    assert!(
+        !raw.windows(6).any(|w| w == b"secret"),
+        "typed text must never be stored"
+    );
+}
+
+/// NXDB-70: another screen, an abandoned run, a skill that is gone or not the same, and a reader.
+#[test]
+fn nxdb70_a_cut_run_ends_when_it_cannot_go_on() {
+    let (t, mut b) = new_body("cut-ends");
+    let ids = app(&mut b, 3);
+    let export = |b: &mut Body| {
+        b.skill_compile("save-as", &ids[0], &ids[4], 3).unwrap();
+        b.skills().unwrap().export("save-as").unwrap()
+    };
+    let first = export(&mut b);
+    let mut runs = Vec::new();
+    for _ in 0..3 {
+        runs.push(b.skill_begin("save-as", &ids[0], text("a.txt")).unwrap().run);
+    }
+    drop(b);
+    // Only a writer can go on; a reader sees the runs.
+    let mut ro = Body::open(&t.0).unwrap();
+    assert_eq!(ro.skill_unfinished().unwrap().len(), 3);
+    assert_eq!(
+        ro.skill_resume(&runs[0], &ids[0], text("a.txt")).unwrap_err(),
+        "read_only"
+    );
+    drop(ro);
+    let mut b = Body::open_rw(&t.0).unwrap();
+    // Another screen: diverged, with a way from there, and counted. No text is asked for first.
+    match b.skill_resume(&runs[0], &ids[2], BTreeMap::new()).unwrap() {
+        RunStatus::Diverged { expected, replan, .. } => {
+            assert_eq!(expected, ids[1]);
+            assert_eq!(replan.unwrap().steps.len(), 2);
+        }
+        x => panic!("{x:?}"),
+    }
+    // A cut run can be abandoned without being resumed first.
+    b.skill_abort(&runs[1]).unwrap();
+    assert_eq!(b.skill_abort(&runs[1]).unwrap_err(), "unknown_run");
+    assert_eq!(b.skills().unwrap().get("save-as").unwrap().fail, 2);
+    assert_eq!(b.skill_unfinished().unwrap().len(), 1);
+    // Forgetting the skill ends its runs, also when a skill of the same name comes back.
+    b.skill_forget("save-as").unwrap();
+    assert_eq!(export(&mut b), first);
+    assert_eq!(
+        b.skill_resume(&runs[2], &ids[0], text("a.txt")).unwrap_err(),
+        "unknown_run"
+    );
+    // SECURITY: a position that names other content of the skill is not used (CWE-345).
+    let run = b.skill_begin("save-as", &ids[0], text("a.txt")).unwrap().run;
+    let mut at = b.stores().unwrap().get("skill_run", &run).unwrap();
+    at["digest"] = json!("0".repeat(64));
+    b.stores_write(vec![RecSet::put("skill_run", &run, at)]).unwrap();
+    assert_eq!(
+        b.skill_resume(&run, &ids[0], text("a.txt")).unwrap_err(),
+        "skill_changed"
+    );
+}
+
+/// NXDB-70, OWASP LLM06: the run is cut at "Send". Nobody knows whether it was pressed, so it is not handed out again.
+#[test]
+fn nxdb70_an_action_that_cannot_be_undone_is_not_handed_out_again() {
+    let (t, mut b) = new_body("cut-send");
+    let ids: Vec<String> = ["Draft", "Ready", "Sent", "Inbox"]
+        .iter()
+        .map(|n| b.observe_tree("mail", &screen(n, &["Send"])).unwrap().id)
+        .collect();
+    let acts = [
+        act("click", "button:Check"),
+        act("click", "button:Send"),
+        act("click", "button:Close"),
+    ];
+    for _ in 0..3 {
+        for (k, a) in acts.iter().enumerate() {
+            b.record(&ids[k], a, &ids[k + 1], true).unwrap();
+        }
+    }
+    b.skill_compile("send", &ids[0], &ids[3], 3).unwrap();
+    let run = b.skill_begin("send", &ids[0], BTreeMap::new()).unwrap().run;
+    // Without a cut the step is handed out as always (the executor asks the person).
+    assert_eq!(next(b.skill_observe(&run, &ids[1]).unwrap()).action, acts[1]);
+    drop(b);
+    let mut b = Body::open_rw(&t.0).unwrap();
+    for _ in 0..2 {
+        match b.skill_resume(&run, &ids[1], BTreeMap::new()).unwrap() {
+            RunStatus::AskPerson(n) => assert_eq!((n.index, n.action), (1, acts[1].clone())),
+            x => panic!("{x:?}"),
+        }
+        assert_eq!(b.skill_observe(&run, &ids[2]).unwrap_err(), "unknown_run", "not open");
+    }
+    // The person has pressed it (or it had been pressed): the run goes on after it.
+    let n = next(b.skill_resume(&run, &ids[2], BTreeMap::new()).unwrap());
+    assert_eq!((n.index, &n.action), (2, &acts[2]));
+    let done = b.skill_observe(&run, &ids[3]).unwrap();
+    assert!(matches!(done, RunStatus::Done { .. }));
+    let answer = serde_json::to_value(RunStatus::AskPerson(n)).unwrap();
+    assert_eq!(answer["status"], json!("ask_person"));
+}
+
+/// NXDB-70, OWASP LLM06: the step that cannot be undone leaves the screen as it is (text typed into "Send to"). The screen
+/// never tells, so the person says that it is done; the run goes on after it, and only once.
+#[test]
+fn nxdb70_the_person_ends_a_step_that_the_screen_does_not_show() {
+    let (t, mut b) = new_body("cut-field");
+    let ids: Vec<String> = ["Inbox", "Transfer", "Sent"]
+        .iter()
+        .map(|n| b.observe_tree("bank", &screen(n, &["Go"])).unwrap().id)
+        .collect();
+    let (new, to) = (act("click", "button:New"), act("type", "edit:Send to"));
+    let (note, send) = (act("type", "edit:Note"), act("click", "button:Send"));
+    for _ in 0..3 {
+        b.record(&ids[0], &new, &ids[1], true).unwrap();
+        b.record(&ids[1], &to, &ids[1], true).unwrap();
+        b.record(&ids[1], &note, &ids[1], true).unwrap();
+        b.record(&ids[1], &send, &ids[2], true).unwrap();
+    }
+    let typing = nxdb::body_skills::Typing::Include;
+    b.skill_compile_with("pay", &ids[0], &ids[2], 3, None, typing).unwrap();
+    let texts = || BTreeMap::from([("text_1", "ann"), ("text_2", "rent")].map(|(k, v)| (k.to_string(), v.to_string())));
+    let run = b.skill_begin("pay", &ids[0], texts()).unwrap().run;
+    assert_eq!(b.skill_step_done(&run, 0).unwrap_err(), "screen_shows_it");
+    assert_eq!(next(b.skill_observe(&run, &ids[1]).unwrap()).action, to);
+    drop(b);
+    let mut b = Body::open_rw(&t.0).unwrap();
+    let asked = |b: &mut Body, index: usize| match b.skill_resume(&run, &ids[1], texts()).unwrap() {
+        RunStatus::AskPerson(n) => assert_eq!((n.index, n.text), (index, None)),
+        x => panic!("{x:?}"),
+    };
+    asked(&mut b, 1);
+    asked(&mut b, 1);
+    drop(b);
+
+    // On the command line: the runs with their steps, then the person's word. Given twice, it changes nothing more.
+    let nxdb = |args: &[&str]| {
+        let bin = env!("CARGO_BIN_EXE_nxdb");
+        let all = [&["body", "skill", args[0], t.0.to_str().unwrap()], &args[1..]].concat();
+        let o = std::process::Command::new(bin).args(all).output().unwrap();
+        let out = serde_json::from_slice(&o.stdout).unwrap_or(serde_json::Value::Null);
+        (o.status.code(), out, String::from_utf8(o.stderr).unwrap())
+    };
+    let (_, runs, _) = nxdb(&["runs"]);
+    assert_eq!((&runs[0]["run"], &runs[0]["index"]), (&json!(run), &json!(1)));
+    assert_eq!(
+        (&runs[0]["action"], &runs[0]["screen_stays"]),
+        (&json!(to), &json!(true))
+    );
+    assert_eq!(nxdb(&["step-done", &run, "one"]).0, Some(2));
+    assert_eq!(nxdb(&["step-done", &run]).0, Some(2));
+    let (code, said, _) = nxdb(&["step-done", &run, "1"]);
+    assert_eq!((code, &said["next"]), (Some(0), &json!(2)));
+    let (code, _, err) = nxdb(&["step-done", &run, "1"]);
+    assert!(code == Some(1) && err.contains("run_moved"), "{err}");
+    assert_eq!(nxdb(&["step-done", &run, "2"]).0, Some(1), "not handed out yet");
+
+    // The next step was not handed out yet, so it is handed out as always, not as one that may have been done.
+    let mut b = Body::open_rw(&t.0).unwrap();
+    let n = next(b.skill_resume(&run, &ids[1], texts()).unwrap());
+    assert_eq!((n.index, n.text.as_deref(), n.maybe_done), (2, Some("rent"), false));
+    assert!(next(b.skill_resume(&run, &ids[1], texts()).unwrap()).maybe_done);
+    assert_eq!(next(b.skill_observe(&run, &ids[1]).unwrap()).action, send);
+    let done = b.skill_observe(&run, &ids[2]).unwrap();
+    assert!(matches!(done, RunStatus::Done { .. }));
+    assert_eq!(b.skill_step_done(&run, 3).unwrap_err(), "unknown_run");
+    assert_eq!(b.skills().unwrap().get("pay").unwrap().ok, 1);
+    drop(b);
+    assert!(Body::verify(&t.0).unwrap().checkpoint_matches);
+}
+
+/// NXDB-70: a step of an imported skill that leaves the screen as it is.
+#[test]
+fn nxdb70_a_step_that_does_not_change_the_screen_may_have_been_done() {
+    let (t, mut b) = new_body("cut-same");
+    let ids = app(&mut b, 3);
+    b.skill_compile("save-as", &ids[0], &ids[4], 3).unwrap();
+    let mut skill = b.skills().unwrap().export("save-as").unwrap()["skill"].take();
+    skill["name"] = json!("again");
+    let mut same = skill["steps"][2].clone();
+    same["expect_to"] = same["expect_from"].clone();
+    skill["steps"].as_array_mut().unwrap().insert(2, same);
+    let hash = Sha256::digest(canonical(&skill));
+    let sha256: String = hash.iter().map(|x| format!("{x:02x}")).collect();
+    b.skill_import(&json!({"skill": skill, "sha256": sha256}), false)
+        .unwrap();
+    let run = b.skill_begin("again", &ids[0], text("a.txt")).unwrap().run;
+    next(b.skill_observe(&run, &ids[1]).unwrap());
+    let first = next(b.skill_observe(&run, &ids[2]).unwrap());
+    assert!(!first.maybe_done && serde_json::to_value(&first).unwrap().get("maybe_done").is_none());
+    drop(b);
+    let mut b = Body::open_rw(&t.0).unwrap();
+    let n = next(b.skill_resume(&run, &ids[2], text("a.txt")).unwrap());
+    assert!(n.maybe_done && n.index == 2);
+    assert_eq!(serde_json::to_value(&n).unwrap()["maybe_done"], json!(true));
+}
+
+/// Point 56: text typed into fields and a ticked box do not change the screen, so a route does not hold them. The
+/// compile asks about the text, puts it in or leaves it out as told, and names what the skill does not do.
+#[test]
+fn typing_that_does_not_change_the_screen_is_never_left_out_without_a_word() {
+    use nxdb::body_skills::Typing;
+    let (t, mut b) = new_body("typing");
+    let ids: Vec<String> = ["Inbox", "Compose", "Sent"]
+        .iter()
+        .map(|n| b.observe_tree("mail", &screen(n, &["Go"])).unwrap().id)
+        .collect();
+    let (to, subject) = (act("type", "edit:To"), act("type", "edit:Subject"));
+    let (tick, send) = (act("click", "checkbox:Copy to me"), act("click", "button:Send"));
+    for _ in 0..3 {
+        b.record(&ids[0], &act("click", "button:New"), &ids[1], true).unwrap();
+        // In the order of the form, which is not the order of the alphabet.
+        for a in [&to, &subject, &tick] {
+            b.record(&ids[1], a, &ids[1], true).unwrap();
+        }
+        b.record(&ids[1], &send, &ids[2], true).unwrap();
+        // On the last screen: after the skill, so it is no question, but it is named.
+        b.record(&ids[2], &act("type", "edit:Search"), &ids[2], true).unwrap();
+    }
+    let (from, goal) = (ids[0].clone(), ids[2].clone());
+    let seq = b.status().unwrap().seq;
+    assert_eq!(b.skill_compile("mail", &from, &goal, 3).unwrap_err(), "typing_left_out");
+    assert_eq!(b.status().unwrap().seq, seq, "nothing was written");
+
+    let c = b
+        .skill_compile_with("mail", &from, &goal, 3, None, Typing::Include)
+        .unwrap();
+    let steps: Vec<&str> = c.skill.steps.iter().map(|s| s.action.target.as_str()).collect();
+    assert_eq!(steps, ["button:New", "edit:To", "edit:Subject", "button:Send"]);
+    assert_eq!(c.skill.params, ["text_1", "text_2"]);
+    let out = serde_json::to_value(&c).unwrap();
+    assert_eq!(out["name"], json!("mail"));
+    let search = act("type", "edit:Search");
+    let left = json!([{"state": ids[2], "action": search}, {"state": ids[1], "action": tick}]);
+    assert_eq!(out["left_out"], left);
+    // The run asks for both texts and types them before it presses "Send".
+    let only_one = BTreeMap::from([("text_1".to_string(), "ann".to_string())]);
+    assert_eq!(b.skill_begin("mail", &from, only_one).unwrap_err(), "missing_argument");
+    let both = [("text_1", "ann"), ("text_2", "Lunch")].map(|(k, v)| (k.to_string(), v.to_string()));
+    let run = b.skill_begin("mail", &from, BTreeMap::from(both)).unwrap().run;
+    let typed: Vec<Option<String>> = (0..3)
+        .map(|_| next(b.skill_observe(&run, &ids[1]).unwrap()).text)
+        .collect();
+    assert_eq!(typed, [Some("ann".to_string()), Some("Lunch".to_string()), None]);
+
+    // Left out on request: said, not silent.
+    let c = b
+        .skill_compile_with("bare", &from, &goal, 3, None, Typing::Skip)
+        .unwrap();
+    assert_eq!(c.skill.steps.len(), 2);
+    let named: Vec<&Action> = c.left_out.iter().map(|l| &l.action).collect();
+    assert_eq!(named, [&to, &subject, &search, &tick]);
+
+    // Text that was typed less often than asked for is no proof either.
+    b.record(&ids[1], &act("type", "edit:Bcc"), &ids[1], true).unwrap();
+    let more = b.skill_compile_with("more", &from, &goal, 3, None, Typing::Include);
+    assert_eq!(more.unwrap_err(), "not_proven");
+    // The skills are ordinary ones: exported, forgotten, imported, and the journal still proves itself.
+    let export = b.skills().unwrap().export("mail").unwrap();
+    b.skill_forget("mail").unwrap();
+    b.skill_import(&export, false).unwrap();
+    drop(b);
+    assert!(Body::verify(&t.0).unwrap().checkpoint_matches);
+
+    // The program says it in words, and takes the answer.
+    let nxdb = |more: &[&str]| {
+        let base = [
+            "body",
+            "skill",
+            "compile",
+            t.0.to_str().unwrap(),
+            "cli",
+            "--from",
+            &from,
+            "--goal",
+            &goal,
+        ];
+        let bin = env!("CARGO_BIN_EXE_nxdb");
+        let o = std::process::Command::new(bin).args(base).args(more).output().unwrap();
+        (
+            o.status.code(),
+            String::from_utf8(o.stdout).unwrap(),
+            String::from_utf8(o.stderr).unwrap(),
+        )
+    };
+    let (code, _, err) = nxdb(&[]);
+    assert_eq!(code, Some(1));
+    assert!(
+        err.contains("Nothing was compiled") && err.contains("--typing include"),
+        "{err}"
+    );
+    assert_eq!(nxdb(&["--typing", "maybe"]).0, Some(2));
+    let (code, out, err) = nxdb(&["--typing", "skip"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("left_out") && out.contains("edit:Bcc"), "{out}");
+}
+
+/// Text that opens a list of suggestions, from which a step leads back, does not lie on the route either: it is asked for
+/// and named. A field that is the route's own step on one screen is not counted a second time.
+#[test]
+fn typing_that_opens_another_screen_for_a_moment_is_named_too() {
+    use nxdb::body_skills::Typing;
+    let (t, mut b) = new_body("typing-list");
+    let ids: Vec<String> = ["Inbox", "Compose", "Suggestions", "Sent"]
+        .iter()
+        .map(|n| b.observe_tree("mail", &screen(n, &["Go"])).unwrap().id)
+        .collect();
+    let (to, pick) = (act("type", "edit:To"), act("click", "button:Ann"));
+    let (new, send) = (act("click", "button:New"), act("click", "button:Send"));
+    for _ in 0..3 {
+        b.record(&ids[0], &new, &ids[1], true).unwrap();
+        b.record(&ids[1], &to, &ids[2], true).unwrap();
+        b.record(&ids[2], &pick, &ids[1], true).unwrap();
+        b.record(&ids[1], &send, &ids[3], true).unwrap();
+    }
+    let mut make = |name: &str, goal: &str, typing| b.skill_compile_with(name, &ids[0], goal, 3, None, typing);
+    assert_eq!(make("mail", &ids[3], Typing::Ask).unwrap_err(), "typing_left_out");
+    for (name, typing) in [("all", Typing::Include), ("bare", Typing::Skip)] {
+        let c = make(name, &ids[3], typing).unwrap();
+        assert_eq!(c.skill.steps.len(), 2);
+        let left = serde_json::to_value(&c).unwrap()["left_out"].take();
+        assert_eq!(left, json!([{"state": ids[1], "action": to, "to": ids[2]}]));
+    }
+    // Up to the list, the typing is the route's own step: nothing is left out, and it is typed once.
+    let c = make("list", &ids[2], Typing::Ask).unwrap();
+    assert_eq!((c.skill.params.len(), c.left_out.len()), (1, 0));
+    // The same when the field stayed on the screen at another time (nothing to suggest).
+    for _ in 0..3 {
+        b.record(&ids[1], &to, &ids[1], true).unwrap();
+    }
+    let c = b.skill_compile_with("list2", &ids[0], &ids[2], 3, None, Typing::Include);
+    assert_eq!(c.unwrap().skill.params.len(), 1);
+    // To the end, it is now a step that a skill can hold, and it is not named a second time.
+    let c = b
+        .skill_compile_with("mail2", &ids[0], &ids[3], 3, None, Typing::Include)
+        .unwrap();
+    assert_eq!((c.skill.params.len(), c.left_out.len()), (1, 0));
+    drop(b);
+    let args = ["--from", &ids[0], "--goal", &ids[3], "--typing", "skip"];
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_nxdb"))
+        .args(["body", "skill", "compile", t.0.to_str().unwrap(), "cli"])
+        .args(args)
+        .output()
+        .unwrap();
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert!(
+        o.status.success() && err.contains("does not type into \"edit:To\""),
+        "{err}"
+    );
+}
+
+/// NXDB-70 (CWE-400): positions nobody comes back to give way, oldest first; open runs stay.
+#[test]
+fn nxdb70_kept_positions_are_bounded() {
+    let (t, mut b) = new_body("cut-many");
+    let ids = app(&mut b, 3);
+    b.skill_compile("save-as", &ids[0], &ids[4], 3).unwrap();
+    let begin = |b: &mut Body| b.skill_begin("save-as", &ids[0], text("a.txt")).map(|n| n.run);
+    let old: Vec<String> = (0..MAX_RUNS).map(|_| begin(&mut b).unwrap()).collect();
+    assert_eq!(begin(&mut b).unwrap_err(), "too_many_runs");
+    drop(b);
+    let mut b = Body::open_rw(&t.0).unwrap();
+    let new: Vec<String> = (0..3).map(|_| begin(&mut b).unwrap()).collect();
+    let left = b.skill_unfinished().unwrap();
+    assert_eq!(left.len(), MAX_RUNS);
+    let held = |r: &String| left.iter().any(|u| u.run == *r);
+    assert!(new.iter().all(held));
+    assert_eq!(old.iter().filter(|r| held(r)).count(), MAX_RUNS - 3);
+    b.skill_forget("save-as").unwrap();
+    assert_eq!(b.stores().unwrap().count("skill_run"), 0);
 }
 
 /// ENW-34: a renamed control is resolved by closest name in the run only; the stored skill is unchanged.
@@ -537,5 +989,105 @@ fn nxdb71_hard_executor_vectors() {
     assert_eq!(
         b.skill_begin("missing-skill", &ids[0], BTreeMap::new()).unwrap_err(),
         "unknown_skill"
+    );
+}
+
+/// Point 67: the way back from the text can have more than one step (pick from a list, then confirm). Then the compile does
+/// not stop, because a search that opened its results looks the same, but it names the text and the command warns.
+#[test]
+fn typing_that_comes_back_after_more_steps_is_named() {
+    let (t, mut b) = new_body("typing-far");
+    let ids: Vec<String> = ["Form", "List", "Picked", "Saved", "Found", "Hint"]
+        .iter()
+        .map(|n| b.observe_tree("crm", &screen(n, &["Go"])).unwrap().id)
+        .collect();
+    let (customer, search) = (act("type", "edit:Customer"), act("type", "edit:Search"));
+    for _ in 0..3 {
+        b.record(&ids[0], &customer, &ids[1], true).unwrap();
+        b.record(&ids[1], &act("click", "row:Ann"), &ids[2], true).unwrap();
+        b.record(&ids[2], &act("click", "button:OK"), &ids[0], true).unwrap();
+        b.record(&ids[0], &act("click", "button:Save"), &ids[3], true).unwrap();
+        // Text that nothing led back from is another way, not a part of this one.
+        b.record(&ids[0], &search, &ids[4], true).unwrap();
+    }
+    // A way back that did not work is none.
+    b.record(&ids[4], &act("click", "button:Back"), &ids[0], false).unwrap();
+    let c = b
+        .skill_compile_with("save", &ids[0], &ids[3], 3, None, nxdb::body_skills::Typing::Ask)
+        .unwrap();
+    assert_eq!(c.skill.steps.len(), 1);
+    let left = serde_json::to_value(&c).unwrap()["left_out"].take();
+    assert_eq!(left, json!([{"state": ids[0], "action": customer, "to": ids[1]}]));
+    drop(b);
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_nxdb"))
+        .args(["body", "skill", "compile", t.0.to_str().unwrap(), "cli"])
+        .args(["--from", &ids[0], "--goal", &ids[3]])
+        .output()
+        .unwrap();
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert!(
+        o.status.success() && err.contains("does not type into \"edit:Customer\""),
+        "{err}"
+    );
+    assert!(!err.contains("edit:Search"), "{err}");
+}
+
+/// The skill of a demonstration is what the person showed, not a shorter way that the map knows: that way could go on
+/// without the text. A refused compile records nothing.
+#[test]
+fn a_demo_skill_holds_the_steps_that_were_shown() {
+    use nxdb::body_demo::{compile_to_skill, record_demo, DemoStepInput};
+    use nxdb::body_skills::Typing;
+    let (_t, mut b) = new_body("demo-way");
+    let ids: Vec<String> = ["Compose", "People", "Sent"]
+        .iter()
+        .map(|n| b.observe_tree("mail", &screen(n, &["Go"])).unwrap().id)
+        .collect();
+    // The map knows the direct way well.
+    for _ in 0..5 {
+        b.record(&ids[0], &act("click", "button:Send"), &ids[2], true).unwrap();
+    }
+    let step = |from: usize, action: Action, to: usize| DemoStepInput {
+        from_state: ids[from].clone(),
+        typed_input: (action.kind == "type").then(|| "ann".to_string()),
+        action,
+        to_state: ids[to].clone(),
+    };
+    let shown = [
+        step(0, act("type", "edit:To"), 1),
+        step(1, act("click", "row:Ann"), 0),
+        step(0, act("click", "button:Send"), 2),
+    ];
+    record_demo(&mut b, "d1", "mail", true, &shown, None).unwrap();
+    let c = compile_to_skill(&mut b, "d1", "send", Typing::Ask).unwrap();
+    let got: Vec<&str> = c.skill.steps.iter().map(|s| s.action.target.as_str()).collect();
+    assert_eq!(got, ["edit:To", "row:Ann", "button:Send"]);
+    assert_eq!((c.skill.params.len(), c.left_out.len()), (1, 0));
+
+    b.record(&ids[0], &act("type", "edit:Bcc"), &ids[0], true).unwrap();
+    let seq = b.status().unwrap().seq;
+    let e = compile_to_skill(&mut b, "d1", "again", Typing::Ask);
+    assert_eq!(e.unwrap_err(), "typing_left_out");
+    assert_eq!(b.status().unwrap().seq, seq);
+}
+
+/// The list of what a skill leaves out has an end: typed text comes first, and the rest is counted.
+#[test]
+fn a_long_list_of_what_is_left_out_names_text_first() {
+    let (_t, mut b) = new_body("left-long");
+    let ids = app(&mut b, 1);
+    for i in 0..70 {
+        b.record(&ids[0], &act("click", &format!("checkbox:c{i}")), &ids[0], true)
+            .unwrap();
+    }
+    b.record(&ids[0], &act("type", "edit:Zip"), &ids[0], true).unwrap();
+    let c = b
+        .skill_compile_with("new", &ids[0], &ids[1], 1, None, nxdb::body_skills::Typing::Skip)
+        .unwrap();
+    let c = serde_json::to_value(&c).unwrap();
+    assert_eq!(c["left_out"][0]["action"]["target"], json!("edit:Zip"));
+    assert_eq!(
+        (c["left_out"].as_array().unwrap().len(), &c["left_out_more"]),
+        (64, &json!(7))
     );
 }

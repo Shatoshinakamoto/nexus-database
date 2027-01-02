@@ -124,7 +124,8 @@ nxdb: signature check failed: root_mismatch
 | `bad_signature` | Someone changed the signature file, for example the label |
 | `revoked_key` | You listed this key as no longer valid |
 | `segment chunk 0 does not match its hash` | The file is damaged or was changed |
-| `damaged_partition` | You tried to sign a damaged file. Nothing was signed |
+| `byte 273728 of the file belongs to no segment and is not empty: something was added to the file` | Someone wrote data between or behind the parts of the file. Make or copy the file again |
+| `damaged_partition` | You tried to sign a file with one of these two faults. Nothing was signed |
 | `key_not_private` | Others can read or change your private key file, so it was not used. The message says what to do |
 
 ## Keep a list of keys
@@ -197,7 +198,8 @@ All three commands end with exit code 1 when the chain is broken, and when they 
 - The private key file is made for your account only, on Linux and on Windows (CWE-732). It is never printed (CWE-522).
   On Linux and macOS a key file that others can read or change is refused. The program does not change the rights
   itself, because it cannot know if somebody has already copied the key.
-- `nxdb sign` reads every block before it signs and refuses a damaged file (CWE-354).
+- `nxdb sign` reads every block before it signs and refuses a damaged file (CWE-354). Like `nxdb verify`, it also looks at
+  the room between and behind the parts, which no hash covers and which must be empty (NIST SI-7).
 - A signature dated more than five minutes in the future is refused.
 - Signature files and notes are only written under new names, never over an old file (CWE-367).
 - After the full read the program compares the signed root once more with the file it has just read.
@@ -214,8 +216,9 @@ All three commands end with exit code 1 when the chain is broken, and when they 
 - The hash chain of a log has no key. Someone who can write to the log can make a new chain that fits. A noted hash shows
   that, but it says nothing about lines that were written after you noted it. `nxdb store log` takes no noted hash, so
   keep a copy of that log on another computer.
-- Between the blocks of a file lies unused space that no hash covers. A changed byte there goes unnoticed. It is not part
-  of the content, and no command reads it as content.
+- Zeros that somebody adds at the end of a file are not reported, because they hold no data.
+- A command that reads one part, such as `nxdb cat`, checks that part and not the empty room around it. Data that was
+  added there is found by `nxdb verify`, and no command hands it out as content.
 :::
 
 :::code Where this lives in the code

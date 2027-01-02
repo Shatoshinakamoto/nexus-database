@@ -48,10 +48,10 @@ just as random.
 NXDB_SERVE_TOKEN="$(cat token.txt)" nxdb serve notes
 ```
 
-It prints nothing and waits. If it ends at once with `is not a store`, you are in another folder. The token reaches the
-server through the *environment*, a list of values that a program gets at the start, so it does not show in the list of
-running programs. The server listens at `127.0.0.1:8787`. The number `127.0.0.1` always means "this computer", so nobody
-else can reach it.
+It prints nothing and waits. If it ends at once with `there is no folder notes`, you are in another folder. The token
+reaches the server through the *environment*, a list of values that a program gets at the start, so it does not show in
+the list of running programs. The server listens at `127.0.0.1:8787`. The number `127.0.0.1` always means "this
+computer", so nobody else can reach it.
 
 Open a second window in the same folder and ask if it is there:
 
@@ -184,8 +184,11 @@ nxdb snapshot query http://127.0.0.1:8457 cache "shop server" --trust PUBLIC-KEY
 ```
 
 After the two index files it fetched one of the four files with notes, the one it needed. What it has fetched stays in
-the folder `cache` for the next question. Stop this server with Ctrl+C, too. It asks for no token, so every program on
-this computer could read the copy. The [list of web addresses](../api/http.html) shows how to give each reader a token.
+the folder `cache` for the next question. If a server is busy, `query` and `pull` say so on the screen, wait and ask
+again. For one request they do this for at most 75 seconds, then they stop with an error.
+
+Stop this server with Ctrl+C, too. It asks for no token, so every program on this computer could read the copy. The
+[list of web addresses](../api/http.html) shows how to give each reader a token.
 ::::
 
 ::::step Prepare it for another computer

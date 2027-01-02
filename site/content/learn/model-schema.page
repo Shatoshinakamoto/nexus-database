@@ -183,3 +183,4 @@ One checked row alone | 44 to 46 microseconds, however many bits || (~44-46 us) 
 - Do it with a real model in [import a model](../tutorials/import-twil-8b.html).
 - [Merged and grown models by reference](lineage.html) builds new models from these folders.
 - [How fast a model can run at best](speed-limits.html) says what reading those bytes costs.
+- [Engram tables](engram-tables.html) keep single texts under a number, without a model.

@@ -132,7 +132,7 @@ export default {
         {
           title: 'Read every byte',
           text: say(6,
-            'nxdb verify now reads the whole file and compares every chunk with its hash. All are right. The file is what the signer signed.',
+            'nxdb verify now reads the whole file and compares every chunk with its hash. All are right, and the room outside the segments is empty. The file is what the signer signed.',
             `${p.changed} byte${p.changed === 1 ? '' : 's'} of the content changed after signing. A chunk no longer matches its hash, so the file is refused.`),
           node: 3,
           state: state(6),

@@ -34,7 +34,11 @@ path = "src/bin/nxdb.rs"
 
 [dependencies]
 serde = { version = "=1.0.230", features = ["derive"] }
-serde_json = "=1.0.157"
+# float_roundtrip (2026-12-26): a fractional number is read back as exactly the number that was written. Without it the
+# reader may be off by the last bit (about 6 of 100 long fractions), so a body's checkpoint with such a value was refused
+# as damaged, and a stored merge recipe could not be built again (NIST SI-7). No new package; reading such numbers takes
+# about twice as long, everything else is the same.
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 sha2 = "=0.10.9"
 ring = "=0.17.14"
 # Audit 2026-12-19 item 14 (2026-12-21): opt-in per-chunk compression of partition segments (PartitionWriter::set_codec).

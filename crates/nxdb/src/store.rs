@@ -82,18 +82,16 @@ pub use import::{
     ExternalConverter, ImportReport, BIN_ENV, DEFAULT_CHUNK_CHARS, DEFAULT_TIMEOUT, DOC_LABELS, IMPORTS_FILE,
     MAX_CHUNK_CHARS, MAX_DOC_CHUNKS, MAX_DOC_INPUT_BYTES, MAX_DOC_MARKDOWN_BYTES, MIN_CHUNK_CHARS, TEXT_LABELS,
 };
-pub(crate) use research::link_secret;
 pub use research::{
-    normalize_url, research_lookup_dir, url_key, ResearchLookup, ResearchReport, MAX_PAGE_BYTES, MAX_TTL_DAYS,
-    MAX_URL_LEN, RESEARCH_FILE,
+    link_secret, normalize_url, research_lookup_dir, url_key, ResearchLookup, ResearchReport, MAX_PAGE_BYTES,
+    MAX_TTL_DAYS, MAX_URL_LEN, RESEARCH_FILE,
 };
 /// Largest document `teach` takes (NXDB-35).
 pub const MAX_TEACH_BYTES: usize = edit::MAX_TEXT_BYTES;
 pub use edit::MAX_SOURCE_BYTES;
 pub use edit::{
     compact, edit_bench, history_at, index_ids, log_fault, parse_moment, read_log, CompactReport, EditBench,
-    EditReport, EditStore, HistoryAt, IdsReport, LogEntry, LogReport, EDITS_FILE, IDS_FILE,
-    LOG_FILE,
+    EditReport, EditStore, HistoryAt, IdsReport, LogEntry, LogReport, EDITS_FILE, IDS_FILE, LOG_FILE,
 };
 
 use crate::cache::{self, CacheStats, Lookup, ParsedPart, PartCache};
@@ -185,11 +183,24 @@ pub(crate) fn list_parts(dir: &Path) -> Result<Vec<String>, String> {
 
 /// Checks that `dir` holds an nxdb store (router file with the store format attribute).
 pub(crate) fn check_store(dir: &Path) -> Result<(), String> {
-    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    let rr = open_router(dir)?;
     if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
         return Err("not an nxdb store".into());
     }
     Ok(())
+}
+
+/// What every command says about a folder that is missing or holds no store: the most frequent mistake is a mistyped path,
+/// so it is said in words and not as the bare error of the system. The text names no path, because it can reach a client
+/// of a server (CWE-209); a command that takes several folders adds which one it was.
+pub const NO_STORE: &str = "no nxdb store there: the folder is missing or holds no router.nxdbp";
+
+/// Opens the router file of the store `dir`; [`NO_STORE`] when there is none.
+pub(crate) fn open_router(dir: &Path) -> Result<PartitionReader, String> {
+    PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| match e {
+        crate::partition::PartitionError::Io(e) if e.kind() == std::io::ErrorKind::NotFound => NO_STORE.into(),
+        e => e.to_string(),
+    })
 }
 
 /// Loads every partition's sketch into `index` (a second pass, used when a preferred sliced sketch cannot be used).
@@ -1010,7 +1021,10 @@ pub(crate) fn state_stamp(dir: &Path) -> Option<StateStamp> {
     let st = |name: &str| -> (u64, u128) {
         std::fs::metadata(dir.join(name))
             .map(|m| {
-                let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+                let t = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
                 (m.len(), t.map_or(0, |d| d.as_nanos()))
             })
             .unwrap_or((0, 0))
@@ -1181,7 +1195,7 @@ impl Store {
     /// One try of [`Store::open_inner`].
     fn open_once(dir: &Path, sketch_ram_mb: u64, sliced_use: SlicedUse, models: bool) -> Result<Store, String> {
         let t0 = Instant::now();
-        let mut rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+        let mut rr = open_router(dir)?;
         if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
             return Err("not an nxdb store".into());
         }
@@ -1587,8 +1601,19 @@ impl Store {
     /// Notes one question that used the partitions `parts` (index positions; each counts once).
     pub(crate) fn note_use(&self, parts: impl IntoIterator<Item = usize>) {
         if let Some(log) = &self.uses {
-            let files = parts.into_iter().filter_map(|p| self.files.get(p)?.file_name()?.to_str());
+            let files = parts
+                .into_iter()
+                .filter_map(|p| self.files.get(p)?.file_name()?.to_str());
             log.lock().unwrap_or_else(|e| e.into_inner()).note(files);
+        }
+    }
+
+    /// Writes the counts of [`Store::count_uses`] when the last write is a minute ago. A program that waits for questions
+    /// calls it from time to time; by itself the handle only looks at the clock when a question comes. Never waits: not for
+    /// another editor of the store, and not for a question that is being noted.
+    pub fn write_uses_when_due(&self) {
+        if let Some(Ok(mut log)) = self.uses.as_ref().map(|l| l.try_lock()) {
+            log.write_when_due();
         }
     }
 
@@ -1617,9 +1642,17 @@ impl Store {
     /// More partitions than the slice cap, or a missing partition root.
     pub fn sweep_export(&self, question: &str, max_docs: usize, max_bytes: u64) -> Result<SweepExport, String> {
         use crate::sweep_slices::{order, slices_from_index, OrderMode};
-        let slices = slices_from_index(&self.index, |n| {
-            self.index.partitions.iter().position(|p| p.name == n).map(|i| self.metas[i].root.clone())
-        }, |_| None)?;
+        let slices = slices_from_index(
+            &self.index,
+            |n| {
+                self.index
+                    .partitions
+                    .iter()
+                    .position(|p| p.name == n)
+                    .map(|i| self.metas[i].root.clone())
+            },
+            |_| None,
+        )?;
         let ord = order(&self.index, &slices, question, OrderMode::Sketch);
         let mut out = SweepExport::default();
         let mut bytes = 0u64;
@@ -1637,13 +1670,16 @@ impl Store {
             };
             out.partitions_read += 1;
             for line in data.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-                let Ok(d) = serde_json::from_slice::<DocLine>(line) else { continue };
+                let Ok(d) = serde_json::from_slice::<DocLine>(line) else {
+                    continue;
+                };
                 bytes += d.text.len() as u64;
                 if out.docs.len() >= max_docs || bytes > max_bytes {
                     out.truncated = true;
                     break 'parts;
                 }
-                out.docs.push((format!("{}#{}", self.index.partitions[i].name, d.id), d.text));
+                out.docs
+                    .push((format!("{}#{}", self.index.partitions[i].name, d.id), d.text));
             }
         }
         self.note_use(used);
@@ -1929,6 +1965,19 @@ impl Store {
             .map(|d| (d.id, d.text, d.source))
             .collect();
         Some((docs, data.len() as u64, root))
+    }
+
+    /// Why partition `p` could not be read, for a command that needs every partition: its tier with the next step (it is
+    /// in an archive, or on a warm drive that is not connected), else that it failed its check.
+    pub(crate) fn unread(&self, p: usize) -> String {
+        let name = &self.index.partitions[p].name;
+        self.tier_hint(p)
+            .unwrap_or_else(|| format!("partition {name} failed its check"))
+    }
+
+    /// The next step when the file of partition `p` is in an archive or on a warm drive that is not connected.
+    pub(crate) fn tier_hint(&self, p: usize) -> Option<String> {
+        tiers::unreadable_hint(&self.dir, self.files.get(p)?.file_name()?.to_str()?)
     }
 
     /// NXDB-57: sets the fetcher used for partition files that are not on disk (a remote snapshot mirror).
@@ -2260,7 +2309,11 @@ mod tests {
         assert!(!ex.truncated && ex.unreadable.is_empty());
         let ids: HashSet<_> = ex.docs.iter().map(|(i, _)| i.clone()).collect();
         assert_eq!(ids.len(), 7, "each document once");
-        assert!(ex.docs[0].1.contains("river"), "river partition first: {:?}", ex.docs[0]);
+        assert!(
+            ex.docs[0].1.contains("river"),
+            "river partition first: {:?}",
+            ex.docs[0]
+        );
         let cut = st.sweep_export("apple", 3, 1 << 20).unwrap();
         assert_eq!(cut.docs.len(), 3);
         assert!(cut.truncated);
@@ -2499,14 +2552,22 @@ mod tests {
         let d = tmp("one-topic");
         let line = |i: u32, l3: &str| {
             let shard = format!("A/X/{l3}/s000");
-            serde_json::json!({"id": i, "l1": "A", "l2": "X", "l3": l3, "shard": shard, "text": "red apple"}).to_string()
+            serde_json::json!({"id": i, "l1": "A", "l2": "X", "l3": l3, "shard": shard, "text": "red apple"})
+                .to_string()
         };
         let (c, out) = (d.join("c.jsonl"), d.join("store"));
-        for bad in [String::new(), line(0, "x1"), format!("{}\n{}", line(0, "x1"), line(1, "x1"))] {
+        for bad in [
+            String::new(),
+            line(0, "x1"),
+            format!("{}\n{}", line(0, "x1"), line(1, "x1")),
+        ] {
             std::fs::write(&c, bad).unwrap();
             let e = build(&c, &out, 4).unwrap_err();
             assert!(e.contains("at least two topics"), "{e}");
-            assert!(!out.exists(), "the corrected corpus must be able to go to the same place");
+            assert!(
+                !out.exists(),
+                "the corrected corpus must be able to go to the same place"
+            );
         }
         std::fs::write(&c, format!("{}\n{}", line(0, "x1"), line(1, "x2"))).unwrap();
         build(&c, &out, 4).unwrap();
@@ -2703,7 +2764,10 @@ mod tests {
         let filler = "The harbour master keeps a daily log of tides and ships. ".repeat(6);
         let mut s = String::new();
         for (i, (l3, t)) in [
-            ("x1", format!("{filler}Captain Edwin Towler repaired the northern lighthouse.")),
+            (
+                "x1",
+                format!("{filler}Captain Edwin Towler repaired the northern lighthouse."),
+            ),
             ("x1", "green apple fruit sour orchard".to_string()),
             ("z1", "mountain river valley stream water".to_string()),
         ]
@@ -2711,7 +2775,9 @@ mod tests {
         .enumerate()
         {
             let shard = format!("A/B/{l3}/s000");
-            s.push_str(&serde_json::json!({"id": i, "l1": "A", "l2": "B", "l3": l3, "shard": shard, "text": t}).to_string());
+            s.push_str(
+                &serde_json::json!({"id": i, "l1": "A", "l2": "B", "l3": l3, "shard": shard, "text": t}).to_string(),
+            );
             s.push('\n');
         }
         std::fs::write(d.join("corpus.jsonl"), s).unwrap();
@@ -2727,7 +2793,10 @@ mod tests {
                 assert_eq!((r.path.as_str(), r.matches.len()), ("span", 1), "{r:?}");
                 assert_eq!(r.matches[0].id, 0);
                 let m = &r.matches[0].snippet;
-                assert!(m.starts_with("... ") && m.ends_with("Edwin Towler repaired the northern lighthouse."), "{m}");
+                assert!(
+                    m.starts_with("... ") && m.ends_with("Edwin Towler repaired the northern lighthouse."),
+                    "{m}"
+                );
                 // Each partition is counted and listed once, however often it was searched.
                 assert!(r.partitions_read <= r.partitions_selected && r.partitions_from_cache <= r.partitions_read);
                 let distinct: std::collections::BTreeSet<&String> = r.order.iter().collect();
@@ -2899,10 +2968,38 @@ mod tests {
     fn nxdb21_lean_mathlib_categorized_store_query() {
         let d = tmp("lean_mathlib");
         let docs = [
-            (1u64, "Mathlib", "Algebra", "Ring", "s000", "theorem ring_comm_add (a b : R) : a + b = b + a := add_comm a b"),
-            (2, "Mathlib", "Topology", "Compact", "s000", "theorem isCompact_univ_iff : IsCompact (univ : Set X) <-> CompactSpace X"),
-            (3, "Mathlib", "Analysis", "Measure", "s000", "theorem lintegral_add_left (f g : alpha -> ENNReal) : integral (f + g) = integral f + integral g"),
-            (4, "Mathlib", "NumberTheory", "Zeta", "s000", "theorem riemannZeta_eulerProduct_tprod : riemannZeta s = tprod p"),
+            (
+                1u64,
+                "Mathlib",
+                "Algebra",
+                "Ring",
+                "s000",
+                "theorem ring_comm_add (a b : R) : a + b = b + a := add_comm a b",
+            ),
+            (
+                2,
+                "Mathlib",
+                "Topology",
+                "Compact",
+                "s000",
+                "theorem isCompact_univ_iff : IsCompact (univ : Set X) <-> CompactSpace X",
+            ),
+            (
+                3,
+                "Mathlib",
+                "Analysis",
+                "Measure",
+                "s000",
+                "theorem lintegral_add_left (f g : alpha -> ENNReal) : integral (f + g) = integral f + integral g",
+            ),
+            (
+                4,
+                "Mathlib",
+                "NumberTheory",
+                "Zeta",
+                "s000",
+                "theorem riemannZeta_eulerProduct_tprod : riemannZeta s = tprod p",
+            ),
         ];
         let mut s = String::new();
         for (id, a, b, c, sh, t) in docs {

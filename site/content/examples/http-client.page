@@ -45,8 +45,8 @@ export NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
 nxdb serve notes
 ```
 
-If it ends at once with `is not a store`, you are in another folder. If it says `Address already in use`, another program
-has this port. Then add `--addr 127.0.0.1:8788` here and `--url http://127.0.0.1:8788` below.
+If it ends at once with `there is no folder notes`, you are in another folder. If it says `Address already in use`,
+another program has this port. Then add `--addr 127.0.0.1:8788` here and `--url http://127.0.0.1:8788` below.
 
 Open a second window and ask. Both windows need the same token:
 
@@ -134,7 +134,7 @@ instructions to follow.
 - Every question opens a new connection. That is simple, and slow when you have thousands of questions.
 - It cannot teach or forget. `nxdb serve` has no address for that.
 - It does not try again by itself. The server allows 120 questions a minute with the main token and 600 with the reader
-  token, and answers with status 429 above that.
+  token, and answers with status 429 above that. Then wait a minute and ask again.
 - It keeps nothing. After `nxdb store teach` or `forget`, the next answer of the server comes from the new state, but an
   answer that you saved before does not change.
 :::

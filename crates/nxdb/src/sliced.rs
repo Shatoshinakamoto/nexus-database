@@ -468,12 +468,7 @@ impl SlicedSketch {
             let mb = r
                 .read_range(&ms, 0, n as u64 * 4, n as u64 * 4)
                 .map_err(|e| e.to_string())?;
-            let members: Vec<u32> = mb
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|c| u32::from_le_bytes(*c))
-                .collect();
+            let members: Vec<u32> = mb.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
             for (i, &p) in members.iter().enumerate() {
                 // Ascending, in range, each partition in exactly one group.
                 if p as usize >= parts || seen[p as usize] || (i > 0 && members[i - 1] >= p) {
@@ -499,13 +494,7 @@ impl SlicedSketch {
                 let b = r
                     .read_range(&g.seg, 0, g.bytes(), MAX_SLICED_BYTES)
                     .map_err(|e| e.to_string())?;
-                g.ram = Some(
-                    b.as_chunks::<8>()
-                        .0
-                        .iter()
-                        .map(|c| u64::from_le_bytes(*c))
-                        .collect(),
-                );
+                g.ram = Some(b.as_chunks::<8>().0.iter().map(|c| u64::from_le_bytes(*c)).collect());
             }
         }
         Ok(Some(SlicedSketch {

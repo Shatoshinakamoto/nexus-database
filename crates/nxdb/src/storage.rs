@@ -523,8 +523,9 @@ impl Drop for AlignedBuf {
     }
 }
 
-/// Opens `path` read-only, preferring O_DIRECT on Linux so the page cache
-/// does not inflate the numbers. Returns (file, used_direct).
+/// Opens `path` read-only, preferring unbuffered direct I/O (`O_DIRECT` on Linux,
+/// `FILE_FLAG_NO_BUFFERING` on Windows) so the OS page cache does not inflate
+/// measured drive speeds (`HWOPT-09`). Returns `(file, used_direct)`.
 fn open_for_probe(path: &Path) -> std::io::Result<(File, bool)> {
     #[cfg(target_os = "linux")]
     {
@@ -535,6 +536,19 @@ fn open_for_probe(path: &Path) -> std::io::Result<(File, bool)> {
         #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
         const O_DIRECT: i32 = 0o200000;
         if let Ok(f) = std::fs::OpenOptions::new().read(true).custom_flags(O_DIRECT).open(path) {
+            return Ok((f, true));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
+        const FILE_FLAG_RANDOM_ACCESS: u32 = 0x1000_0000;
+        if let Ok(f) = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_NO_BUFFERING | FILE_FLAG_RANDOM_ACCESS)
+            .open(path)
+        {
             return Ok((f, true));
         }
     }
@@ -587,8 +601,8 @@ pub fn probe_reads(path: &Path, limits: ProbeLimits) -> std::io::Result<ProbeRes
         let n = match f.read(buf.as_mut()) {
             Ok(0) => break,
             Ok(n) => n,
-            Err(e) if direct && e.raw_os_error() == Some(22) => {
-                // EINVAL: filesystem refuses O_DIRECT; fall back to buffered.
+            Err(e) if direct && matches!(e.raw_os_error(), Some(22 | 87)) => {
+                // EINVAL (Linux) / ERROR_INVALID_PARAMETER (Windows): fall back to buffered.
                 let (nf, _) = (File::open(path)?, false);
                 f = nf;
                 direct = false;
@@ -670,53 +684,103 @@ pub struct BatchReadReq<'a> {
 
 const MAX_BATCH_ITEM_BYTES: u64 = 16 << 20;
 const MAX_BATCH_ITEMS: usize = 4096;
+/// Bounded worker count for `read_batch` (`HWOPT-09`, avoids spawning up to 4,096 OS threads).
+const MAX_BATCH_WORKERS: usize = 8;
 
-/// NXDB-4: Executes up to `MAX_BATCH_ITEMS` positional reads concurrently across files/drives,
-/// enforcing `MAX_BATCH_ITEM_BYTES` per read (CWE-400) and returning exact byte slices.
+/// NXDB-4 / HWOPT-09: Executes up to `MAX_BATCH_ITEMS` positional reads using a bounded
+/// worker pool (`<= 8` threads) with per-worker file-handle caching, enforcing
+/// `MAX_BATCH_ITEM_BYTES` per read (`CWE-400`) and returning exact byte slices.
 pub fn read_batch(reqs: &[BatchReadReq<'_>]) -> Vec<Result<Vec<u8>, String>> {
+    if reqs.is_empty() {
+        return Vec::new();
+    }
     if reqs.len() > MAX_BATCH_ITEMS {
         return vec![Err("batch too large".into()); reqs.len()];
     }
-    std::thread::scope(|s| {
-        let handles: Vec<_> = reqs
-            .iter()
-            .map(|req| {
+    let workers = reqs.len().min(MAX_BATCH_WORKERS);
+    let next_idx = std::sync::atomic::AtomicUsize::new(0);
+    type BatchItem = Result<Vec<u8>, String>;
+    type WorkerBatch = Vec<(usize, BatchItem)>;
+    let mut results: Vec<Option<BatchItem>> = vec![None; reqs.len()];
+    let slices: Vec<WorkerBatch> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                let next_ref = &next_idx;
                 s.spawn(move || {
-                    if (req.len as u64) > MAX_BATCH_ITEM_BYTES {
-                        return Err("read length exceeds 16 MiB cap".into());
-                    }
-                    #[allow(unused_mut)]
-                    let mut f = File::open(req.path).map_err(|e| format!("open {}: {e}", req.path.display()))?;
-                    let mut buf = vec![0u8; req.len];
-                    #[cfg(windows)]
-                    {
-                        use std::os::windows::fs::FileExt;
-                        let mut got = 0usize;
-                        while got < req.len {
-                            let n = f
-                                .seek_read(&mut buf[got..], req.offset + got as u64)
-                                .map_err(|e| format!("seek_read: {e}"))?;
-                            if n == 0 {
-                                return Err("unexpected EOF".into());
-                            }
-                            got += n;
+                    let mut handles_cache: std::collections::HashMap<&Path, File> = std::collections::HashMap::new();
+                    let mut local = Vec::new();
+                    loop {
+                        let idx = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if idx >= reqs.len() {
+                            break;
                         }
+                        let req = &reqs[idx];
+                        let out = (|| -> Result<Vec<u8>, String> {
+                            if (req.len as u64) > MAX_BATCH_ITEM_BYTES {
+                                return Err("read length exceeds 16 MiB cap".into());
+                            }
+                            let f = match handles_cache.get_mut(req.path) {
+                                Some(existing) => existing,
+                                None => {
+                                    let opened = File::open(req.path)
+                                        .map_err(|e| format!("open {}: {e}", req.path.display()))?;
+                                    handles_cache.entry(req.path).or_insert(opened)
+                                }
+                            };
+                            let mut buf = vec![0u8; req.len];
+                            #[cfg(windows)]
+                            {
+                                use std::os::windows::fs::FileExt;
+                                let mut got = 0usize;
+                                while got < req.len {
+                                    let n = f
+                                        .seek_read(&mut buf[got..], req.offset + got as u64)
+                                        .map_err(|e| format!("seek_read: {e}"))?;
+                                    if n == 0 {
+                                        return Err("unexpected EOF".into());
+                                    }
+                                    got += n;
+                                }
+                            }
+                            #[cfg(unix)]
+                            {
+                                use std::os::unix::fs::FileExt;
+                                let mut got = 0usize;
+                                while got < req.len {
+                                    let n = f
+                                        .read_at(&mut buf[got..], req.offset + got as u64)
+                                        .map_err(|e| format!("read_at: {e}"))?;
+                                    if n == 0 {
+                                        return Err("unexpected EOF".into());
+                                    }
+                                    got += n;
+                                }
+                            }
+                            #[cfg(not(any(windows, unix)))]
+                            {
+                                use std::io::{Read, Seek, SeekFrom};
+                                f.seek(SeekFrom::Start(req.offset)).map_err(|e| format!("seek: {e}"))?;
+                                f.read_exact(&mut buf).map_err(|e| format!("read_exact: {e}"))?;
+                            }
+                            Ok(buf)
+                        })();
+                        local.push((idx, out));
                     }
-                    #[cfg(not(windows))]
-                    {
-                        use std::io::{Read, Seek, SeekFrom};
-                        f.seek(SeekFrom::Start(req.offset)).map_err(|e| format!("seek: {e}"))?;
-                        f.read_exact(&mut buf).map_err(|e| format!("read_exact: {e}"))?;
-                    }
-                    Ok(buf)
+                    local
                 })
             })
             .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().unwrap_or_else(|_| Err("batch reader thread panicked".into())))
-            .collect()
-    })
+        handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+    });
+    for worker_out in slices {
+        for (idx, val) in worker_out {
+            results[idx] = Some(val);
+        }
+    }
+    results
+        .into_iter()
+        .map(|slot| slot.unwrap_or_else(|| Err("batch reader worker panicked".into())))
+        .collect()
 }
 
 #[cfg(test)]
@@ -833,10 +897,26 @@ mod tests {
         let payload: Vec<u8> = (0..8192u32).map(|i| (i % 251) as u8).collect();
         std::fs::write(&f, &payload).unwrap();
         let reqs = vec![
-            BatchReadReq { path: &f, offset: 0, len: 128 },
-            BatchReadReq { path: &f, offset: 1024, len: 512 },
-            BatchReadReq { path: &f, offset: 4096, len: 256 },
-            BatchReadReq { path: &f, offset: 0, len: (MAX_BATCH_ITEM_BYTES + 1) as usize },
+            BatchReadReq {
+                path: &f,
+                offset: 0,
+                len: 128,
+            },
+            BatchReadReq {
+                path: &f,
+                offset: 1024,
+                len: 512,
+            },
+            BatchReadReq {
+                path: &f,
+                offset: 4096,
+                len: 256,
+            },
+            BatchReadReq {
+                path: &f,
+                offset: 0,
+                len: (MAX_BATCH_ITEM_BYTES + 1) as usize,
+            },
         ];
         let res = read_batch(&reqs);
         assert_eq!(res[0].as_ref().unwrap(), &payload[0..128]);

@@ -122,6 +122,8 @@ const PASSED_CODES: &[&str] = &[
     "skill_exists",
     "no_route",
     "not_proven",
+    "typing_left_out",
+    "bad_typing",
     "too_long",
     "already_there",
     "too_many_skills",
@@ -133,6 +135,10 @@ const PASSED_CODES: &[&str] = &[
     "bad_argument",
     "too_many_runs",
     "unknown_run",
+    // a run that another program went on with, and one whose skill or position is not what was recorded (NXDB-70)
+    "run_moved",
+    "skill_changed",
+    "damaged_skill_run",
     "bad_export",
     "digest_mismatch",
     // competence
@@ -392,9 +398,10 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
           "Proven multi-step routes between labelled screens of an app that could become skills.",
           schema(json!({"app": app, "min_successes": {"type": "integer", "minimum": 1, "maximum": 1000}}), &["app"])),
         d("skill_compile", true, "skills",
-          "Compile the proven route from one screen state to another into a named skill (every step must have succeeded at least min_successes times).",
+          "Compile the proven route from one screen state to another into a named skill (every step must have succeeded at least min_successes times). typing_left_out: text was typed on a screen of the route that the route does not hold; typing=include puts it into the skill, skip leaves it out. left_out names steps the skill does not do; one with `to` is typed text that opened that other screen, which no skill can hold: tell the person.",
           schema(json!({"name": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}, "from": state, "goal": state,
                         "min_successes": {"type": "integer", "minimum": 1, "maximum": 1000},
+                        "typing": {"type": "string", "enum": ["include", "skip"]},
                         "intent": {"type": "string", "enum": crate::body_skills::SKILL_INTENTS}}), &["name", "from", "goal"])),
         d("skill_begin", true, "skills",
           "Start a skill from the current screen state; returns the first action (and text to type, from args). Report the screen after each action with skill_observe. Replay step by step in the executor; do not paste whole skills into a prompt (small models skip ahead: ENW-10).",
@@ -408,6 +415,12 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
           "The current skill action's control is not on the screen (renamed by an update). Give the visible controls; returns a stand-in with the most similar name when it is clearly ahead (the run continues with it), ask_model with the best candidates when unsure, or stop for irreversible actions (send, pay, delete: ask the person). Try this before asking a model (ENW-34).",
           schema(json!({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
                         "visible": {"type": "array", "maxItems": 512, "items": {"type": "string", "maxLength": 256}}}), &["run", "visible"])),
+        // NXDB-70: a run that was cut.
+        d("skill_resume", true, "skills",
+          "Go on with an unfinished run (skill_list shows them: this server was restarted, or the person took over). Read the screen first and report its state. Returns the next action, done or diverged; ask_person when the run was cut at an action that cannot be undone: a person must look whether it was done, and do it if not; then report the screen after it. When that step does not change the screen, the person confirms it with `nxdb body skill step-done`, and you resume again. maybe_done: look whether the action already had its effect before doing it again. Texts are never kept: give those the remaining steps type in args.",
+          schema(json!({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"}, "observed": state,
+                        "args": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 4096}}}),
+                 &["run", "observed"])),
         d("skill_abort", true, "skills", "Abandon a skill run (counted as a failure).",
           schema(json!({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}), &["run"])),
         // NXDB-58.10 (EMB-10): competence.
@@ -607,7 +620,7 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
           "List what could not be done yet, per app and intent, most counted first, and whether a skill tagged with that intent exists now.",
           schema(json!({"app": app}), &[])),
         d("gap_reports", false, "gaps",
-          "Build the ready gap reports of an app for the network's gap board: cannot_do per open gap, and a11y from the atlas counts when reachability was measured. Nothing is sent.",
+          "Build the ready gap reports of an app for the network's gap board: cannot_do per open gap, and a11y from the atlas counts (with unreachable only when it was measured). Nothing is sent.",
           schema(json!({"app": app, "app_version": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$"},
                         "min_count": {"type": "integer", "minimum": 1, "maximum": 1_000_000}}), &["app", "app_version"])),
     ]
@@ -775,8 +788,8 @@ impl BodyTools {
         }
         if let Some(kd) = &o.vault_key_dir {
             // SECURITY: the key file never sits inside the body it protects (`key_in_body`, NIST SC-12, SC-28).
-            // A body that already holds fields never gets a second key from a wrong folder (`no_key` instead).
-            self.vault = Some(Vault::new(&body_vault::load_or_first_key(body, kd, dir)?)?);
+            // A body that already holds fields never gets a second key from a wrong folder (`no_key`, `wrong_key` instead).
+            self.vault = Some(body_vault::load_or_first_key(body, kd, dir)?);
         }
         if let Some(r) = &o.journal_root {
             self.journal = Some(FileSaga::open(body, r)?);
@@ -1012,7 +1025,9 @@ impl BodyTools {
             }
             "task_start" => {
                 let body = body.ok_or(McpError("not_configured"))?;
-                let secs = u("lease_seconds").unwrap_or(crate::body_ledger::DEFAULT_LEASE_SECS).clamp(1, 86_400);
+                let secs = u("lease_seconds")
+                    .unwrap_or(crate::body_ledger::DEFAULT_LEASE_SECS)
+                    .clamp(1, 86_400);
                 Ok(json!(body.task_start(req_u("id")?, secs * 1000).map_err(fail)?))
             }
             "task_finish" => {
@@ -1091,12 +1106,15 @@ impl BodyTools {
             }
             "skill_list" => {
                 // NXDB-69: optional `intent` (schema enum, checked again in `list_by`) narrows the list.
+                let body = body.ok_or(McpError("not_configured"))?;
                 let sk = body
-                    .ok_or(McpError("not_configured"))?
                     .skills()
                     .map_err(fail)?
                     .list_by(s("app"), s("intent"))
                     .map_err(fail)?;
+                // NXDB-70: runs of these skills that were begun and did not end.
+                let mut unfinished = body.skill_unfinished().map_err(fail)?;
+                unfinished.retain(|r| sk.iter().any(|k| k.name == r.skill));
                 let row = |k: crate::body_skills::Skill| {
                     let mut o = json!({"name": k.name, "app": k.app, "steps": k.steps.len(),
                         "params": k.params, "reliability": k.reliability, "ok": k.ok, "fail": k.fail});
@@ -1106,7 +1124,11 @@ impl BodyTools {
                     }
                     o
                 };
-                Ok(json!({"skills": sk.into_iter().map(row).collect::<Vec<_>>()}))
+                let mut out = json!({"skills": sk.into_iter().map(row).collect::<Vec<_>>()});
+                if !unfinished.is_empty() {
+                    out["unfinished"] = json!(unfinished);
+                }
+                Ok(out)
             }
             "skill_suggest" => {
                 let v = body
@@ -1119,27 +1141,40 @@ impl BodyTools {
                 )
             }
             "skill_compile" => {
-                let k = body
+                let typing = crate::body_skills::Typing::parse(args.get("typing").and_then(Value::as_str));
+                let c = body
                     .ok_or(McpError("not_configured"))?
-                    .skill_compile_tagged(
+                    .skill_compile_with(
                         req_s("name")?,
                         req_s("from")?,
                         req_s("goal")?,
                         u("min_successes").unwrap_or(3),
                         args.get("intent").and_then(Value::as_str),
+                        typing.map_err(fail)?,
                     )
                     .map_err(fail)?;
-                Ok(json!({"name": k.name, "steps": k.steps.len(), "params": k.params, "intent": k.intent}))
+                let k = c.skill;
+                let mut out = json!({"name": k.name, "steps": k.steps.len(), "params": k.params, "intent": k.intent});
+                if !c.left_out.is_empty() {
+                    out["left_out"] = json!(c.left_out);
+                }
+                if c.left_out_more > 0 {
+                    out["left_out_more"] = json!(c.left_out_more);
+                }
+                Ok(out)
             }
-            "skill_begin" => {
+            "skill_begin" | "skill_resume" => {
                 let mut map = std::collections::BTreeMap::new();
                 for (k, v) in args.get("args").and_then(Value::as_object).into_iter().flatten() {
                     map.insert(k.clone(), v.as_str().ok_or(McpError("bad_argument"))?.to_string());
                 }
-                let next = body
-                    .ok_or(McpError("not_configured"))?
-                    .skill_begin(req_s("name")?, req_s("current")?, map)
-                    .map_err(fail)?;
+                let body = body.ok_or(McpError("not_configured"))?;
+                if def.name == "skill_resume" {
+                    return Ok(json!(body
+                        .skill_resume(req_s("run")?, req_s("observed")?, map)
+                        .map_err(fail)?));
+                }
+                let next = body.skill_begin(req_s("name")?, req_s("current")?, map).map_err(fail)?;
                 Ok(json!(next))
             }
             "skill_observe" => {
@@ -1660,6 +1695,7 @@ mod tests {
                 "skill_begin",
                 "skill_observe",
                 "skill_resolve",
+                "skill_resume",
                 "skill_abort",
                 "competence_assess",
                 "competence_report",

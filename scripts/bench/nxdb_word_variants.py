@@ -3,7 +3,11 @@
 
 Purpose: measure whether query-time word variants find documents a plain exact-phrase query misses, and what it
 costs. Each sample is a 3-word phrase taken from a random document; one word is swapped for an inflected form
-(plural/singular, -ies/-y, -ing) that is NOT in the document, so a plain query cannot match it exactly. The script
+(plural/singular, -ies/-y, -ing) that is NOT in the document, so a plain query cannot match it exactly. With
+`--swap agent` (NXDB-97) the swapped word is one that ends in -er, -ers or -ing and it is replaced by its counterpart
+(loader / loading), only when that counterpart is a word of the corpus, so no made-up words are asked. With
+`--swap family --families FILE` the word is replaced by a random other word of its family; FILE is a JSON object
+{word: [other words]}, made with a stemmer that is not ours, so that our rules are not tested with themselves. The script
 runs the original phrase and the inflected phrase with --variants 0, 8 and 16 and prints hits (target document in
 the first 50 matches), p50 wall time per CLI call and the answer paths.
 
@@ -15,7 +19,7 @@ local trusted data; JSON output of the binary is parsed with json.loads only.
 
 Example:
   python3 scripts/bench/nxdb_word_variants.py --corpus corpus.jsonl --store store \
-      --nxdb target/release/nxdb --seed 61
+      --nxdb target/release/nxdb --seed 61 --swap agent
 """
 import argparse
 import json
@@ -39,6 +43,17 @@ def inflect(w: str) -> str:
     return w + "s"
 
 
+def agent_form(w: str) -> str:
+    """Return the -er/-ing counterpart of `w` (`loader` -> `loading`, `loading` -> `loader`), "" when it has none.
+
+    Stems under 4 letters are left alone, as in the store's own rules (`other`, `user`, `being`).
+    """
+    for end, other in (("ing", "er"), ("ers", "ing"), ("er", "ing")):
+        if w.endswith(end) and len(w) - len(end) >= 4:
+            return w[: -len(end)] + other
+    return ""
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--corpus", required=True)
@@ -46,10 +61,18 @@ def main() -> None:
     ap.add_argument("--nxdb", required=True)
     ap.add_argument("--seed", type=int, default=61)
     ap.add_argument("--n", type=int, default=200)
+    ap.add_argument("--swap", choices=("inflect", "agent", "family"), default="inflect")
+    ap.add_argument("--families", help="JSON object {word: [other words of its family]} for --swap family")
     a = ap.parse_args()
     random.seed(a.seed)
     with open(a.corpus, encoding="utf-8") as f:
         docs = [json.loads(line) for line in f]
+    # Words of the corpus: `--swap agent` only asks for words that somebody writes.
+    known = {x.lower() for d in docs for x in re.findall(r"[A-Za-z]+", d["text"])} if a.swap == "agent" else set()
+    families = {}
+    if a.swap == "family":
+        with open(a.families, encoding="utf-8") as f:
+            families = json.load(f)
     qs = []
     while len(qs) < a.n:
         d = random.choice(docs)
@@ -62,7 +85,15 @@ def main() -> None:
             continue
         j = random.randrange(3)
         v = ph[:]
-        v[j] = inflect(ph[j])
+        if a.swap == "inflect":
+            v[j] = inflect(ph[j])
+        else:
+            others = [[agent_form(x)] if agent_form(x) in known else families.get(x, []) for x in ph]
+            places = [i for i, o in enumerate(others) if o]
+            if not places:
+                continue
+            j = random.choice(places)
+            v[j] = random.choice(others[j])
         q = " ".join(v)
         # Keep only samples where the inflected phrase is NOT in the target text (a real miss for a plain query).
         if q in d["text"].lower():

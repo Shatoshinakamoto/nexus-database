@@ -25,7 +25,8 @@
 //     gateways). Tokens are compared by hash lookup, never logged.
 //   - Caps: total connections, connections per client address, concurrent requests per user, request head 16 KiB,
 //     body 64 KiB + 1 KiB, range 8 MiB, header and read timeouts (CWE-400, CWE-770, slowloris).
-//   - Rate limiting (toggleable): fixed one-minute windows per client address and per user; over the limit -> 429.
+//   - Rate limiting (toggleable): fixed one-minute windows per client address and per user; over the limit -> 429 with
+//     the seconds until the window ends (`Retry-After`), which the client of snapshot.rs follows.
 //     Behind a tunnel every client is 127.0.0.1, so the client address may be taken from one named header
 //     (e.g. CF-Connecting-IP) - only when the operator names it, and only if it parses as an IP (CWE-290, CWE-348).
 //   - Request smuggling (CWE-444): Transfer-Encoding refused, one Content-Length only, one request per connection.
@@ -194,17 +195,18 @@ impl Limiter {
         }
     }
 
-    /// Counts one request for `key`; false when `limit` is already reached in this window.
-    fn allow(&self, key: &str, limit: u32) -> bool {
+    /// Counts one request for `key`. `Err` holds the whole seconds until the window of this key ends when `limit` is
+    /// already reached (sent as `Retry-After`, so that a client waits as long as it must and not longer).
+    fn take(&self, key: &str, limit: u32) -> Result<(), u64> {
         let Ok(mut m) = self.map.lock() else {
-            return false;
+            return Err(WINDOW.as_secs());
         };
         let now = Instant::now();
         if m.len() >= MAX_RATE_KEYS {
             // SECURITY: bounded table (CWE-770): drop finished windows; if still full, refuse (fail closed).
             m.retain(|_, (t, _)| now.duration_since(*t) < WINDOW);
             if m.len() >= MAX_RATE_KEYS {
-                return false;
+                return Err(WINDOW.as_secs());
             }
         }
         let e = m.entry(key.to_string()).or_insert((now, 0));
@@ -212,10 +214,11 @@ impl Limiter {
             *e = (now, 0);
         }
         if e.1 >= limit {
-            return false;
+            // One second more than the rounded-down rest, so the wait ends after the window and not just before it.
+            return Err(WINDOW.saturating_sub(now.duration_since(e.0)).as_secs() + 1);
         }
         e.1 += 1;
-        true
+        Ok(())
     }
 }
 
@@ -299,6 +302,15 @@ fn err(status: u16, code: &str) -> Resp {
         ctype: "application/json",
         extra: String::new(),
         body: json!({ "error": code }).to_string().into_bytes(),
+    }
+}
+
+/// Answer `status` (429 or 503) with the seconds to wait (`Retry-After`), which `nxdb` clients follow before they ask
+/// again.
+fn wait_first(status: u16, code: &str, seconds: u64) -> Resp {
+    Resp {
+        extra: format!("Retry-After: {seconds}\r\n"),
+        ..err(status, code)
     }
 }
 
@@ -590,10 +602,12 @@ fn handle(st: &State, mut s: TcpStream, peer: SocketAddr) {
             return r;
         }
         let Some(_ip_slot) = st.ip_conns.take(&ip_key, st.cfg.max_conns_per_ip) else {
-            return err(429, "too_many_connections_from_address");
+            return wait_first(429, "too_many_connections_from_address", 1);
         };
-        if st.cfg.rate_limit && !st.ip_rate.allow(&ip_key, st.cfg.per_ip_per_min) {
-            return err(429, "rate_limited_address");
+        if st.cfg.rate_limit {
+            if let Err(wait) = st.ip_rate.take(&ip_key, st.cfg.per_ip_per_min) {
+                return wait_first(429, "rate_limited_address", wait);
+            }
         }
         // SECURITY: identity (owner's public-gateway rule; NIST IA-2): hash the presented token and look it up.
         if let Some(users) = &st.cfg.users {
@@ -613,13 +627,15 @@ fn handle(st: &State, mut s: TcpStream, peer: SocketAddr) {
         let _user_slot = if user != "-" {
             match st.user_inflight.take(&user, st.cfg.max_inflight_per_user) {
                 Some(g) => Some(g),
-                None => return err(429, "too_many_requests_for_user"),
+                None => return wait_first(429, "too_many_requests_for_user", 1),
             }
         } else {
             None
         };
-        if user != "-" && st.cfg.rate_limit && !st.user_rate.allow(&user, st.cfg.per_user_per_min) {
-            return err(429, "rate_limited_user");
+        if user != "-" && st.cfg.rate_limit {
+            if let Err(wait) = st.user_rate.take(&user, st.cfg.per_user_per_min) {
+                return wait_first(429, "rate_limited_user", wait);
+            }
         }
         let path = req.target.as_str();
         match (req.method.as_str(), path) {
@@ -785,7 +801,7 @@ pub fn start(dir: &Path, cfg: ServeCfg) -> Result<(Running, StartReport), String
                     if st.conns.fetch_add(1, Ordering::SeqCst) >= st.cfg.max_conns {
                         st.conns.fetch_sub(1, Ordering::SeqCst);
                         let _ = s.set_write_timeout(Some(Duration::from_secs(1)));
-                        write_resp(&mut s, &err(503, "busy"));
+                        write_resp(&mut s, &wait_first(503, "busy", 1));
                         busy.note();
                         continue;
                     }
@@ -830,10 +846,12 @@ mod tests {
     #[test]
     fn limiter_counts_per_key_and_window() {
         let l = Limiter::new();
-        assert!(l.allow("a", 2));
-        assert!(l.allow("a", 2));
-        assert!(!l.allow("a", 2));
-        assert!(l.allow("b", 2));
+        assert!(l.take("a", 2).is_ok());
+        assert!(l.take("a", 2).is_ok());
+        // Refused with the rest of the window, so the client comes back when it can be answered.
+        let wait = l.take("a", 2).unwrap_err();
+        assert!((1..=WINDOW.as_secs() + 1).contains(&wait), "{wait}");
+        assert!(l.take("b", 2).is_ok());
     }
 
     #[test]

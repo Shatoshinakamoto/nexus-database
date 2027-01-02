@@ -16,7 +16,8 @@
  *          between entries.
  * Status: library code. No nxdb command calls `EpisodicConsolidator`; its only caller is the unit test. The
  *          lessons feature (lessons.rs) has a `consolidate` of its own, which is other code.
- * Not modelled: a merged file whose content is over 1 MiB is refused by `write_seg`. The sliders stay far below.
+ * Not modelled: a merged file whose content is over 16 MiB (`MAX_CONSOLIDATED`) is refused, and the waiting files stay.
+ *          The sliders stay far below.
  * Assumptions of this lab: plain text without characters that JSON writes longer, and no merged file from before.
  */
 
