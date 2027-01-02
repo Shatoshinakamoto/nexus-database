@@ -1,0 +1,16 @@
+{
+  "seed": 21,
+  "shard_docs": 200,
+  "files": 8812,
+  "statements": 188997,
+  "stored": 187997,
+  "categories": 1216,
+  "shards": 1879,
+  "known": 1000,
+  "topical": 1000,
+  "outputs": {
+    "corpus.jsonl": "944416ab7f30e9420dc013017674838fb7a6f6b71320e16a087bef5d86a75a4a",
+    "queries-known.jsonl": "4b4a9e3a358d6c1e33a6e66f7caa6d604780ab65261179224daddd22d82f7553",
+    "queries-topical.jsonl": "569e99187ef11ceea0d36df505d88ca734b89972990970bb7e4abfdfbf2181c4"
+  }
+}

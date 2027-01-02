@@ -1,0 +1,128 @@
+{
+  "documents": 187997,
+  "limit": 10,
+  "budget_tokens": 1024,
+  "nxdb_query": {
+    "known_doc_first": {
+      "hits": 828,
+      "of": 1000,
+      "share": 0.828,
+      "ci95": [
+        0.8034,
+        0.8501
+      ]
+    },
+    "known_doc_in_10": {
+      "hits": 942,
+      "of": 1000,
+      "share": 0.942,
+      "ci95": [
+        0.9258,
+        0.9549
+      ]
+    },
+    "topical_category_first": {
+      "hits": 193,
+      "of": 1000,
+      "share": 0.193,
+      "ci95": [
+        0.1697,
+        0.2186
+      ]
+    },
+    "topical_category_in_10": {
+      "hits": 194,
+      "of": 1000,
+      "share": 0.194,
+      "ci95": [
+        0.1707,
+        0.2197
+      ]
+    },
+    "p50_ms": 43.32,
+    "p95_ms": 69.23,
+    "bytes": 90318688
+  },
+  "nxdb_compose": {
+    "known_doc_first": {
+      "hits": 809,
+      "of": 1000,
+      "share": 0.809,
+      "ci95": [
+        0.7835,
+        0.8322
+      ]
+    },
+    "known_doc_in_10": {
+      "hits": 943,
+      "of": 1000,
+      "share": 0.943,
+      "ci95": [
+        0.9269,
+        0.9557
+      ]
+    },
+    "topical_category_first": {
+      "hits": 785,
+      "of": 1000,
+      "share": 0.785,
+      "ci95": [
+        0.7585,
+        0.8093
+      ]
+    },
+    "topical_category_in_10": {
+      "hits": 868,
+      "of": 1000,
+      "share": 0.868,
+      "ci95": [
+        0.8456,
+        0.8876
+      ]
+    },
+    "p50_ms": 5.06,
+    "p95_ms": 13.47
+  },
+  "fts5": {
+    "known_doc_first": {
+      "hits": 571,
+      "of": 1000,
+      "share": 0.571,
+      "ci95": [
+        0.5401,
+        0.6013
+      ]
+    },
+    "known_doc_in_10": {
+      "hits": 877,
+      "of": 1000,
+      "share": 0.877,
+      "ci95": [
+        0.8552,
+        0.8959
+      ]
+    },
+    "topical_category_first": {
+      "hits": 884,
+      "of": 1000,
+      "share": 0.884,
+      "ci95": [
+        0.8627,
+        0.9024
+      ]
+    },
+    "topical_category_in_10": {
+      "hits": 978,
+      "of": 1000,
+      "share": 0.978,
+      "ci95": [
+        0.9669,
+        0.9854
+      ]
+    },
+    "p50_ms": 176.21,
+    "p95_ms": 355.42,
+    "build_s": 3.56,
+    "bytes": 46542848
+  }
+}
