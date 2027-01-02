@@ -39,7 +39,8 @@ use nxdb::partition::{self, PartitionError, PartitionReader, PartitionWriter, Se
 use nxdb::{
     adaptive_io_and_guards, bandwidth_aware_planner, catalog, catdb_bridge, cli_options, compose, decision,
     engram_nvme_table, escalate, explain, feasibility, formats, gguf, guards, lessons, mcp, model, notebook, placement,
-    replica, roles, router, safeguards, serve, sign, sliced, storage, store, tiers, wear, write_probe,
+    replica, roles, router, safeguards, serve, sign, sliced, square_gate_and_v71, storage, store, tiers,
+    wave_n11_kv2_and_physics, wear, write_probe,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -305,6 +306,10 @@ const USAGE: &str = "usage:
        define only adds words to it)
   nxdb topic-guard eval <guards.json> <query>
   nxdb topic-guard list <guards.json>
+  nxdb rs84-selfcheck
+  nxdb rs84-file <path>
+  nxdb kv2-verify
+  nxdb physics-check --active-gib N --total-gib N --ssd-gbps N --ram-gbps N --pcie-gbps N --host-ram-gib N
   --wear-ledger FILE [--enforce-wear]: pack, gguf import, gguf export, import, store build, store slice and probe-write take it
                  too; --enforce-wear (not for store tiers) refuses a job over the day's budget instead of warning
   An option that a command does not have, an option without its value or a word too many stops the command (exit 2)";
@@ -1164,6 +1169,10 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
         Some("catdb-bridge") => cmd_catdb_bridge(args),
         Some("tools") => cmd_tools(args),
         Some("bandwidth-plan") => cmd_bandwidth_plan(args),
+        Some("rs84-selfcheck") => cmd_rs84_selfcheck(),
+        Some("rs84-file") => cmd_rs84_file(args),
+        Some("kv2-verify") => cmd_kv2_verify(),
+        Some("physics-check") => cmd_physics_check(args),
         Some("topic-guard") => cmd_topic_guard(args),
         _ => Err(usage("unknown command")),
     }
@@ -4895,6 +4904,191 @@ fn cmd_bandwidth_plan(args: &[String]) -> Result<(), (u8, String)> {
     };
     let report = bandwidth_aware_planner::plan_bandwidth_tiers(&devices, required_gb).map_err(rt)?;
     print(&report).map_err(rt)
+}
+
+/// Computes lowercase SHA-256 hex digest of an in-memory buffer for `RS(8,4)` CLI receipts.
+fn sha256_hex_slice(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(data);
+    let digest = h.finalize();
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+/// Shared `RS(8,4)` encode + 4-shard-loss bit-identical reconstruct helper calling `square_gate_and_v71`.
+fn run_rs84_roundtrip(
+    payload: &[u8],
+    dropped_4: [usize; square_gate_and_v71::RS84_PARITY_SHARDS],
+) -> Result<serde_json::Value, (u8, String)> {
+    use std::time::Instant;
+    let k = square_gate_and_v71::RS84_DATA_SHARDS;
+    let n = square_gate_and_v71::RS84_TOTAL_SHARDS;
+    let original_bytes = payload.len();
+    let shard_bytes = original_bytes.div_ceil(k);
+    let padded_bytes = shard_bytes
+        .checked_mul(k)
+        .ok_or_else(|| rt("rs84 payload size overflow".into()))?;
+    let mut padded = Vec::with_capacity(padded_bytes);
+    padded.extend_from_slice(payload);
+    padded.resize(padded_bytes, 0u8);
+
+    let data_refs: Vec<&[u8]> = (0..k)
+        .map(|i| &padded[i * shard_bytes..(i + 1) * shard_bytes])
+        .collect();
+
+    let t0 = Instant::now();
+    let encoded = square_gate_and_v71::rs84_encode(&data_refs).map_err(|e| rt(format!("rs84 encode failed: {e:?}")))?;
+    let encode_secs = t0.elapsed().as_secs_f64().max(1e-9);
+
+    let mut survived: Vec<Option<Vec<u8>>> = encoded.iter().cloned().map(Some).collect();
+    for idx in dropped_4 {
+        if idx >= n {
+            return Err(rt("rs84 dropped index out of range".into()));
+        }
+        survived[idx] = None;
+    }
+
+    let t1 = Instant::now();
+    let rebuilt =
+        square_gate_and_v71::rs84_reconstruct(&survived).map_err(|e| rt(format!("rs84 reconstruct failed: {e:?}")))?;
+    let reconstruct_secs = t1.elapsed().as_secs_f64().max(1e-9);
+
+    let mut rebuilt_bytes = Vec::with_capacity(padded_bytes);
+    for shard in rebuilt.iter().take(k) {
+        rebuilt_bytes.extend_from_slice(shard);
+    }
+    rebuilt_bytes.truncate(original_bytes);
+
+    let rebuild_4_bit_identical = encoded.iter().zip(rebuilt.iter()).all(|(a, b)| a == b) && rebuilt_bytes == payload;
+    let original_sha256 = sha256_hex_slice(payload);
+    let rebuilt_sha256 = sha256_hex_slice(&rebuilt_bytes);
+    let mb = (original_bytes as f64) / (1024.0 * 1024.0);
+    let encode_mb_per_s = mb / encode_secs;
+    let reconstruct_mb_per_s = mb / reconstruct_secs;
+
+    // Also verify 5-shard loss fails closed (`RsTooManyMissingShards`).
+    let mut survived_5_lost: Vec<Option<Vec<u8>>> = encoded.iter().cloned().map(Some).collect();
+    for slot in survived_5_lost
+        .iter_mut()
+        .take(square_gate_and_v71::RS84_PARITY_SHARDS + 1)
+    {
+        *slot = None;
+    }
+    let dropped_5_rejected = matches!(
+        square_gate_and_v71::rs84_reconstruct(&survived_5_lost),
+        Err(square_gate_and_v71::V71Error::RsTooManyMissingShards {
+            missing: 5,
+            max_missing: 4
+        })
+    );
+
+    Ok(serde_json::json!({
+        "schema": "nxdb.wave_n11.rs84_cli_receipt.v1",
+        "codec": "RS(8,4) Cauchy GF(2^8) 0x11d",
+        "original_bytes": original_bytes,
+        "padded_bytes": padded_bytes,
+        "shard_bytes": shard_bytes,
+        "data_shards": k,
+        "parity_shards": square_gate_and_v71::RS84_PARITY_SHARDS,
+        "total_shards": n,
+        "expansion_ratio": (n as f64) / (k as f64),
+        "dropped_4_indices": dropped_4,
+        "rebuild_4_bit_identical": rebuild_4_bit_identical,
+        "dropped_5_rejected": dropped_5_rejected,
+        "encode_ms": encode_secs * 1_000.0,
+        "reconstruct_ms": reconstruct_secs * 1_000.0,
+        "encode_mb_per_s": encode_mb_per_s,
+        "reconstruct_mb_per_s": reconstruct_mb_per_s,
+        "original_sha256": original_sha256,
+        "rebuilt_sha256": rebuilt_sha256,
+        "ok": rebuild_4_bit_identical && dropped_5_rejected && original_sha256 == rebuilt_sha256,
+    }))
+}
+
+/// Runs `nxdb rs84-selfcheck` calling `square_gate_and_v71`'s systematic Cauchy `RS(8,4)` codec.
+#[inline(never)]
+fn cmd_rs84_selfcheck() -> Result<(), (u8, String)> {
+    // Deterministic 256 KiB payload (8 shards x 32 KiB) for fast, repeatable throughput measurement.
+    let payload_len = square_gate_and_v71::RS84_DATA_SHARDS * 32 * 1024;
+    let payload: Vec<u8> = (0..payload_len)
+        .map(|i| ((i.wrapping_mul(131)).wrapping_add(i >> 8).wrapping_add(0x5A)) as u8)
+        .collect();
+    let report = run_rs84_roundtrip(&payload, [0, 3, 7, 10])?;
+    let ok = report.get("ok").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    print(&report).map_err(rt)?;
+    if ok {
+        Ok(())
+    } else {
+        Err(rt("rs84 self-check failed".into()))
+    }
+}
+
+/// Runs `nxdb rs84-file <path>` with symlink rejection (`CWE-59`) and bounded 64 MiB handle read (`CWE-367`, `CWE-400`).
+#[inline(never)]
+fn cmd_rs84_file(args: &[String]) -> Result<(), (u8, String)> {
+    const MAX_RS84_FILE_BYTES: usize = 64 << 20;
+    let path = args.get(1).ok_or_else(|| usage("rs84-file needs <path>"))?;
+    let bytes = read_file_capped(path, MAX_RS84_FILE_BYTES).map_err(rt)?;
+    let mut report = run_rs84_roundtrip(&bytes, [1, 4, 6, 11])?;
+    let safe_name = Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().replace(|c: char| c.is_control(), "?"))
+        .unwrap_or_else(|| "file".to_string());
+    report["file_name"] = serde_json::Value::String(safe_name);
+    let ok = report.get("ok").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    print(&report).map_err(rt)?;
+    if ok {
+        Ok(())
+    } else {
+        Err(rt("rs84 file verification failed".into()))
+    }
+}
+
+/// Runs `nxdb kv2-verify` executing `Nexus-KV2` asymmetric 2-bit KV + QJL sketch + exact-span anchor checks.
+#[inline(never)]
+fn cmd_kv2_verify() -> Result<(), (u8, String)> {
+    let receipt = wave_n11_kv2_and_physics::kv2_self_verify().map_err(|e| rt(format!("kv2-verify failed: {e}")))?;
+    let ok = receipt.all_ok;
+    print(&receipt).map_err(rt)?;
+    if ok {
+        Ok(())
+    } else {
+        Err(rt("kv2-verify reported a failed invariant".into()))
+    }
+}
+
+/// Parses a required finite strictly positive `f64` flag for `nxdb physics-check`.
+fn req_pos_f64(args: &[String], name: &str) -> Result<f64, (u8, String)> {
+    let val = num::<f64>(args, name)
+        .map_err(|e| usage(&e))?
+        .ok_or_else(|| usage(&format!("physics-check needs {name}")))?;
+    if !val.is_finite() || val <= 0.0 {
+        return Err(usage(&format!("{name} must be a finite number > 0")));
+    }
+    Ok(val)
+}
+
+/// Runs `nxdb physics-check` evaluating Kai's 4-question Pre-Download Physics & `AirLLM`-trap check.
+#[inline(never)]
+fn cmd_physics_check(args: &[String]) -> Result<(), (u8, String)> {
+    let input = wave_n11_kv2_and_physics::PhysicsCheckInput {
+        active_gib: req_pos_f64(args, "--active-gib")?,
+        total_gib: req_pos_f64(args, "--total-gib")?,
+        ssd_gbps: req_pos_f64(args, "--ssd-gbps")?,
+        ram_gbps: req_pos_f64(args, "--ram-gbps")?,
+        pcie_gbps: req_pos_f64(args, "--pcie-gbps")?,
+        host_ram_gib: req_pos_f64(args, "--host-ram-gib")?,
+        workload: wave_n11_kv2_and_physics::PhysicsWorkload::InteractiveChat,
+        is_sparse_moe: false,
+    };
+    let assessment =
+        wave_n11_kv2_and_physics::evaluate_pre_download_physics(&input).map_err(|e| usage(&e.to_string()))?;
+    print(&assessment).map_err(rt)
 }
 
 /// Runs `nxdb topic-guard` (`#[inline(never)]` keeps Windows debug stack frames small).

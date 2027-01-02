@@ -2,6 +2,7 @@
 
 | Page | What it covers |
 |---|---|
+| [roadmap/BUILD-GUIDE.md](roadmap/BUILD-GUIDE.md) | How to build the open roadmap goals and how each is checked |
 | [files/site-ecosystem.md](files/site-ecosystem.md) | `site/tools/ecosystem.json`: the list of public NEXUS sites every page links to, every entry and both allow-lists |
 | [commands/site-browse.md](commands/site-browse.md) | `site/tools/browse.mjs`: opens every page of the site in a real browser, desktop and phone, and reports what does not work or does not fit; `serve.mjs` shows the site on your own computer |
 | [commands/site-check-ecosystem.md](commands/site-check-ecosystem.md) | `site/tools/check-ecosystem.mjs`: checks the links between the NEXUS sites, offline or with `--live` |

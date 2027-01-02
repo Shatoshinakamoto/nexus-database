@@ -462,6 +462,16 @@ const COMMANDS: &[Command] = &[
     c("catdb-bridge export", 2, 2, "--max-snippet="),
     c("catdb-bridge query", 1, 1, "--prefix~ --keyword~ --store="),
     c("bandwidth-plan", 1, 1, "--devices="),
+    // Wave N11 real binary callers: RS(8,4), Nexus-KV2, and Kai's 4-question Pre-Download Physics.
+    c("rs84-selfcheck", 0, 0, ""),
+    c("rs84-file", 1, 1, ""),
+    c("kv2-verify", 0, 0, ""),
+    c(
+        "physics-check",
+        0,
+        0,
+        "--active-gib= --total-gib= --ssd-gbps= --ram-gbps= --pcie-gbps= --host-ram-gib=",
+    ),
     // Guards and reports.
     c("safeguards card", 1, 1, "--template= --repo= --sign= --out= --label~"),
     c(

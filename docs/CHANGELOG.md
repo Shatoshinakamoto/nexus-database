@@ -12,6 +12,11 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 ### Changed
 - Plan row NXDB-21 is done; NXDB-9b stays open.
 
+## 2027-01-02 — Build guide for the open roadmap goals
+
+### Added
+- `docs/roadmap/BUILD-GUIDE.md`. Documentation only; no row states changed.
+
 ## 2026-12-26 — `nxdb share`: model files with each identical tensor kept once (NXDB-62)
 
 ### Added
