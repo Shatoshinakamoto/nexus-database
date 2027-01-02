@@ -11,6 +11,7 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 
 ### Changed
 - Plan row NXDB-21 is done; NXDB-9b stays open.
+- Plan row NXDB-81: the PC check on a real DeepSeek-style model passed in all three prefix formats (single runs, short answers).
 
 ## 2027-01-02 — Build guide for the open roadmap goals
 
