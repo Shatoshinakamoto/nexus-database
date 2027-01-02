@@ -32,7 +32,8 @@ The guard layer is `crates/nxdb/src/guards.rs` (`Registry`: `load_json`, `set`, 
    set, set for a time, and audit tail. Take one bounded JSON request and answer one JSON document.
 2. In `nexus-engine`, add `GET` and `POST /v1/nexus/nxdb/guards` in `crates/nexus-runtime/src/nxdb_routes.rs`, calling the
    program the same way the other routes there do. Keep the local request gate, require a confirmation for a change, and
-   accept no path from the caller.
+   accept no path from the caller. The shared helper call (`run_helper_jailed`) is read-only, so a change has to use the
+   writing path that `/v1/nexus/nxdb/op` uses for writes; never loosen the read-only jail.
 3. Add `nxdbGuards` and `nxdbGuardSet` to `claude-ui/src/shared/endpoints.ts` with documented keys only, and the same body
    rule in `claude-rust/core/src/endpoints.rs`.
 4. Add the card beside `claude-ui/src/components/NxdbStores.tsx`, with demo data for the browser preview.
