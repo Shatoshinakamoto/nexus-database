@@ -18,6 +18,15 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 ### Added
 - `docs/roadmap/BUILD-GUIDE.md`. Documentation only; no row states changed.
 
+## 2026-12-26 — A file held for a moment no longer fails a write on Windows
+
+### Fixed
+- **Windows:** when a virus scanner, the search indexer or a reader holds a file for some milliseconds, finishing a partition
+  or an edit journal waits up to 2 seconds for it. Before, only the store's edits did, so `PartitionWriter::finish` and a new
+  journal could fail with "access denied". All of them now use `partition::rename_atomic`.
+- `scripts/sync_project_memory.py` and its test, which the entry of 2026-12-23 below names, had not reached this repository.
+- Plan row NXDB-20 said that nexus-engine has a module `nxdb_bridge.rs`. It does not, so the row is "partial" again.
+
 ## 2026-12-26 — `nxdb share`: model files with each identical tensor kept once (NXDB-62)
 
 ### Added
