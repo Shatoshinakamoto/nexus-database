@@ -2,6 +2,17 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2027-01-02 — NXDB-21: a real large store from Mathlib
+
+### Added
+- `scripts/bench/nxdb21_prepare_mathlib.py` and `nxdb21_score.py` ([commands/nxdb21-mathlib.md](commands/nxdb21-mathlib.md)) and the
+  measurement [research/nxdb21-mathlib-store.md](research/nxdb21-mathlib-store.md): 187,997 Mathlib statements as a categorized store
+  against SQLite FTS5. Known-item questions: NXDB first 0.81 to 0.83, FTS5 0.57. Topical questions: NXDB loses (0.785 against 0.884).
+
+### Changed
+- Plan row NXDB-21 is done; NXDB-9b stays open.
+- Plan row NXDB-81: the PC check on a real DeepSeek-style model passed in all three prefix formats (single runs, short answers).
+
 ## 2027-01-02 — Build guide for the open roadmap goals
 
 ### Added
