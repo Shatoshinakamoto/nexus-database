@@ -31,7 +31,11 @@ The guard layer is here (`nxdb guards check / eval`). The engine has no guards r
 4. Measure refusals on a set of normal and hostile prompts. Report wrong refusals and missed cases.
 
 Check: a route test with an allowed, a refused and an unauthorised request; the card in `claude-ui` tests; archived
-measurement. Show a screenshot of the card in the feature page once it exists. There is no picture of it today.
+measurement. Show a screenshot of the card in the feature page once it exists.
+
+![Mock-up, not the real app: a topic guards card](build-guide/mock-nxdb9b-guards.png)
+
+*Mock-up of the proposed card. Not built. Values are invented.*
 
 ### 2. `NXDB-21`: import the real Mathlib corpus
 
