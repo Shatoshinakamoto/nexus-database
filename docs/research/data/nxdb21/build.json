@@ -1,0 +1,8 @@
+{
+  "partitions": 1879,
+  "topics": 1216,
+  "documents": 187997,
+  "sketch_bits": 4,
+  "bytes_written": 90318688,
+  "seconds": 3.131617492
+}
