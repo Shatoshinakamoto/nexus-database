@@ -244,6 +244,8 @@ pub mod universal_matrix;
 pub mod vision;
 /// NXH-W9-01/05 & NXH-W8-12: shared-prefix swarm 4-bucket planner, paired compression gate, and OpenLife quarantine ledger.
 pub mod wave_n10_prefix_swarm_quarantine;
+/// NXH-W12-02/03/04: Nexus-KV2 asymmetric 2-bit KV + exact-span anchor, Kai's 4-question physics, and arena anti-thrash.
+pub mod wave_n11_kv2_and_physics;
 /// NXH-W9-03/07/08: opt-in LastKV 4-bucket planner, clean-room Trellis feasibility, and R&D 3D hyperplane-sector index.
 pub mod wave_n9_kv_quant_geometry;
 pub mod wear;
