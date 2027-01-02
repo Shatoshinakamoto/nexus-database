@@ -2,6 +2,11 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2027-01-02 — Build guide for the open roadmap goals
+
+### Added
+- `docs/roadmap/BUILD-GUIDE.md`. Documentation only; no row states changed.
+
 ## 2026-12-26 — A file held for a moment no longer fails a write on Windows
 
 ### Fixed
